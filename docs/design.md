@@ -1,0 +1,138 @@
+# Angelia design
+
+- Status: Agreed, prerelease
+- Date: 2026-12-19
+
+Angelia is a Nix-native environment for agentic software development. Coding agents such as Claude Code and Codex work on development hosts in isolated, reproducible workspaces, and their work reaches a protected branch only after a human has reviewed it and signed the exact commit with their own OpenPGP key. This document records the agreed plan. Each decision in it has an architecture decision record in [`docs/adr/`](adr/), and the records carry the reasoning and the facts behind each choice.
+
+## Product statements
+
+1. **Nix drives the environment.** Toolchains, agent versions, agent configuration and deployment are declared in Nix. Every task runs in an environment that was built before the agent started.
+2. **Three programs make one system.** `angelia-daemon` runs on development hosts. `angelia-coordinator` runs on a coordination server, container or VM, and can share a machine with the other two. The client is the web UI, the Angelia desktop app, the Angelia mobile app and the `angelia` CLI.
+3. **One coordinator joins one or many daemons** into a single development experience, and later federates daemons owned by different tenants.
+4. **Several vendors' agents are supported.** Claude Code and Codex come first, and ACP covers the remaining agents.
+5. **Landing is a cryptographic act.** The desktop and mobile apps review and sign commits with a stored key or a YubiKey. A landing is a fast-forward push of a commit Angelia built and the user signed.
+6. **Identity is OIDC,** in single-tenant and multi-tenant deployments.
+
+## System overview
+
+The daemon dials out to the coordinator over one WebSocket connection, so development hosts open no inbound ports. Clients also connect to the coordinator, which routes traffic between clients and daemons. A reverse proxy in front of the coordinator is optional and handles TLS, mTLS and load balancing.
+
+The coordinator is the source of truth for users, tenants, tasks, approval rules and the audit log. The daemon is the source of truth for workspace state, which covers repositories, workspaces, environments and agent processes. Each daemon belongs to exactly one tenant.
+
+All three programs speak one protocol, JSON-RPC 2.0 over WebSocket. Its types are defined in Rust in `angelia-protocol`, and the JSON Schema and TypeScript types are generated from them. Sessions follow a Thread, Turn and Item model, and approvals are requests that the daemon initiates towards the client. Every message is an envelope whose routing metadata is separate from its payload, so end-to-end encryption between client and daemon can wrap the payload later without changing the protocol ([ADR 0008](adr/0008-wire-protocol.md), [ADR 0013](adr/0013-transport-security-and-end-to-end-encryption.md)).
+
+### Lifecycle of a task
+
+1. A user creates a task in a client, naming a repository, an agent and a prompt.
+2. The coordinator records the task and forwards it to the daemon that holds the repository.
+3. The daemon creates a workspace. A jj repository gets a colocated `jj workspace add --colocate`, which is also a git worktree. A git repository gets a `git worktree`. jj is the default ([ADR 0017](adr/0017-jj-default-version-control.md)).
+4. The daemon resolves and builds the environment, in order from an approved `.envrc`, the flake `devShell`, `devenv.nix`, or a generated fallback flake ([ADR 0018](adr/0018-task-environments.md)).
+5. The daemon starts the agent inside that environment through its structured protocol and streams Items to the coordinator.
+6. Tool approvals arrive in the client as an approval dock. Approval rules stored in the coordinator can answer them, and every automatic answer is audited ([ADR 0019](adr/0019-agent-permissions-and-approval-rules.md)).
+7. The user reviews the diff, batches inline comments back to the agent, and repeats until the change is ready.
+8. The user starts a landing, and the flow below runs.
+
+### Landing
+
+The daemon builds the final commit itself, so the signed bytes are produced in one place under Angelia's control whichever VCS the repository uses ([ADR 0020](adr/0020-landing-flow.md)).
+
+1. The daemon squashes or rebases the task's changes onto the current target tip and builds the commit object with `gix`.
+2. The client receives the raw payload and a readable rendering of target repository and branch, parents, tree, author, committer, message and the full diff. The client derives the rendering from the raw payload itself.
+3. The user signs the exact payload bytes on their device. In M1 the desktop app signs through the local `gpg`. PC/SC and NFC signing through `openpgp-card` follow in M4 ([ADR 0021](adr/0021-signature-format-and-signers.md)).
+4. The daemon inserts the `gpgsig` header, writes the object and verifies the signature.
+5. The daemon pushes the commit to `angelia/<task>` with `git push --force-with-lease` and opens a pull request so CI runs.
+6. Once the required checks pass, the daemon fast-forwards the target branch to the same SHA, and GitHub marks the pull request merged. In a jj repository the daemon then runs `jj git import`.
+
+Each signing request is bound to a nonce, the tenant, the repository, the target ref and the expected parent, so a replayed approval or a substituted payload fails. Repositories are configured with a ruleset that requires signed commits and linear history, and the docs ship a template for it ([ADR 0005](adr/0005-signed-fast-forward-landing-for-this-repository.md)).
+
+### Agents
+
+Claude Code runs as the unmodified `claude` binary in stream-json mode for users who log in with their own subscription, and permission prompts reach Angelia through an MCP tool the daemon hosts. Users with an API key or gateway credential can use the ACP adapter instead, and the daemon refuses that path without such a credential ([ADR 0015](adr/0015-claude-code-integration.md)). Codex runs through its App Server over stdio, with Rust types generated from the schema of the version pinned in Nix ([ADR 0016](adr/0016-codex-integration.md)). Other agents arrive through ACP in M2. Until a sandbox tier exists, agents run only in their default approval mode, and YOLO modes require a sandbox.
+
+## Repository layout
+
+The repository is one monorepo ([ADR 0004](adr/0004-monorepo-layout.md)).
+
+```
+crates/       Cargo workspace, every crate named angelia-*
+apps/         web, desktop (Tauri around web), mobile (from M4)
+packages/     ui, protocol (generated TypeScript)
+nix/          modules, packages
+docs/         design.md, adr/
+justfile      root recipes, delegating to justfiles in sub-trees
+flake.nix     flake-parts, crane, treefmt-nix, git-hooks.nix
+```
+
+`nix flake check` runs clippy, `cargo nextest`, `cargo-deny`, the web typecheck and lint, the codegen drift check, both storage backends and the NixOS VM tests. The coordinator crate is AGPL-3.0, and the daemon, client and protocol crates are Apache-2.0 ([ADR 0002](adr/0002-licence-split.md)).
+
+## Clients
+
+The web client covers the session sidebar, agent chat, diff review, terminal and browser preview, and it can review but cannot sign. The desktop app wraps the same React code in Tauri 2 and adds signing, local terminals and native notifications. The mobile app is Tauri 2 with a custom NFC plugin for YubiKey APDUs, and it is a review and signing surface first ([ADR 0024](adr/0024-mobile-stack.md)).
+
+The chat surface has a terminal look built from DOM elements, with monospace type, token themes, one-line tool cards, a status line and keyboard-first control ([ADR 0026](adr/0026-chat-surface.md)). Every action is registered in a central command registry that binds it to a shortcut ([ADR 0025](adr/0025-frontend-stack.md)).
+
+## Milestones
+
+Each milestone has an epic issue whose sub-issues are sized for one focused pull request ([ADR 0007](adr/0007-milestones-and-first-slice.md), [ADR 0029](adr/0029-issue-tracking-and-pull-requests.md)).
+
+**M0 Bootstrap.** Monorepo skeleton, flake, justfile hierarchy, CI, the ruleset on this repository, and this design with its ADRs.
+
+**M1 First slice.** One coordinator, one daemon and one owner account, proving the architecture from prompt to signed landing.
+- Protocol v1 and its code generation.
+- Daemon enrollment and dial-out.
+- jj and git workspaces.
+- Task environments from `.envrc`, flake `devShell` and the generated fallback.
+- Claude Code through stream-json and Codex through App Server.
+- The fake agent for tests.
+- Coordinator storage on SQLite and Postgres, and the local owner account.
+- Web chat and diff review, and the desktop app.
+- Landing signed through local `gpg`.
+- NixOS, nix-darwin and Home Manager modules.
+
+**M2 Identity and fleet.** OIDC, RBAC with a signer role, the GitHub App for git credentials, the multi-daemon fleet view, devenv environments, Nix MCP tools for agents, a binary cache per coordinator, and the ACP adapter.
+
+**M3 Sandboxes.** Bubblewrap and seatbelt tiers, a microVM tier with a read-only shared `/nix/store` and egress allowlists, and YOLO mode allowed only inside them.
+
+**M4 Mobile.** The Tauri mobile app, the NFC APDU plugin, PC/SC signing on desktop, and push notifications.
+
+**M5 Multi-tenancy.** Tenants, end-to-end encryption between client and daemon, and preparation for load balancing.
+
+**M6 Installers and breadth.** `nix profile` and `nix run` installs, a `curl | sh` installer, Forgejo support, SSH signing, and a gpg shim for agents that sign.
+
+Angelia is in prerelease. No version numbers are cut until these milestones are met ([ADR 0030](adr/0030-prerelease-without-versioning.md)).
+
+## Decision records
+
+| ADR | Decision |
+| --- | --- |
+| [0001](adr/0001-three-programs-and-naming.md) | Three programs and their names |
+| [0002](adr/0002-licence-split.md) | AGPL coordinator, Apache-2.0 elsewhere |
+| [0003](adr/0003-clean-room-specifications.md) | Reimplementing behaviour from specifications |
+| [0004](adr/0004-monorepo-layout.md) | Monorepo layout and justfile hierarchy |
+| [0005](adr/0005-signed-fast-forward-landing-for-this-repository.md) | Signed fast-forward landing for this repository |
+| [0006](adr/0006-platform-targets.md) | Platform targets |
+| [0007](adr/0007-milestones-and-first-slice.md) | Milestones and first slice |
+| [0008](adr/0008-wire-protocol.md) | Wire protocol |
+| [0009](adr/0009-load-balancing-readiness.md) | Load balancing readiness |
+| [0010](adr/0010-coordinator-storage.md) | Coordinator storage |
+| [0011](adr/0011-identity-and-authentication.md) | Identity and authentication |
+| [0012](adr/0012-secrets-through-nix.md) | Secrets through Nix |
+| [0013](adr/0013-transport-security-and-end-to-end-encryption.md) | Transport security and end-to-end encryption |
+| [0014](adr/0014-observability-and-audit.md) | Observability and audit |
+| [0015](adr/0015-claude-code-integration.md) | Claude Code integration |
+| [0016](adr/0016-codex-integration.md) | Codex integration |
+| [0017](adr/0017-jj-default-version-control.md) | jj as the default version control |
+| [0018](adr/0018-task-environments.md) | Task environments |
+| [0019](adr/0019-agent-permissions-and-approval-rules.md) | Agent permissions and approval rules |
+| [0020](adr/0020-landing-flow.md) | Landing flow |
+| [0021](adr/0021-signature-format-and-signers.md) | Signature format and signers |
+| [0022](adr/0022-git-credentials-on-the-daemon.md) | Git credentials on the daemon |
+| [0023](adr/0023-forge-abstraction.md) | Forge abstraction |
+| [0024](adr/0024-mobile-stack.md) | Mobile stack |
+| [0025](adr/0025-frontend-stack.md) | Frontend stack |
+| [0026](adr/0026-chat-surface.md) | Chat surface |
+| [0027](adr/0027-installer-tiers.md) | Installer tiers |
+| [0028](adr/0028-testing-strategy.md) | Testing strategy |
+| [0029](adr/0029-issue-tracking-and-pull-requests.md) | Issue tracking and pull requests |
+| [0030](adr/0030-prerelease-without-versioning.md) | Prerelease without versioning |

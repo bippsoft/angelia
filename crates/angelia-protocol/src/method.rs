@@ -2,7 +2,10 @@
 //!
 //! Each method is a marker type that names the method and its params and
 //! result types, so a sender and a receiver agree on both from one place.
-//! The method name is also `routing.kind` of the envelope under ADR 0008.
+//! The method name is also `routing.kind` of the envelope under ADR 0008,
+//! and each binding declares its [`Direction`], so a peer can tell the
+//! methods it sends from the ones it receives. A test checks the bindings
+//! against this table.
 //!
 //! | Method | Frame | Direction | Params | Result |
 //! | --- | --- | --- | --- | --- |
@@ -26,10 +29,23 @@ use crate::ask::{AskParams, AskResponse};
 use crate::session::{Item, ItemId, Thread, Turn, TurnId};
 use crate::{Id, Notification, Params, Request};
 
+/// Which peer sends the request or notification of a method. For a
+/// request, the response travels the other way.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Direction {
+    /// A client sends it and the daemon handles it.
+    ClientToDaemon,
+    /// The daemon sends it and every client on the thread receives it.
+    DaemonToClient,
+}
+
 /// A method called with a request, which expects a response.
 pub trait RequestMethod {
     /// The method name, which is also the routing kind.
     const NAME: &'static str;
+    /// The peer that sends the request.
+    const DIRECTION: Direction;
     /// The `params` member of the request.
     type Params: Serialize + DeserializeOwned + JsonSchema;
     /// The `result` member of a successful response.
@@ -45,6 +61,8 @@ pub trait RequestMethod {
 pub trait NotificationMethod {
     /// The method name, which is also the routing kind.
     const NAME: &'static str;
+    /// The peer that sends the notification.
+    const DIRECTION: Direction;
     /// The `params` member of the notification.
     type Params: Serialize + DeserializeOwned + JsonSchema;
 
@@ -68,24 +86,26 @@ fn named<P: Serialize>(params: &P) -> Result<Params, serde_json::Error> {
 
 /// Declares a marker type for a method.
 macro_rules! method {
-    ($(#[$doc:meta])* $name:ident = $method:literal, request $params:ty => $result:ty) => {
+    ($(#[$doc:meta])* $name:ident = $method:literal, request $params:ty => $result:ty, $direction:ident) => {
         $(#[$doc])*
         #[derive(Clone, Copy, Debug)]
         pub struct $name;
 
         impl RequestMethod for $name {
             const NAME: &'static str = $method;
+            const DIRECTION: Direction = Direction::$direction;
             type Params = $params;
             type Result = $result;
         }
     };
-    ($(#[$doc:meta])* $name:ident = $method:literal, notification $params:ty) => {
+    ($(#[$doc:meta])* $name:ident = $method:literal, notification $params:ty, $direction:ident) => {
         $(#[$doc])*
         #[derive(Clone, Copy, Debug)]
         pub struct $name;
 
         impl NotificationMethod for $name {
             const NAME: &'static str = $method;
+            const DIRECTION: Direction = Direction::$direction;
             type Params = $params;
         }
     };
@@ -93,54 +113,54 @@ macro_rules! method {
 
 method! {
     /// Reads the whole thread, as a client does when it joins or reconnects.
-    ThreadRead = "thread/read", request ThreadReadParams => Thread
+    ThreadRead = "thread/read", request ThreadReadParams => Thread, ClientToDaemon
 }
 
 method! {
     /// Sends a prompt, which starts a turn.
-    TurnStart = "turn/start", request TurnStartParams => TurnStartResult
+    TurnStart = "turn/start", request TurnStartParams => TurnStartResult, ClientToDaemon
 }
 
 method! {
     /// Asks the agent to stop the running turn. The result is `null` once
     /// the daemon has passed the interrupt to the agent, and `turn/completed`
     /// follows.
-    TurnInterrupt = "turn/interrupt", request TurnInterruptParams => ()
+    TurnInterrupt = "turn/interrupt", request TurnInterruptParams => (), ClientToDaemon
 }
 
 method! {
     /// Reports that a turn started.
-    TurnStarted = "turn/started", notification TurnNotification
+    TurnStarted = "turn/started", notification TurnNotification, DaemonToClient
 }
 
 method! {
     /// Reports that a turn ended, with its final status and usage.
-    TurnCompleted = "turn/completed", notification TurnNotification
+    TurnCompleted = "turn/completed", notification TurnNotification, DaemonToClient
 }
 
 method! {
     /// Reports a new item.
-    ItemStarted = "item/started", notification ItemNotification
+    ItemStarted = "item/started", notification ItemNotification, DaemonToClient
 }
 
 method! {
     /// Replaces an item with its new state. A terminal status ends the item.
-    ItemUpdated = "item/updated", notification ItemNotification
+    ItemUpdated = "item/updated", notification ItemNotification, DaemonToClient
 }
 
 method! {
     /// Appends streamed text to an item.
-    ItemDelta = "item/delta", notification ItemDeltaParams
+    ItemDelta = "item/delta", notification ItemDeltaParams, DaemonToClient
 }
 
 method! {
     /// Asks the user to approve a tool call.
-    ApprovalRequest = "approval/request", request ApprovalParams => ApprovalResponse
+    ApprovalRequest = "approval/request", request ApprovalParams => ApprovalResponse, DaemonToClient
 }
 
 method! {
     /// Asks the user the agent's questions.
-    AskRequest = "ask/request", request AskParams => AskResponse
+    AskRequest = "ask/request", request AskParams => AskResponse, DaemonToClient
 }
 
 /// The params of `thread/read`. The thread is `routing.thread`.
@@ -267,6 +287,70 @@ mod tests {
                 "approval/request",
                 "ask/request",
             ]
+        );
+    }
+
+    /// Reads the rows of the table in the module documentation as method,
+    /// frame and direction.
+    fn documented_methods() -> Vec<(String, String, String)> {
+        include_str!("method.rs")
+            .lines()
+            .filter_map(|line| line.strip_prefix("//! | `"))
+            .map(|row| {
+                let cells: Vec<&str> = row.split(" | ").collect();
+                (
+                    cells[0].trim_end_matches('`').to_owned(),
+                    cells[1].to_owned(),
+                    cells[2].to_owned(),
+                )
+            })
+            .collect()
+    }
+
+    fn request<M: RequestMethod>() -> (&'static str, &'static str, Direction) {
+        (M::NAME, "request", M::DIRECTION)
+    }
+
+    fn notification<M: NotificationMethod>() -> (&'static str, &'static str, Direction) {
+        (M::NAME, "notification", M::DIRECTION)
+    }
+
+    #[test]
+    fn every_method_has_the_direction_its_documentation_names() {
+        let bound = [
+            request::<ThreadRead>(),
+            request::<TurnStart>(),
+            request::<TurnInterrupt>(),
+            notification::<TurnStarted>(),
+            notification::<TurnCompleted>(),
+            notification::<ItemStarted>(),
+            notification::<ItemUpdated>(),
+            notification::<ItemDelta>(),
+            request::<ApprovalRequest>(),
+            request::<AskRequest>(),
+        ];
+        let bound: Vec<(String, String, String)> = bound
+            .into_iter()
+            .map(|(name, frame, direction)| {
+                let direction = match direction {
+                    Direction::ClientToDaemon => "client to daemon",
+                    Direction::DaemonToClient => "daemon to client",
+                };
+                (name.to_owned(), frame.to_owned(), direction.to_owned())
+            })
+            .collect();
+        assert_eq!(bound, documented_methods());
+    }
+
+    #[test]
+    fn directions_serialize_in_snake_case() {
+        assert_eq!(
+            serde_json::to_value(Direction::ClientToDaemon).unwrap(),
+            json!("client_to_daemon")
+        );
+        assert_eq!(
+            serde_json::to_value(Direction::DaemonToClient).unwrap(),
+            json!("daemon_to_client")
         );
     }
 

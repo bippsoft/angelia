@@ -65,6 +65,9 @@
 
             programs.prettier = {
               enable = true;
+              # `xtask codegen` writes these, and the `protocol-codegen` check
+              # compares them byte for byte with a fresh generation.
+              excludes = [ "packages/protocol/src/generated/*" ];
               includes = [
                 "*.cjs"
                 "*.cts"

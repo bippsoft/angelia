@@ -2763,6 +2763,8 @@ name = "xtask"
 version = "0.0.0"
 dependencies = [
  "angelia-protocol",
+ "schemars",
+ "serde_json",
 ]
 
 [[package]]

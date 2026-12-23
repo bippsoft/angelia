@@ -27,5 +27,5 @@ build: crates::build apps::build
 # Start the Vite dev server for the web client.
 dev: apps::dev
 
-# Regenerate the protocol code, a placeholder until #18.
+# Regenerate the JSON Schema and TypeScript types from `angelia-protocol`.
 codegen: crates::codegen

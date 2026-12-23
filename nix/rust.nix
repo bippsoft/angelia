@@ -8,14 +8,27 @@
 
       craneLib = inputs.crane.mkLib pkgs;
 
+      cargoFileset = lib.fileset.unions [
+        ../Cargo.toml
+        ../Cargo.lock
+        (craneLib.fileset.commonCargoSources ../crates)
+        # `sqlx::migrate!` embeds these at compile time.
+        (lib.fileset.fileFilter (file: file.hasExt "sql") ../crates/angelia-coordinator/migrations)
+      ];
+
       src = lib.fileset.toSource {
         root = ../.;
+        fileset = cargoFileset;
+      };
+
+      # The committed output of `xtask codegen` under ADR 0037. Only the drift
+      # check reads it, so a change to it rebuilds nothing else.
+      codegenSrc = lib.fileset.toSource {
+        root = ../.;
         fileset = lib.fileset.unions [
-          ../Cargo.toml
-          ../Cargo.lock
-          (craneLib.fileset.commonCargoSources ../crates)
-          # `sqlx::migrate!` embeds these at compile time.
-          (lib.fileset.fileFilter (file: file.hasExt "sql") ../crates/angelia-coordinator/migrations)
+          cargoFileset
+          ../packages/protocol/schema
+          ../packages/protocol/src/generated
         ];
       };
 
@@ -79,6 +92,19 @@
           // {
             inherit cargoArtifacts;
             cargoClippyExtraArgs = "--workspace --all-targets -- --deny warnings";
+          }
+        );
+
+        # Fails when the committed JSON Schema or TypeScript differs from a
+        # fresh generation, and the message tells the reader to run
+        # `just codegen`.
+        protocol-codegen = craneLib.mkCargoDerivation (
+          commonArgs
+          // {
+            inherit cargoArtifacts;
+            src = codegenSrc;
+            pname = "angelia-protocol-codegen";
+            buildPhaseCargoCommand = "cargo run --locked --release -p xtask -- codegen --check";
           }
         );
 

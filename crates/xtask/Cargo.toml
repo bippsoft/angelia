@@ -13,3 +13,5 @@ path = "src/main.rs"
 
 [dependencies]
 angelia-protocol.workspace = true
+schemars.workspace = true
+serde_json.workspace = true

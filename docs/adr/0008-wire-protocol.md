@@ -2,6 +2,7 @@
 
 - Status: Accepted
 - Date: 2026-12-19
+- Amended: 2026-12-23, TypeScript rendered from the JSON Schema under ADR 0037
 
 ## Context
 
@@ -11,7 +12,7 @@ The daemon talks to the coordinator, and clients talk to the coordinator. Daemon
 
 One protocol serves both connections. It is JSON-RPC 2.0 over WebSocket.
 
-- The Rust types in `angelia-protocol` are the source of truth. `schemars` generates the JSON Schema, and `ts-rs` or `specta` generates the TypeScript in `packages/protocol`. The `xtask` crate regenerates both, and CI fails on drift.
+- The Rust types in `angelia-protocol` are the source of truth. `schemars` generates the JSON Schema, and the `xtask` crate renders the TypeScript in `packages/protocol` from that schema, as [ADR 0037](0037-protocol-code-generation.md) records. `xtask` regenerates both, and CI fails on drift.
 - Sessions are modeled as Thread, Turn and Item. Approvals are requests the server sends to the client.
 - Where a concept exists in ACP, we reuse its session and update vocabulary, so ACP agents pass through with little translation.
 - Every message carries a protocol version. The protocol version is numbered apart from the product version, and CI checks backward compatibility against the last published schema.

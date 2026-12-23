@@ -24,6 +24,10 @@ build:
 fmt:
     cargo fmt --all
 
-# Regenerate the protocol code, a placeholder until #18.
+# Regenerate the JSON Schema and TypeScript types in `packages/protocol`.
 codegen:
-    @echo "Protocol code generation arrives with #18, so there is nothing to generate yet."
+    cargo run --locked -p xtask -- codegen
+
+# Fail when the committed protocol code differs from a fresh generation.
+codegen-check:
+    cargo run --locked -p xtask -- codegen --check

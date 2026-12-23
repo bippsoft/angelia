@@ -1,5 +1,6 @@
-// Generated TypeScript form of the protocol types in the `angelia-protocol`
-// crate, per ADR 0004 and ADR 0008. The `xtask` crate writes this module, and
-// CI fails when the committed output differs from a fresh generation. Until
-// generation lands it exports nothing.
-export {};
+// The TypeScript form of the protocol types in the `angelia-protocol` crate,
+// per ADR 0004, ADR 0008 and ADR 0037. The modules under `generated/` come
+// from `just codegen`, and the `protocol-codegen` flake check fails when they
+// differ from a fresh generation.
+export type * from "./generated/types.ts";
+export * from "./generated/methods.ts";

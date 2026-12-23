@@ -50,6 +50,9 @@ importers:
 
   apps/web:
     dependencies:
+      '@angelia/protocol':
+        specifier: workspace:*
+        version: link:../../packages/protocol
       '@angelia/ui':
         specifier: workspace:*
         version: link:../../packages/ui

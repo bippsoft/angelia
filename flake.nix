@@ -30,6 +30,7 @@
         inputs.git-hooks.flakeModule
         ./nix/rust.nix
         ./nix/web.nix
+        ./nix/licenses.nix
       ];
 
       systems = [

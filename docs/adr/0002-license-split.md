@@ -16,6 +16,8 @@ The repository uses two licenses.
 
 Each crate states its license explicitly in its own `Cargo.toml`, and each JavaScript package does the same in its `package.json`. `cargo-deny` and a JavaScript license check run in CI and enforce the set of licenses each component may depend on, so an Apache-2.0 crate cannot pull in an AGPL dependency by accident.
 
+Build-time dependencies that never ship in a published artifact may carry MPL-2.0 or CC-BY-4.0, but only through a named per-package exception in the license check. Today these are `lightningcss`, pulled in by `vite`, and `caniuse-lite`, pulled in by `eslint-plugin-react-hooks`.
+
 ## Consequences
 
 A party that modifies the coordinator and offers it as a network service must publish those changes. Anyone can embed the daemon or speak the protocol from closed software. Dependencies under AGPL or other copyleft licenses may only enter crates on the coordinator side, which the CI check makes visible at review time. Contributions are accepted under the license of the component they touch.

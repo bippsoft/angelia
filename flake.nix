@@ -37,6 +37,7 @@
         ./nix/packages.nix
         ./nix/licenses.nix
         ./nix/agents.nix
+        ./nix/nixos.nix
       ];
 
       systems = [

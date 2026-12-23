@@ -76,7 +76,25 @@ jobs:
       - if: runner.os == 'Linux'
         run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
 
-      - run: nix flake check -L
+      # On x86_64-linux `install-nix-action` opens /dev/kvm to the build users, so the NixOS VM tests run there.
+      # The arm64 runners have no /dev/kvm, so that job evaluates every check and builds each one that does not require `kvm`, per ADR 0036.
+      - if: matrix.system != 'aarch64-linux'
+        run: nix flake check -L
+
+      - if: matrix.system == 'aarch64-linux'
+        run: |
+          nix flake check -L --no-build
+          nix eval --raw .#checks.aarch64-linux --apply '
+            checks:
+            let
+              # A NixOS test result is a lazy derivation, so its requirement is read from the test configuration.
+              needsKvm = check:
+                builtins.elem "kvm" (check.requiredSystemFeatures or [ ])
+                || (check.config.requiredFeatures.kvm or false);
+              withoutKvm = builtins.filter (name: !(needsKvm (builtins.getAttr name checks))) (builtins.attrNames checks);
+            in
+            builtins.concatStringsSep "\n" (map (name: ".#checks.aarch64-linux." + name) withoutKvm)
+          ' | xargs nix build -L --no-link
 
   advisories:
     # The ruleset on main requires this name, so a rename here must change docs/github/ruleset-main.json too.

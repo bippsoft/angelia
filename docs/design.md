@@ -64,7 +64,7 @@ justfile      root recipes, delegating to justfiles in sub-trees
 flake.nix     flake-parts, crane, treefmt-nix, git-hooks.nix
 ```
 
-`nix flake check` runs clippy, `cargo nextest`, `cargo-deny`, the web typecheck and lint, the codegen drift check, both storage backends and the NixOS VM tests. The `cargo-deny` advisories check needs the network, so CI runs it as a separate job on every pull request, every push to `main` and once a day. The coordinator crate is AGPL-3.0, and the daemon, client and protocol crates are Apache-2.0 ([ADR 0002](adr/0002-license-split.md)).
+`nix flake check` runs clippy, `cargo nextest`, `cargo-deny`, the web typecheck and lint, the codegen drift check, both storage backends and the NixOS VM tests. CI runs the VM tests on `x86_64-linux` only, since the arm64 runners have no KVM ([ADR 0036](adr/0036-nixos-modules.md)). The `cargo-deny` advisories check needs the network, so CI runs it as a separate job on every pull request, every push to `main` and once a day. The coordinator crate is AGPL-3.0, and the daemon, client and protocol crates are Apache-2.0 ([ADR 0002](adr/0002-license-split.md)).
 
 ## Clients
 
@@ -141,3 +141,4 @@ Angelia is in prerelease. No version numbers are cut until these milestones are 
 | [0033](adr/0033-coordinator-configuration.md) | Coordinator configuration |
 | [0034](adr/0034-rustls-crypto-provider.md) | rustls crypto provider |
 | [0035](adr/0035-storage-trait-and-runtime-queries.md) | Storage trait and runtime queries |
+| [0036](adr/0036-nixos-modules.md) | NixOS modules |

@@ -24,6 +24,19 @@
     # Pins `claude` and `codex`. It keeps its own nixpkgs so that its packages
     # match what `cache.numtide.com` holds, see `nix/agents.nix`.
     llm-agents.url = "github:numtide/llm-agents.nix";
+
+    # Only the checks in `nix/user-modules.nix` read these two. They evaluate
+    # the nix-darwin and Home Manager modules and build the launchd property
+    # lists and systemd user units those generate, and the modules need neither.
+    nix-darwin = {
+      url = "github:nix-darwin/nix-darwin";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
+
+    home-manager = {
+      url = "github:nix-community/home-manager";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
   };
 
   outputs =
@@ -38,6 +51,7 @@
         ./nix/licenses.nix
         ./nix/agents.nix
         ./nix/nixos.nix
+        ./nix/user-modules.nix
       ];
 
       systems = [

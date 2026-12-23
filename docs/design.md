@@ -64,7 +64,7 @@ justfile      root recipes, delegating to justfiles in sub-trees
 flake.nix     flake-parts, crane, treefmt-nix, git-hooks.nix
 ```
 
-`nix flake check` runs clippy, `cargo nextest`, `cargo-deny`, the web typecheck and lint, the codegen drift check, both storage backends and the NixOS VM tests. CI runs the VM tests on `x86_64-linux` only, since the arm64 runners have no KVM ([ADR 0036](adr/0036-nixos-modules.md)). The `cargo-deny` advisories check needs the network, so CI runs it as a separate job on every pull request, every push to `main` and once a day. The coordinator crate is AGPL-3.0, and the daemon, client and protocol crates are Apache-2.0 ([ADR 0002](adr/0002-license-split.md)).
+`nix flake check` runs clippy, `cargo nextest`, `cargo-deny`, the web typecheck and lint, the codegen drift check, both storage backends, the NixOS VM tests and the nix-darwin and Home Manager module checks ([ADR 0041](adr/0041-nix-darwin-and-home-manager-modules.md)). CI runs the VM tests on `x86_64-linux` only, since the arm64 runners have no KVM ([ADR 0036](adr/0036-nixos-modules.md)). The `cargo-deny` advisories check needs the network, so CI runs it as a separate job on every pull request, every push to `main` and once a day. The coordinator crate is AGPL-3.0, and the daemon, client and protocol crates are Apache-2.0 ([ADR 0002](adr/0002-license-split.md)).
 
 ## Clients
 
@@ -145,3 +145,4 @@ Angelia is in prerelease. No version numbers are cut until these milestones are 
 | [0037](adr/0037-protocol-code-generation.md) | Protocol code generation |
 | [0038](adr/0038-audit-log-schema-and-api.md) | Audit log schema and API |
 | [0039](adr/0039-local-owner-bootstrap-and-sessions.md) | Local owner bootstrap, passwords and sessions |
+| [0041](adr/0041-nix-darwin-and-home-manager-modules.md) | nix-darwin and Home Manager modules |

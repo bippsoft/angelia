@@ -2,7 +2,8 @@
 # daemon reads no configuration file yet, so this module sets its package, its
 # user, its state directory and the tools of ADR 0032 on its `PATH`. The issue
 # that adds a daemon configuration adds `settings` and `*File` secrets in the
-# shape `nix/modules/coordinator.nix` uses.
+# shape `coordinator-options.nix` uses. `daemon-options.nix` holds the
+# options this module shares with the nix-darwin and Home Manager modules.
 #
 # `nix/nixos.nix` sets the default `package` and `toolsPackage` from this flake.
 { config, lib, ... }:
@@ -14,25 +15,9 @@ let
   defaultName = "angelia-daemon";
 in
 {
+  imports = [ ./daemon-options.nix ];
+
   options.services.angelia-daemon = {
-    enable = lib.mkEnableOption "angelia-daemon, which hosts agent sessions on a development host";
-
-    package = mkOption {
-      type = types.package;
-      defaultText = lib.literalExpression "angelia.packages.\${system}.angelia-daemon";
-      description = "The daemon package.";
-    };
-
-    toolsPackage = mkOption {
-      type = types.package;
-      defaultText = lib.literalExpression "angelia.packages.\${system}.daemon-tools";
-      description = ''
-        The `claude`, `codex`, `jj` and `git` binaries the daemon runs, put on
-        the unit's `PATH`. The default holds the unfree `claude` binary of
-        ADR 0032.
-      '';
-    };
-
     user = mkOption {
       type = types.str;
       default = defaultName;

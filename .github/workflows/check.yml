@@ -1,0 +1,58 @@
+name: Check
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  flake-check:
+    # The ruleset on main requires these names, so a rename here must change the ruleset too.
+    name: nix flake check (${{ matrix.system }})
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - system: x86_64-linux
+            runner: ubuntu-24.04
+          - system: aarch64-linux
+            runner: ubuntu-24.04-arm
+          - system: aarch64-darwin
+            runner: macos-26
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
+
+      # Without the token, as on pull requests from forks, the action pulls from the cache and skips pushing.
+      - if: vars.CACHIX_CACHE != ''
+        uses: cachix/cachix-action@982fc1dcbd6f7b2fc2fffb14df5755bd482f4a1d # v18.0.0
+        with:
+          name: ${{ vars.CACHIX_CACHE }}
+          authToken: ${{ secrets.CACHIX_AUTH_TOKEN }}
+
+      - if: vars.CACHIX_CACHE == ''
+        run: echo "::notice::CACHIX_CACHE is not set, so this run uses no binary cache."
+
+      - name: Confirm the runner matches the check name
+        env:
+          EXPECTED_SYSTEM: ${{ matrix.system }}
+        run: |
+          system=$(nix eval --impure --raw --expr builtins.currentSystem)
+          if [ "$system" != "$EXPECTED_SYSTEM" ]; then
+            echo "::error::Runner reports $system, expected $EXPECTED_SYSTEM."
+            exit 1
+          fi
+
+      - run: nix flake check -L

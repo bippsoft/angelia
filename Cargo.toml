@@ -16,7 +16,7 @@ angelia-tls = { path = "crates/angelia-tls" }
 rustls = { version = "0.23.49", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }
 
 # Command line, configuration and secrets.
-clap = { version = "4.6.10", default-features = false, features = ["derive", "error-context", "help", "std", "usage"] }
+clap = { version = "4.6.10", default-features = false, features = ["derive", "env", "error-context", "help", "std", "usage"] }
 figment = { version = "0.10.19", default-features = false, features = ["toml"] }
 secrecy = "0.10.3"
 serde = { version = "1.0.230", features = ["derive"] }
@@ -48,7 +48,8 @@ uuid = { version = "1.30.0", default-features = false, features = ["std", "v7"] 
 
 # Local owner account, passwords and sessions under ADR 0039. `argon2` hashes
 # passwords with Argon2id, `sha2` hashes bootstrap and session tokens, and
-# `getrandom` reads the system random number generator for new tokens.
+# `getrandom` reads the system random number generator for new tokens and
+# for the daemon's reconnect jitter under ADR 0047.
 argon2 = "0.6.0"
 base64ct = { version = "1.8.3", features = ["alloc"] }
 getrandom = { version = "0.4.4", default-features = false }

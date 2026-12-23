@@ -16,13 +16,17 @@
 //!
 //! The daemon connection authenticates, stays open, answers WebSocket pings
 //! and closes with [`CLOSE_DAEMON_REVOKED`] when the owner revokes the
-//! daemon. Routing envelopes between clients and daemons is #27, so the
-//! connection ignores the messages a daemon sends until then.
+//! daemon. It registers in [`DaemonConnections`](super::connections::DaemonConnections)
+//! under ADR 0047, writes what is queued there, closes with
+//! [`CLOSE_DAEMON_REPLACED`] when a newer connection of the same daemon
+//! replaces it, and drops a daemon that sends nothing for
+//! [`DAEMON_SILENCE_LIMIT`]. Routing envelopes between clients and daemons
+//! is #27, so the connection ignores the messages a daemon sends until then.
 
 use std::sync::Arc;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use futures_util::StreamExt as _;
+use futures_util::{SinkExt as _, StreamExt as _};
 use hyper::body::Incoming;
 use hyper::header::{
     CONNECTION, HeaderValue, SEC_WEBSOCKET_ACCEPT, SEC_WEBSOCKET_KEY, SEC_WEBSOCKET_VERSION,
@@ -41,6 +45,7 @@ use tokio_tungstenite::tungstenite::protocol::{CloseFrame, Role, WebSocketConfig
 use tokio_tungstenite::tungstenite::{Message, Utf8Bytes};
 use tracing::Instrument as _;
 
+pub use super::connections::CLOSE_DAEMON_REPLACED;
 use super::http::{self, Body};
 use super::{Server, ws};
 use crate::daemons::{Enrollment, EnrollmentError, Permission, authorize};
@@ -63,6 +68,10 @@ pub const DAEMON_WEBSOCKET_PATH: &str = "/api/v1/daemon";
 
 /// The close code sent when the owner revokes the daemon.
 pub const CLOSE_DAEMON_REVOKED: u16 = 4003;
+
+/// How long a daemon connection may stay silent before it is dropped. The
+/// daemon pings every 20 seconds under ADR 0047, and any frame counts.
+pub const DAEMON_SILENCE_LIMIT: Duration = Duration::from_secs(60);
 
 const REVOKE_SUFFIX: &str = "/revoke";
 
@@ -422,12 +431,16 @@ async fn upgrade(
     response
 }
 
-/// Holds a daemon connection until the daemon leaves, is revoked or the server stops.
+/// Holds a daemon connection until the daemon leaves, falls silent, is
+/// replaced or revoked, or the server stops.
 async fn run(server: &Server, mut socket: ws::Socket, daemon: DaemonId) {
+    let mut registration = server.daemon_connections.register(daemon);
     tracing::info!("daemon connected");
     let mut revoked = server.revoked_daemons.subscribe();
     let mut stopping = server.stopping.subscribe();
     let revoked_close = (CloseCode::from(CLOSE_DAEMON_REVOKED), "daemon revoked");
+    let silence = tokio::time::sleep(DAEMON_SILENCE_LIMIT);
+    let mut silence = std::pin::pin!(silence);
 
     let close = loop {
         tokio::select! {
@@ -444,20 +457,47 @@ async fn run(server: &Server, mut socket: ws::Socket, daemon: DaemonId) {
             () = super::stopped(&mut stopping) => {
                 break Some((CloseCode::Away, "the coordinator is shutting down"));
             }
-            message = socket.next() => match message {
-                None => break None,
-                Some(Err(error)) => {
-                    tracing::debug!(%error, "the daemon connection failed");
-                    break None;
+            queued = registration.queue.recv() => match queued {
+                Some(text) => {
+                    if let Err(error) = socket.send(Message::Text(Utf8Bytes::from(text))).await {
+                        tracing::debug!(%error, "cannot write to the daemon");
+                        break None;
+                    }
                 }
-                // tungstenite answers pings and closes itself, and #27 routes the rest.
-                Some(Ok(Message::Text(_) | Message::Binary(_))) => {
-                    tracing::debug!("ignored a message from a daemon, since routing is not built yet");
+                None => break Some((
+                    CloseCode::from(CLOSE_DAEMON_REPLACED),
+                    "replaced by a newer connection",
+                )),
+            },
+            () = &mut silence => {
+                tracing::info!(
+                    seconds = DAEMON_SILENCE_LIMIT.as_secs(),
+                    "dropping a daemon connection that sent nothing",
+                );
+                break None;
+            }
+            message = socket.next() => {
+                silence
+                    .as_mut()
+                    .reset(tokio::time::Instant::now() + DAEMON_SILENCE_LIMIT);
+                match message {
+                    None => break None,
+                    Some(Err(error)) => {
+                        tracing::debug!(%error, "the daemon connection failed");
+                        break None;
+                    }
+                    // tungstenite answers pings and closes itself, and #27 routes the rest.
+                    Some(Ok(Message::Text(_) | Message::Binary(_))) => {
+                        tracing::debug!("ignored a message from a daemon, since routing is not built yet");
+                    }
+                    Some(Ok(_)) => {}
                 }
-                Some(Ok(_)) => {}
             },
         }
     };
+    // A replaced or revoked connection leaves the registry before its close
+    // handshake, so nothing more is queued for it.
+    drop(registration);
 
     if let Some((code, reason)) = close {
         tracing::info!(

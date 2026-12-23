@@ -3,6 +3,7 @@
 - Status: Accepted
 - Date: 2026-12-23
 - Amended: 2026-12-23, the coordinator serves and the VM test waits for its port under ADR 0043
+- Amended: 2026-12-23, the VM test keeps the daemon connected across a coordinator restart under ADR 0047
 
 ## Context
 
@@ -23,6 +24,6 @@ The flake exports `nixosModules.angelia-coordinator` and `nixosModules.angelia-d
 
 A host configures the coordinator with the same camelCase keys as the TOML file, and a new coordinator key needs a typed option only to get type checking and documentation. A secret reaches the unit through sops-nix, agenix or any other tool that places a file at run time, and a secret placed in the store fails evaluation before anything is built.
 
-The VM test waits for the coordinator unit to be active and for port 8470 to open, then logs in, upgrades to WebSocket and checks that an upgrade without a session is refused, under [ADR 0043](0043-client-server-and-websocket-transport.md). It waits for the daemon unit to exit and checks its result, since the daemon does not stay up yet.
+The VM test waits for the coordinator unit to be active and for port 8470 to open, then logs in, upgrades to WebSocket and checks that an upgrade without a session is refused, under [ADR 0043](0043-client-server-and-websocket-transport.md). It waits for the daemon to connect, checks that the daemon listens on no port, restarts the coordinator and waits for the same daemon process to connect again, under [ADR 0047](0047-daemon-dial-out-and-reconnect.md).
 
 The `aarch64-linux` CI job no longer runs `nix flake check` alone, so a check there that needs KVM is skipped without failing. When the arm64 runners gain KVM, the job returns to `nix flake check -L`. The VM tests do not run the default `daemon-tools`, which `checks.daemon-tools` covers on its own. A future VM test that does run it must name each path in its closure to match the Cachix filter, or keep its closure free of `claude` the same way.

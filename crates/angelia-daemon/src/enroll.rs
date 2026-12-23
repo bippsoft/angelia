@@ -1,5 +1,6 @@
 //! `angelia-daemon enroll`, the smallest client that proves enrollment
-//! under ADR 0045.
+//! under ADR 0045, and the enrollment and rotation that `angelia-daemon run`
+//! of ADR 0047 shares with it.
 //!
 //! A daemon without a token in its state directory reads the join token,
 //! exchanges it for a daemon id and a daemon token, and stores both. A daemon
@@ -89,6 +90,22 @@ impl EnrollError {
             EnrollError::Refused(_) | EnrollError::Client(ClientError::Refused(_))
         )
     }
+
+    /// Whether a later attempt can succeed without the operator, since the
+    /// coordinator or the path to it failed. A refusal and a problem on this
+    /// host are not transient.
+    pub fn is_transient(&self) -> bool {
+        match self {
+            EnrollError::Unexpected { .. } | EnrollError::NoPong => true,
+            EnrollError::Client(error) => error.is_transient(),
+            EnrollError::NoJoinToken
+            | EnrollError::JoinTokenPath
+            | EnrollError::ReadJoinToken { .. }
+            | EnrollError::EmptyJoinToken { .. }
+            | EnrollError::State { .. }
+            | EnrollError::Refused(_) => false,
+        }
+    }
 }
 
 /// What `enroll` was given.
@@ -127,70 +144,12 @@ pub async fn enroll(options: Options) -> Result<String, EnrollError> {
     let coordinator = &options.coordinator;
     let (daemon_id, token, verb) = match read_token(state)? {
         Some(stored) => {
-            let answer = coordinator
-                .post(DAEMON_TOKEN_PATH, Some(stored.expose_secret()), &json!({}))
-                .await?;
-            match answer.status {
-                StatusCode::OK => {}
-                StatusCode::UNAUTHORIZED => {
-                    return Err(EnrollError::Refused(format!(
-                        "the coordinator refused the daemon token in {}, so the daemon was revoked. Remove {} and {} and enroll with a new join token",
-                        state.display(),
-                        TOKEN_FILE,
-                        ENROLLMENT_FILE,
-                    )));
-                }
-                status => {
-                    return Err(EnrollError::Unexpected {
-                        status,
-                        message: answer.message(),
-                    });
-                }
-            }
-            let rotated: Rotated = serde_json::from_value(answer.body)
-                .map_err(|error| ClientError::Body(error.to_string()))?;
-            let token = SecretString::from(rotated.token);
-            write_private(state, TOKEN_FILE, token.expose_secret().as_bytes())?;
-            (rotated.daemon_id, token, "Rotated the token of")
+            let (daemon_id, token) = rotate(coordinator, state, &stored).await?;
+            (daemon_id, token, "Rotated the token of")
         }
         None => {
-            let join = read_join_token(&options)?;
-            let answer = coordinator
-                .post(
-                    ENROLL_PATH,
-                    None,
-                    &json!({"join_token": join.expose_secret(), "name": options.name}),
-                )
-                .await?;
-            match answer.status {
-                StatusCode::OK => {}
-                StatusCode::FORBIDDEN | StatusCode::BAD_REQUEST => {
-                    return Err(EnrollError::Refused(format!(
-                        "the coordinator refused the enrollment: {}",
-                        answer.message()
-                    )));
-                }
-                status => {
-                    return Err(EnrollError::Unexpected {
-                        status,
-                        message: answer.message(),
-                    });
-                }
-            }
-            let enrolled: Enrolled = serde_json::from_value(answer.body)
-                .map_err(|error| ClientError::Body(error.to_string()))?;
-            let record = Enrollment {
-                coordinator: coordinator.url().to_string(),
-                daemon_id: enrolled.daemon_id.clone(),
-                tenant: enrolled.tenant,
-            };
-            let record = serde_json::to_vec_pretty(&record)
-                .map_err(|error| ClientError::Body(error.to_string()))?;
-            // The token first, since a daemon that holds it can always rotate.
-            let token = SecretString::from(enrolled.token);
-            write_private(state, TOKEN_FILE, token.expose_secret().as_bytes())?;
-            write_private(state, ENROLLMENT_FILE, &record)?;
-            (enrolled.daemon_id, token, "Enrolled")
+            let (daemon_id, token) = enroll_with_join_token(&options).await?;
+            (daemon_id, token, "Enrolled")
         }
     };
 
@@ -201,6 +160,90 @@ pub async fn enroll(options: Options) -> Result<String, EnrollError> {
         "{verb} daemon {daemon_id} and connected to {}.",
         coordinator.url()
     ))
+}
+
+/// The refusal of a token the coordinator no longer accepts, which happens
+/// once the owner revokes the daemon.
+pub fn revoked(state: &Path, how: &str) -> EnrollError {
+    EnrollError::Refused(format!(
+        "{how}, so the daemon was revoked. Remove {TOKEN_FILE} and {ENROLLMENT_FILE} from {} and enroll with a new join token",
+        state.display(),
+    ))
+}
+
+/// Asks the coordinator for a new token with `current` and stores it in
+/// `state`. Returns the daemon id and the new token.
+pub async fn rotate(
+    coordinator: &Coordinator,
+    state: &Path,
+    current: &SecretString,
+) -> Result<(String, SecretString), EnrollError> {
+    let answer = coordinator
+        .post(DAEMON_TOKEN_PATH, Some(current.expose_secret()), &json!({}))
+        .await?;
+    match answer.status {
+        StatusCode::OK => {}
+        StatusCode::UNAUTHORIZED => {
+            return Err(revoked(state, "the coordinator refused the daemon token"));
+        }
+        status => {
+            return Err(EnrollError::Unexpected {
+                status,
+                message: answer.message(),
+            });
+        }
+    }
+    let rotated: Rotated = serde_json::from_value(answer.body)
+        .map_err(|error| ClientError::Body(error.to_string()))?;
+    let token = SecretString::from(rotated.token);
+    write_private(state, TOKEN_FILE, token.expose_secret().as_bytes())?;
+    Ok((rotated.daemon_id, token))
+}
+
+/// Exchanges the join token for a daemon token and stores both the token and
+/// the enrollment record. Returns the daemon id and the token.
+pub async fn enroll_with_join_token(
+    options: &Options,
+) -> Result<(String, SecretString), EnrollError> {
+    let state = &options.state_dir;
+    let coordinator = &options.coordinator;
+    let join = read_join_token(options)?;
+    let answer = coordinator
+        .post(
+            ENROLL_PATH,
+            None,
+            &json!({"join_token": join.expose_secret(), "name": options.name}),
+        )
+        .await?;
+    match answer.status {
+        StatusCode::OK => {}
+        StatusCode::FORBIDDEN | StatusCode::BAD_REQUEST => {
+            return Err(EnrollError::Refused(format!(
+                "the coordinator refused the enrollment: {}",
+                answer.message()
+            )));
+        }
+        status => {
+            return Err(EnrollError::Unexpected {
+                status,
+                message: answer.message(),
+            });
+        }
+    }
+    let enrolled: Enrolled = serde_json::from_value(answer.body)
+        .map_err(|error| ClientError::Body(error.to_string()))?;
+    let record = Enrollment {
+        coordinator: coordinator.url().to_string(),
+        daemon_id: enrolled.daemon_id.clone(),
+        tenant: enrolled.tenant,
+    };
+    let record =
+        serde_json::to_vec_pretty(&record).map_err(|error| ClientError::Body(error.to_string()))?;
+    // The token first, since a daemon that holds it can always rotate.
+    let token = SecretString::from(enrolled.token);
+    write_private(state, TOKEN_FILE, token.expose_secret().as_bytes())?;
+    write_private(state, ENROLLMENT_FILE, &record)?;
+    Ok((enrolled.daemon_id, token))
 }
 
 /// Sends a ping and waits for its pong.
@@ -226,7 +269,7 @@ async fn ping(socket: &mut Socket) -> Result<(), EnrollError> {
 }
 
 /// The daemon token in the state directory, when the daemon has enrolled.
-fn read_token(state: &Path) -> Result<Option<SecretString>, EnrollError> {
+pub fn read_token(state: &Path) -> Result<Option<SecretString>, EnrollError> {
     let path = state.join(TOKEN_FILE);
     match fs::read_to_string(&path) {
         Ok(token) if !token.trim().is_empty() => {

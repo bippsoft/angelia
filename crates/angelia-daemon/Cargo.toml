@@ -16,6 +16,7 @@ angelia-protocol.workspace = true
 angelia-tls.workspace = true
 clap.workspace = true
 futures-util.workspace = true
+getrandom.workspace = true
 http-body-util.workspace = true
 hyper = { workspace = true, features = ["client"] }
 hyper-util.workspace = true
@@ -25,7 +26,7 @@ secrecy.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
-tokio = { workspace = true, features = ["macros", "net", "rt", "time"] }
+tokio = { workspace = true, features = ["macros", "net", "rt", "signal", "time"] }
 tokio-rustls.workspace = true
 tokio-tungstenite.workspace = true
 url.workspace = true

@@ -7,13 +7,12 @@
 #
 # Under ADR 0045 the owner then mints a join token, the test places it where
 # `joinTokenFile` points, and the daemon unit enrolls with it through the
-# `joinToken` credential and connects once. A second use of the join token is
-# refused, a restart rotates the daemon token, and once the owner revokes the
-# daemon its token is refused and the unit stops with status 2. The daemon
-# exits after connecting until #29, so the test starts the unit with
-# `systemctl start --wait`, which fails unless the unit exited with status 0.
-# Nothing wants the unit, so systemd unloads it after a clean exit and its
-# runtime properties read as unset. A failed unit stays loaded.
+# `joinToken` credential. Under ADR 0047 the daemon then stays connected and
+# listens on no port. It dials again in the same process after the
+# coordinator restarts, which is a coordinator replica with nothing in memory.
+# A second use of the join token is refused, a restart of the daemon rotates
+# its token, and once the owner revokes the daemon the coordinator closes its
+# connection and the unit stops with status 2.
 #
 # The coordinator's first start arms the bootstrap token from its credential,
 # and `angelia-coordinator-owner-bootstrap` then sets the owner password with
@@ -269,8 +268,21 @@ pkgs.testers.runNixOSTest {
 
       session = login["token"]
       daemon_unit = "angelia-daemon.service"
+      coordinator_unit = "angelia-coordinator.service"
 
-      with subtest("the owner mints a join token and the daemon unit enrolls with it"):
+      def journal_of(unit):
+          return machine.succeed(f"journalctl -b -o cat -u {unit}")
+
+      def wait_for_lines(unit, text, count):
+          """Waits until the journal of `unit` holds `count` lines containing `text`."""
+          machine.wait_until_succeeds(
+              f"test \"$(journalctl -b -o cat -u {unit} | grep -cF '{text}')\" -ge {count}"
+          )
+
+      # The coordinator logs JSON, and each daemon connection logs this once.
+      daemon_connected = '"message":"daemon connected"'
+
+      with subtest("the owner mints a join token and the daemon unit enrolls with it and stays connected"):
           status, minted = request("POST", "/api/v1/daemons/join-tokens", session)
           assert status == 201, minted
           join = minted["token"]
@@ -279,10 +291,13 @@ pkgs.testers.runNixOSTest {
 
           # A host places the token with sops-nix or agenix, readable by root only.
           machine.succeed(f"printf '%s' '{join}' | install -m 0400 /dev/stdin ${joinTokenFile}")
-          machine.succeed(f"systemctl start --wait {daemon_unit}")
-          journal = machine.succeed(f"journalctl -b -o cat -u {daemon_unit}")
+          machine.succeed(f"systemctl start {daemon_unit}")
+          wait_for_lines(daemon_unit, "Connected to ${base}/.", 1)
+          wait_for_lines(coordinator_unit, daemon_connected, 1)
+          journal = journal_of(daemon_unit)
           print(journal)
           assert "Enrolled daemon" in journal, journal
+          assert show(daemon_unit, "ActiveState") == "active"
 
           enrollment = json.loads(machine.succeed("cat ${daemonState}/enrollment.json"))
           daemon_id = enrollment["daemon_id"]
@@ -299,6 +314,16 @@ pkgs.testers.runNixOSTest {
           assert listed["daemons"][0]["tenant"] == "default", listed
           assert listed["daemons"][0]["revoked_at"] is None, listed
 
+      with subtest("the daemon listens on no port and holds one connection to the coordinator"):
+          pid = show(daemon_unit, "MainPID")
+          assert pid != "0", pid
+          listening = machine.succeed("ss -Hlntup")
+          print(listening)
+          assert f"pid={pid}," not in listening, listening
+          outbound = machine.succeed("ss -Htnp state established '( dport = :${toString port} )'")
+          print(outbound)
+          assert outbound.count(f"pid={pid},") == 1, outbound
+
       with subtest("a second use of the join token is refused"):
           status, refused = request("POST", "/api/v1/daemon/enroll", body={"join_token": join})
           assert status == 403, refused
@@ -312,28 +337,57 @@ pkgs.testers.runNixOSTest {
           path = next(e for e in environment if e.startswith("PATH=")).removeprefix("PATH=").split(":")
           assert "${testTools}/bin" in path, path
 
+      with subtest("the daemon dials again after the coordinator restarts"):
+          pid = show(daemon_unit, "MainPID")
+          machine.succeed(f"systemctl restart {coordinator_unit}")
+          wait_for_lines(coordinator_unit, daemon_connected, 2)
+          wait_for_lines(daemon_unit, "Connected to ${base}/.", 2)
+          journal = journal_of(daemon_unit)
+          print(journal)
+          assert "Lost the connection to ${base}/: the coordinator closed the connection with code 1001" in journal, journal
+          assert show(daemon_unit, "MainPID") == pid, "the daemon process changed"
+          assert show(daemon_unit, "NRestarts") == "0", show(daemon_unit, "NRestarts")
+          # The reconnect presented the same token and rotated nothing.
+          assert machine.succeed("cat ${daemonState}/daemon-token").strip() == first
+          assert "Rotated" not in journal, journal
+
       with subtest("a restart rotates the daemon token and the old one is refused"):
-          machine.succeed(f"systemctl start --wait {daemon_unit}")
-          assert "Rotated the token of daemon" in machine.succeed(f"journalctl -b -o cat -u {daemon_unit}")
+          before = show(daemon_unit, "InvocationID")
+          machine.succeed(f"systemctl restart {daemon_unit}")
+          invocation = show(daemon_unit, "InvocationID")
+          assert invocation != before
+          machine.wait_until_succeeds(
+              f"journalctl -b -o cat _SYSTEMD_INVOCATION_ID={invocation} | grep -qF 'Connected to ${base}/.'"
+          )
+          journal = machine.succeed(f"journalctl -b -o cat _SYSTEMD_INVOCATION_ID={invocation}")
+          assert "Rotated the token of daemon" in journal, journal
+          # SIGTERM from the restart closed the connection and ended the run with status 0.
+          stopped = machine.succeed(f"journalctl -b -o cat _SYSTEMD_INVOCATION_ID={before}")
+          assert "Stopped." in stopped, stopped
           second = machine.succeed("cat ${daemonState}/daemon-token").strip()
           assert second != first, "the token did not change"
+          # The daemon's connection with the new token retired the old one.
           assert daemon_upgrade(first) == "401"
           assert daemon_upgrade("agd_" + "A" * 43) == "401"
-          assert daemon_connects(second), "the new token does not connect"
 
-      with subtest("a revoked daemon token is refused"):
+      with subtest("revoking the daemon closes its connection and stops the unit"):
           status, _ = request("POST", f"/api/v1/daemons/{daemon_id}/revoke", session)
           assert status == 204, status
+          machine.wait_until_succeeds(f"test \"$(systemctl show --value -p ActiveState {daemon_unit})\" = failed")
+          assert show(daemon_unit, "Result") == "exit-code", show(daemon_unit, "Result")
+          assert show(daemon_unit, "ExecMainStatus") == "2", show(daemon_unit, "ExecMainStatus")
+          assert show(daemon_unit, "NRestarts") == "0", show(daemon_unit, "NRestarts")
+          assert "code 4003, so the daemon was revoked" in journal_of(daemon_unit)
           assert daemon_upgrade(second) == "401"
           assert not daemon_connects(second)
           status, listed = request("GET", "/api/v1/daemons", session)
           assert isinstance(listed["daemons"][0]["revoked_at"], int), listed
 
+          # A later start is refused at once and does not restart.
           machine.fail(f"systemctl start --wait {daemon_unit}")
-          assert show(daemon_unit, "Result") == "exit-code", show(daemon_unit, "Result")
           assert show(daemon_unit, "ExecMainStatus") == "2", show(daemon_unit, "ExecMainStatus")
           assert show(daemon_unit, "NRestarts") == "0", show(daemon_unit, "NRestarts")
-          assert "so the daemon was revoked" in machine.succeed(f"journalctl -b -o cat -u {daemon_unit}")
+          assert "the coordinator refused the daemon token, so the daemon was revoked" in journal_of(daemon_unit)
 
       with subtest("enrollment, rotation and revocation are in the audit log"):
           # The bootstrap and the login wrote events of their own before these.

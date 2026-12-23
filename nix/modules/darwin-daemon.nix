@@ -3,8 +3,8 @@
 # and ADR 0041, so agents run as that user in that user's home with the
 # user's own `claude` and `codex` logins. The NixOS options `user`, `group`
 # and `stateDir` have no counterpart here. With `coordinatorUrl` set, the
-# agent runs `angelia-daemon enroll` under ADR 0045 with its token in
-# `~/Library/Application Support/angelia-daemon`.
+# agent runs `angelia-daemon run` under ADR 0045 and ADR 0047 with its token
+# in `~/Library/Application Support/angelia-daemon`.
 #
 # `nix/user-modules.nix` sets the default `package` and `toolsPackage` from
 # this flake.
@@ -23,8 +23,8 @@ let
 
   launcher = lib.getExe (user.daemonLauncher pkgs cfg);
 
-  enroll = user.launchdEnroll pkgs (
-    user.daemonEnrollArgs {
+  run = user.launchdRun pkgs (
+    user.daemonRunArgs {
       inherit cfg launcher;
       stateDir = user.daemonStateDir {
         inherit home;
@@ -41,7 +41,7 @@ in
     services.angelia-daemon.name = lib.mkDefault config.networking.hostName;
 
     launchd.user.agents.angelia-daemon = {
-      command = if cfg.coordinatorUrl == null then launcher else lib.getExe enroll;
+      command = if cfg.coordinatorUrl == null then launcher else lib.getExe run;
       serviceConfig =
         user.launchdJob {
           name = "angelia-daemon";

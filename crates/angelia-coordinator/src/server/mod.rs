@@ -36,6 +36,7 @@ use crate::storage::{DaemonId, Storage, TokenHash, User};
 use crate::tenant;
 
 pub mod client_address;
+pub mod connections;
 pub mod daemon;
 mod http;
 pub mod limits;
@@ -73,6 +74,8 @@ pub struct Server {
     revoked: broadcast::Sender<TokenHash>,
     /// Daemons revoked, so their open connections close.
     revoked_daemons: broadcast::Sender<DaemonId>,
+    /// The open daemon connections, which #27 routes through.
+    daemon_connections: connections::DaemonConnections,
     /// Becomes `true` when the server stops.
     stopping: watch::Sender<bool>,
     /// One permit per open connection.
@@ -100,6 +103,7 @@ impl Server {
             tls,
             revoked: broadcast::channel(64).0,
             revoked_daemons: broadcast::channel(64).0,
+            daemon_connections: connections::DaemonConnections::default(),
             stopping: watch::Sender::new(false),
             connections: Arc::new(Semaphore::new(MAX_CONNECTIONS)),
             web: std::sync::OnceLock::new(),
@@ -196,6 +200,11 @@ impl Server {
         if let Err(error) = result {
             tracing::debug!(%peer, %error, "HTTP connection ended with an error");
         }
+    }
+
+    /// The daemons connected to this replica, under ADR 0047.
+    pub fn daemon_connections(&self) -> &connections::DaemonConnections {
+        &self.daemon_connections
     }
 
     fn secure(&self) -> bool {

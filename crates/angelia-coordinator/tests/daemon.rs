@@ -10,9 +10,10 @@ use std::time::{Duration, SystemTime};
 use angelia_coordinator::auth::{Accounts, StartBootstrap};
 use angelia_coordinator::daemons::{Enrollment, JOIN_TOKEN_LIFETIME};
 use angelia_coordinator::server::client_address::TrustedProxies;
+use angelia_coordinator::server::connections::NotConnected;
 use angelia_coordinator::server::daemon::{
-    CLOSE_DAEMON_REVOKED, DAEMON_TOKEN_PATH, DAEMON_WEBSOCKET_PATH, DAEMONS_PATH, ENROLL_PATH,
-    JOIN_TOKENS_PATH,
+    CLOSE_DAEMON_REPLACED, CLOSE_DAEMON_REVOKED, DAEMON_TOKEN_PATH, DAEMON_WEBSOCKET_PATH,
+    DAEMONS_PATH, ENROLL_PATH, JOIN_TOKENS_PATH,
 };
 use angelia_coordinator::server::{self, Server};
 use angelia_coordinator::storage::{AuditAction, DaemonId, SqliteStorage, Storage};
@@ -55,11 +56,12 @@ impl Drop for TempDir {
 
 struct Running {
     address: SocketAddr,
+    server: Arc<Server>,
     storage: Arc<dyn Storage>,
     session: String,
     stop: Option<oneshot::Sender<()>>,
     task: JoinHandle<()>,
-    _dir: TempDir,
+    _dir: Arc<TempDir>,
 }
 
 struct Answer {
@@ -100,29 +102,66 @@ async fn start() -> Running {
         .unwrap();
     let session = accounts().login("owner", &password, now).await.unwrap();
 
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let address = listener.local_addr().unwrap();
-    let (stop, stopped) = oneshot::channel();
-    let server = Server::new(
-        Arc::clone(&storage),
-        accounts(),
-        None,
-        TrustedProxies::default(),
-    );
-    let task = tokio::spawn(server.serve(listener, async {
-        let _ = stopped.await;
-    }));
-    Running {
-        address,
+    Running::serve(
         storage,
-        session: session.token.expose_secret().to_owned(),
-        stop: Some(stop),
-        task,
-        _dir: dir,
-    }
+        session.token.expose_secret().to_owned(),
+        Arc::new(dir),
+    )
+    .await
 }
 
 impl Running {
+    /// Serves `storage` on a new port, as one more coordinator replica would.
+    async fn serve(storage: Arc<dyn Storage>, session: String, dir: Arc<TempDir>) -> Running {
+        let accounts = Accounts::with_password_params(
+            Arc::clone(&storage),
+            argon2::Params::new(8, 1, 1, Some(32)).unwrap(),
+        );
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let (stop, stopped) = oneshot::channel();
+        let server = Server::new(
+            Arc::clone(&storage),
+            accounts,
+            None,
+            TrustedProxies::default(),
+        );
+        let task = tokio::spawn(Arc::clone(&server).serve(listener, async {
+            let _ = stopped.await;
+        }));
+        Running {
+            address,
+            server,
+            storage,
+            session,
+            stop: Some(stop),
+            task,
+            _dir: dir,
+        }
+    }
+
+    /// A second replica over the same database.
+    async fn replica(&self) -> Running {
+        Running::serve(
+            Arc::clone(&self.storage),
+            self.session.clone(),
+            Arc::clone(&self._dir),
+        )
+        .await
+    }
+
+    /// Waits until the registry of this replica says `daemon` is connected or not.
+    async fn wait_connected(&self, daemon: DaemonId, connected: bool) {
+        let connections = self.server.daemon_connections();
+        tokio::time::timeout(Duration::from_secs(10), async {
+            while connections.is_connected(daemon) != connected {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .unwrap_or_else(|_| panic!("the daemon never became connected = {connected}"));
+    }
+
     async fn http(
         &self,
         method: &str,
@@ -457,4 +496,77 @@ async fn shutdown_closes_daemon_connections_as_going_away() {
         .await
         .expect("the server stops")
         .unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_registry_holds_the_newest_connection_of_each_daemon() {
+    let server = start().await;
+    let (id, token) = server.enrolled().await;
+    let connections = server.server.daemon_connections();
+    assert_eq!(
+        connections.send(id, "early".to_owned()).await,
+        Err(NotConnected)
+    );
+
+    let mut first = server.connect(DAEMON_WEBSOCKET_PATH, &token).await.unwrap();
+    server.wait_connected(id, true).await;
+    assert_eq!(connections.connected(), vec![id]);
+    connections.send(id, "hello".to_owned()).await.unwrap();
+    let read = tokio::time::timeout(Duration::from_secs(10), first.next()).await;
+    let Ok(Some(Ok(Message::Text(text)))) = read else {
+        panic!("expected the queued text, got {read:?}");
+    };
+    assert_eq!(text.as_str(), "hello");
+
+    // A second connection of the same daemon replaces the first.
+    let mut second = server.connect(DAEMON_WEBSOCKET_PATH, &token).await.unwrap();
+    assert_eq!(close_code(&mut first).await, CLOSE_DAEMON_REPLACED);
+    ping(&mut second).await;
+    assert_eq!(connections.connected(), vec![id]);
+    connections.send(id, "again".to_owned()).await.unwrap();
+    let read = tokio::time::timeout(Duration::from_secs(10), second.next()).await;
+    assert!(
+        matches!(&read, Ok(Some(Ok(Message::Text(text)))) if text.as_str() == "again"),
+        "{read:?}"
+    );
+
+    second.close(None).await.unwrap();
+    server.wait_connected(id, false).await;
+    assert_eq!(
+        connections.send(id, "late".to_owned()).await,
+        Err(NotConnected)
+    );
+    server.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_daemon_reconnects_to_another_replica_with_its_rotated_token() {
+    let first = start().await;
+    let (id, old) = first.enrolled().await;
+    let mut socket = first.connect(DAEMON_WEBSOCKET_PATH, &old).await.unwrap();
+    first.wait_connected(id, true).await;
+
+    // The first replica issues a new token, then goes away.
+    let rotated = first
+        .http("POST", DAEMON_TOKEN_PATH, Some(&old), None)
+        .await;
+    assert_eq!(rotated.status, 200, "{}", rotated.body);
+    let new = rotated.json()["token"].as_str().unwrap().to_owned();
+    let second = first.replica().await;
+    let mut first = first;
+    first.stop.take().unwrap().send(()).unwrap();
+    assert_eq!(close_code(&mut socket).await, 1001);
+    drop(socket);
+    tokio::time::timeout(Duration::from_secs(10), &mut first.task)
+        .await
+        .expect("the first replica stops")
+        .unwrap();
+
+    // The second replica knows the pending token from the database alone.
+    let mut socket = second.connect(DAEMON_WEBSOCKET_PATH, &new).await.unwrap();
+    ping(&mut socket).await;
+    second.wait_connected(id, true).await;
+    assert!(!first.server.daemon_connections().is_connected(id));
+    refused_with(second.connect(DAEMON_WEBSOCKET_PATH, &old).await, 401);
+    second.stop().await;
 }

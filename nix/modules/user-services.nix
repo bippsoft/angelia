@@ -3,7 +3,8 @@
 { lib }:
 let
   # The status `angelia-daemon` exits with when the coordinator refuses its
-  # join token or daemon token, as in `daemon.nix`. Retrying cannot help.
+  # join token or daemon token or revokes it while connected, as in
+  # `daemon.nix`. Retrying cannot help.
   daemonRefusedStatus = 2;
 in
 {
@@ -77,11 +78,11 @@ in
     else
       "${stateHome}/angelia-daemon";
 
-  # `angelia-daemon enroll` as an argument list, with `launcher` as the
+  # `angelia-daemon run` as an argument list, with `launcher` as the
   # program. Under launchd no credential reaches the daemon, so
   # `readJoinTokenFile` passes `joinTokenFile` as `--join-token-file`. Under
   # systemd the unit loads it as the credential `joinToken`.
-  daemonEnrollArgs =
+  daemonRunArgs =
     {
       cfg,
       launcher,
@@ -90,7 +91,7 @@ in
     }:
     [
       launcher
-      "enroll"
+      "run"
       "--coordinator"
       cfg.coordinatorUrl
       "--state-dir"
@@ -108,11 +109,13 @@ in
   # A launchd program running `args`. `KeepAlive.SuccessfulExit` false starts
   # the job again after any failed exit, and launchd has no counterpart of
   # `RestartPreventExitStatus`, so the script ends a refusal with status 0
-  # and the job stays stopped. The refusal stays in the log.
-  launchdEnroll =
+  # and the job stays stopped. The refusal stays in the log. A stop by
+  # launchd sends SIGTERM, and the daemon exits 0 after closing its
+  # connection.
+  launchdRun =
     pkgs: args:
     pkgs.writeShellApplication {
-      name = "angelia-daemon-enroll";
+      name = "angelia-daemon-run";
       text = ''
         status=0
         ${lib.escapeShellArgs args} || status=$?

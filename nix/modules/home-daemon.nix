@@ -3,9 +3,9 @@
 # user unit on Linux, per ADR 0041, so agents run as the user in the user's
 # home with the user's own `claude` and `codex` logins. The NixOS options
 # `user`, `group` and `stateDir` have no counterpart here. With
-# `coordinatorUrl` set, the service runs `angelia-daemon enroll` under ADR
-# 0045 with its token in `~/Library/Application Support/angelia-daemon` on
-# macOS and in `$XDG_STATE_HOME/angelia-daemon` on Linux.
+# `coordinatorUrl` set, the service runs `angelia-daemon run` under ADR 0045
+# and ADR 0047 with its token in `~/Library/Application Support/angelia-daemon`
+# on macOS and in `$XDG_STATE_HOME/angelia-daemon` on Linux.
 #
 # `nix/user-modules.nix` sets the default `package` and `toolsPackage` from
 # this flake.
@@ -24,7 +24,7 @@ let
 
   launcher = lib.getExe (user.daemonLauncher pkgs cfg);
 
-  enrollArgs = user.daemonEnrollArgs {
+  runArgs = user.daemonRunArgs {
     inherit cfg launcher;
     stateDir = user.daemonStateDir {
       inherit isDarwin;
@@ -34,7 +34,7 @@ let
     readJoinTokenFile = isDarwin;
   };
 
-  enrolls = cfg.coordinatorUrl != null;
+  dials = cfg.coordinatorUrl != null;
 in
 {
   imports = [ ./daemon-options.nix ];
@@ -51,7 +51,7 @@ in
             }
             // {
               ProgramArguments = [
-                (if enrolls then lib.getExe (user.launchdEnroll pkgs enrollArgs) else launcher)
+                (if dials then lib.getExe (user.launchdRun pkgs runArgs) else launcher)
               ];
               WorkingDirectory = config.home.homeDirectory;
             };
@@ -65,10 +65,11 @@ in
           # A user unit starts in the user's home and inherits the user's umask.
           Service = {
             Type = "exec";
-            ExecStart = if enrolls then lib.escapeShellArgs enrollArgs else launcher;
+            ExecStart = if dials then lib.escapeShellArgs runArgs else launcher;
             Restart = "on-failure";
             RestartSec = "5s";
-            # A refused join or daemon token needs the user, so the unit stops.
+            # A refused join or daemon token, or a revocation while connected,
+            # needs the user, so the unit stops.
             RestartPreventExitStatus = user.daemonRefusedStatus;
           }
           // lib.optionalAttrs (cfg.joinTokenFile != null) {

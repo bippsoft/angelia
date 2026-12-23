@@ -2,7 +2,7 @@
 # and Home Manager modules share, per ADR 0036 and ADR 0041. The NixOS module
 # adds the dedicated user and state directory, which a user's own agent does
 # not have. With `coordinatorUrl` set, each module runs `angelia-daemon
-# enroll` under ADR 0045.
+# run` under ADR 0045 and ADR 0047.
 { config, lib, ... }:
 let
   inherit (lib) mkOption types;
@@ -35,10 +35,11 @@ in
       example = "https://coordinator.example:8470";
       description = ''
         Base URL of the coordinator. When set, the service runs
-        `angelia-daemon enroll`, which exchanges the join token for a daemon
+        `angelia-daemon run`, which exchanges the join token for a daemon
         token on the first start and rotates the daemon token on each later
-        start, then connects once. Dial-out that stays connected arrives with
-        #29.
+        start and every 24 hours. It then stays connected to the coordinator
+        and dials again with backoff when the connection is lost. The daemon
+        opens no listening port.
       '';
     };
 

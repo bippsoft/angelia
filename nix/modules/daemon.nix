@@ -1,9 +1,10 @@
 # `services.angelia-daemon`, the NixOS module of ADR 0027 for the daemon. The
 # daemon reads no configuration file yet, so this module sets its package, its
 # user, its state directory and the tools of ADR 0032 on its `PATH`. With
-# `coordinatorUrl` set, the unit runs `angelia-daemon enroll` under ADR 0045,
-# which enrolls with the join token from `joinTokenFile` on the first start
-# and rotates the stored daemon token on each later one. The issue that adds a
+# `coordinatorUrl` set, the unit runs `angelia-daemon run` under ADR 0045 and
+# ADR 0047, which enrolls with the join token from `joinTokenFile` on the
+# first start, rotates the stored daemon token on each later one, and stays
+# connected to the coordinator. The issue that adds a
 # daemon configuration adds `settings` and `*File` secrets in the shape
 # `coordinator-options.nix` uses. `daemon-options.nix` holds the options this
 # module shares with the nix-darwin and Home Manager modules.
@@ -20,9 +21,9 @@ let
   # Refused tokens exit with this status, and retrying cannot help.
   refusedStatus = 2;
 
-  enroll = [
+  run = [
     (lib.getExe cfg.package)
-    "enroll"
+    "run"
     "--coordinator"
     cfg.coordinatorUrl
   ]
@@ -95,11 +96,11 @@ in
 
       serviceConfig = {
         Type = "exec";
-        ExecStart =
-          if cfg.coordinatorUrl == null then lib.getExe cfg.package else lib.escapeShellArgs enroll;
+        ExecStart = if cfg.coordinatorUrl == null then lib.getExe cfg.package else lib.escapeShellArgs run;
         Restart = "on-failure";
         RestartSec = "5s";
-        # A refused join or daemon token needs the operator, so the unit stops.
+        # A refused join or daemon token, or a revocation while connected,
+        # needs the operator, so the unit stops.
         RestartPreventExitStatus = refusedStatus;
         LoadCredential = lib.optional (cfg.joinTokenFile != null) "joinToken:${cfg.joinTokenFile}";
 

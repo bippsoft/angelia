@@ -267,8 +267,9 @@ in
           grep -qF -- '${coordinatorExe} --config ${configFile} owner bootstrap "$@"' ${lib.getExe bootstrap}
         '';
 
-      # The enrolling launchd agent runs a script that enrolls with the
-      # coordinator, reads the join token from its path, and stops on a refusal.
+      # The enrolling launchd agent runs a script that runs the daemon against
+      # the coordinator, reads the join token from its path, and stops on a
+      # refusal.
       launchdEnrollChecks =
         { plist, launcher }:
         ''
@@ -276,7 +277,7 @@ in
           cat "$script"
           for part in \
             ${launcher} \
-            'enroll --coordinator ${coordinatorUrl} --state-dir' \
+            'run --coordinator ${coordinatorUrl} --state-dir' \
             "'${home}/Library/Application Support/angelia-daemon'" \
             '--name laptop' \
             '--join-token-file ${joinTokenFile}' \
@@ -376,7 +377,7 @@ in
               units=${enrolled}/home-files/.config/systemd/user
               cat $units/angelia-daemon.service
               has angelia-daemon \
-                'ExecStart=${launcher} enroll --coordinator ${coordinatorUrl} --state-dir ${home}/.local/state/angelia-daemon --name laptop' \
+                'ExecStart=${launcher} run --coordinator ${coordinatorUrl} --state-dir ${home}/.local/state/angelia-daemon --name laptop' \
                 'LoadCredential=joinToken:${joinTokenFile}' \
                 'RestartPreventExitStatus=2'
               units=${units}

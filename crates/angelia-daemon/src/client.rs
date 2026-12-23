@@ -4,7 +4,9 @@
 //! WebSocket with tokio-tungstenite. An `https` URL runs both over
 //! tokio-rustls with the aws-lc-rs provider of ADR 0034 and the platform
 //! certificate verifier. Each connection carries one request, which is all
-//! enrollment needs. The long-running dial-out with reconnect is #29.
+//! enrollment needs. The dial-out of ADR 0047 in `dial` opens a new
+//! connection for each attempt, so each attempt resolves the host again and
+//! can reach another coordinator replica.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -81,6 +83,25 @@ pub enum ClientError {
 
     #[error("the WebSocket upgrade failed: {0}")]
     WebSocket(#[from] Box<tungstenite::Error>),
+}
+
+impl ClientError {
+    /// Whether the failure lies with the coordinator or the network, so a
+    /// later attempt can succeed. A refused token and a bad URL or TLS setup
+    /// are not transient.
+    pub fn is_transient(&self) -> bool {
+        match self {
+            ClientError::Connect { .. }
+            | ClientError::Timeout
+            | ClientError::Http(_)
+            | ClientError::Body(_)
+            | ClientError::WebSocket(_) => true,
+            ClientError::Scheme
+            | ClientError::Url
+            | ClientError::Tls(_)
+            | ClientError::Refused(_) => false,
+        }
+    }
 }
 
 /// An answer to a JSON request.

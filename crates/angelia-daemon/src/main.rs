@@ -7,6 +7,7 @@ use clap::{Args, Parser, Subcommand};
 use url::Url;
 
 mod client;
+mod dial;
 mod enroll;
 
 /// State directory used when neither `--state-dir` nor `STATE_DIRECTORY` names one.
@@ -19,7 +20,8 @@ const EXIT_REFUSED: u8 = 2;
 #[derive(Debug, Parser)]
 #[command(name = "angelia-daemon", version, about)]
 struct Cli {
-    /// Without a command, the daemon starts and exits until #29 adds dial-out.
+    /// Without a command, the daemon starts and exits, since it has no
+    /// coordinator to dial.
     #[command(subcommand)]
     command: Option<Command>,
 }
@@ -27,19 +29,24 @@ struct Cli {
 #[derive(Debug, Subcommand)]
 enum Command {
     /// Enroll with a join token, or rotate the stored daemon token, then
+    /// stay connected to the coordinator and reconnect when the connection
+    /// is lost.
+    Run(CoordinatorArgs),
+
+    /// Enroll with a join token, or rotate the stored daemon token, then
     /// connect to the coordinator once.
-    Enroll(EnrollArgs),
+    Enroll(CoordinatorArgs),
 }
 
 #[derive(Debug, Args)]
-struct EnrollArgs {
+struct CoordinatorArgs {
     /// Base URL of the coordinator, such as `https://coordinator.example:8470`.
-    #[arg(long, value_name = "URL")]
+    #[arg(long, value_name = "URL", env = "ANGELIA_DAEMON_COORDINATOR_URL")]
     coordinator: Url,
 
     /// File holding the join token. The systemd credential `joinToken` wins
     /// over it. Neither is read once the daemon holds a token.
-    #[arg(long, value_name = "PATH")]
+    #[arg(long, value_name = "PATH", env = "ANGELIA_DAEMON_JOIN_TOKEN_FILE")]
     join_token_file: Option<PathBuf>,
 
     /// Name the coordinator shows for this daemon, such as its host name.
@@ -57,11 +64,22 @@ fn main() -> ExitCode {
     angelia_tls::install_crypto_provider();
     match Cli::parse().command {
         None => ExitCode::SUCCESS,
-        Some(Command::Enroll(args)) => enroll(args),
+        Some(Command::Run(args)) => with_options(args, |options| async move {
+            dial::run(options, dial::Timing::DEFAULT, terminated())
+                .await
+                .map(|()| "Stopped.".to_owned())
+        }),
+        Some(Command::Enroll(args)) => with_options(args, enroll::enroll),
     }
 }
 
-fn enroll(args: EnrollArgs) -> ExitCode {
+/// Builds the options from `args`, runs `command` on a single-threaded
+/// runtime, and turns its result into the exit status.
+fn with_options<F, Fut>(args: CoordinatorArgs, command: F) -> ExitCode
+where
+    F: FnOnce(enroll::Options) -> Fut,
+    Fut: Future<Output = Result<String, enroll::EnrollError>>,
+{
     let runtime = match tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
@@ -99,7 +117,7 @@ fn enroll(args: EnrollArgs) -> ExitCode {
             name: args.name,
         });
     let result = match result {
-        Ok(options) => runtime.block_on(enroll::enroll(options)),
+        Ok(options) => runtime.block_on(command(options)),
         Err(error) => Err(error),
     };
     match result {
@@ -115,6 +133,24 @@ fn enroll(args: EnrollArgs) -> ExitCode {
                 ExitCode::FAILURE
             }
         }
+    }
+}
+
+/// Completes on SIGTERM, which systemd and launchd send to stop the
+/// service, or on SIGINT.
+async fn terminated() {
+    use tokio::signal::unix::{SignalKind, signal};
+    let mut terminate = match signal(SignalKind::terminate()) {
+        Ok(terminate) => terminate,
+        Err(error) => {
+            eprintln!("angelia-daemon: cannot watch for SIGTERM: {error}");
+            let _ = tokio::signal::ctrl_c().await;
+            return;
+        }
+    };
+    tokio::select! {
+        _ = terminate.recv() => {}
+        _ = tokio::signal::ctrl_c() => {}
     }
 }
 
@@ -136,27 +172,52 @@ mod tests {
     }
 
     #[test]
-    fn enroll_needs_a_coordinator_url() {
-        assert!(Cli::try_parse_from(["angelia-daemon", "enroll"]).is_err());
-        let cli = Cli::try_parse_from([
-            "angelia-daemon",
-            "enroll",
-            "--coordinator",
-            "http://127.0.0.1:8470",
-            "--name",
-            "devbox",
-        ])
-        .unwrap();
-        let Some(Command::Enroll(args)) = cli.command else {
-            panic!("expected enroll");
-        };
-        assert_eq!(args.coordinator.as_str(), "http://127.0.0.1:8470/");
-        assert_eq!(args.name.as_deref(), Some("devbox"));
+    fn run_and_enroll_need_a_coordinator_url() {
+        for command in ["run", "enroll"] {
+            // The variable would supply the URL, so the test makes sure it is unset.
+            if std::env::var_os("ANGELIA_DAEMON_COORDINATOR_URL").is_none() {
+                assert!(Cli::try_parse_from(["angelia-daemon", command]).is_err());
+            }
+            let cli = Cli::try_parse_from([
+                "angelia-daemon",
+                command,
+                "--coordinator",
+                "http://127.0.0.1:8470",
+                "--name",
+                "devbox",
+            ])
+            .unwrap();
+            let (Some(Command::Run(args)) | Some(Command::Enroll(args))) = cli.command else {
+                panic!("expected {command}");
+            };
+            assert_eq!(args.coordinator.as_str(), "http://127.0.0.1:8470/");
+            assert_eq!(args.name.as_deref(), Some("devbox"));
+        }
         assert!(
             Cli::try_parse_from(["angelia-daemon"])
                 .unwrap()
                 .command
                 .is_none()
+        );
+    }
+
+    #[test]
+    fn the_secret_path_and_the_url_can_come_from_the_environment() {
+        let command = Cli::command();
+        let run = command.find_subcommand("run").unwrap();
+        let env = |id: &str| {
+            run.get_arguments()
+                .find(|arg| arg.get_id() == id)
+                .and_then(|arg| arg.get_env())
+                .map(|name| name.to_string_lossy().into_owned())
+        };
+        assert_eq!(
+            env("join_token_file").as_deref(),
+            Some("ANGELIA_DAEMON_JOIN_TOKEN_FILE")
+        );
+        assert_eq!(
+            env("coordinator").as_deref(),
+            Some("ANGELIA_DAEMON_COORDINATOR_URL")
         );
     }
 }

@@ -29,6 +29,7 @@
         inputs.treefmt-nix.flakeModule
         inputs.git-hooks.flakeModule
         ./nix/rust.nix
+        ./nix/web.nix
       ];
 
       systems = [

@@ -3,3 +3,5 @@
 result
 result-*
 /target
+node_modules/
+dist/

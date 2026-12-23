@@ -1,6 +1,107 @@
 //! Wire protocol types shared by `angelia-daemon`, `angelia-coordinator` and the clients.
 //!
-//! The types arrive with protocol v1 under ADR 0008. Until then the crate is empty.
+//! All three programs speak JSON-RPC 2.0 over WebSocket under ADR 0008. Each
+//! WebSocket text frame carries one [`Envelope`], and the envelope carries one
+//! JSON-RPC [`Message`] as its payload.
+//!
+//! ```json
+//! {
+//!   "version": 1,
+//!   "routing": {
+//!     "tenant": "acme",
+//!     "daemon": "devbox-1",
+//!     "thread": "th-01",
+//!     "kind": "turn/start"
+//!   },
+//!   "traceparent": "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01",
+//!   "payload": {
+//!     "jsonrpc": "2.0",
+//!     "id": 7,
+//!     "method": "turn/start",
+//!     "params": { "prompt": "fix the build" }
+//!   }
+//! }
+//! ```
+//!
+//! The envelope keeps routing metadata in `routing` and the frame in
+//! `payload`, so M5 can encrypt the payload between client and daemon under
+//! ADR 0013 while the coordinator still routes on `routing`. The `traceparent`
+//! member carries trace context across processes under ADR 0014.
+//!
+//! # Protocol decisions
+//!
+//! The section "The v1 envelope" of [ADR 0008] is the source of truth for the
+//! envelope rules, and a change to them amends that record first. This list
+//! summarizes them for readers of the crate.
+//!
+//! - **Message kind.** `routing.kind` is the JSON-RPC method of the payload
+//!   frame, and a response carries the method of the request it answers.
+//!   [`Envelope::frame`] rejects a request or notification whose method
+//!   differs from the kind, since the coordinator checks permissions against
+//!   the kind.
+//! - **Nested routing.** [`Routing`] is a nested `routing` object beside
+//!   `payload`, so the payload stays raw JSON text.
+//! - **Tenant.** `tenant` is required, and a single-tenant deployment uses one
+//!   fixed tenant id. `daemon` and `thread` are omitted when a message
+//!   concerns no daemon or no thread.
+//! - **Unknown members.** The envelope ignores members it does not know, so
+//!   an optional member can arrive within v1. A member that older peers must
+//!   not ignore needs a new protocol version. JSON-RPC frames reject unknown
+//!   members, because JSON-RPC 2.0 fixes their shape.
+//! - **Reply routing.** The envelope names no reply address yet. A
+//!   correlation member has to be added to `routing` before M5 encrypts
+//!   payloads and hides the JSON-RPC id.
+//! - **Not in v1.** Batch arrays, requests with a `null` id and W3C
+//!   `tracestate` are not supported.
+//!
+//! Two details belong to this crate alone. [`TenantId`], [`DaemonId`] and
+//! [`ThreadId`] are strings with no format enforced, so storage under ADR 0010
+//! can choose a scheme later. A request id is an `i64` or a string.
+//!
+//! [ADR 0008]: https://github.com/bippsoft/angelia/blob/main/docs/adr/0008-wire-protocol.md
+//!
+//! # Schemas
+//!
+//! Every public type implements [`schemars::JsonSchema`] for the code
+//! generation in #18. [`Payload`] has the schema of any JSON value, which
+//! #18 may narrow to the frame schema while payloads stay plaintext.
+
+mod envelope;
+pub mod jsonrpc;
+
+pub use envelope::{DaemonId, Envelope, Payload, ProtocolVersion, Routing, TenantId, ThreadId};
+pub use jsonrpc::{
+    ErrorObject, FrameError, Id, JsonRpcVersion, Message, Notification, Outcome, Params, Request,
+    Response, error_code,
+};
+
+/// Why a message could not be decoded.
+#[derive(Debug, thiserror::Error)]
+pub enum DecodeError {
+    /// The text is not JSON, or does not have the shape of an envelope.
+    #[error("invalid message: {0}")]
+    Json(#[from] serde_json::Error),
+    /// The envelope declares a protocol version this build does not speak.
+    #[error(
+        "unsupported protocol version {found}, this build speaks {}",
+        ProtocolVersion::CURRENT
+    )]
+    UnsupportedVersion {
+        /// The version number the envelope declared.
+        found: u64,
+    },
+    /// The payload is not a valid JSON-RPC 2.0 frame.
+    #[error("malformed JSON-RPC frame: {0}")]
+    Frame(#[from] FrameError),
+    /// The payload method differs from the routing kind.
+    #[error("routing kind `{kind}` does not match payload method `{method}`")]
+    KindMismatch {
+        /// The kind named in the routing metadata.
+        kind: String,
+        /// The method named in the payload frame.
+        method: String,
+    },
+}
 
 #[cfg(test)]
 mod tests {

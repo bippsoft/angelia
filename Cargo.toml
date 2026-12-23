@@ -26,3 +26,7 @@ opentelemetry_sdk = { version = "0.33.1", default-features = false, features = [
 tracing = "0.1.45"
 tracing-opentelemetry = { version = "0.34.0", default-features = false }
 tracing-subscriber = { version = "0.3.24", default-features = false, features = ["ansi", "env-filter", "fmt", "json", "registry", "std"] }
+
+# Protocol types, framing and schema generation in `angelia-protocol`.
+schemars = { version = "1.2.3", features = ["raw_value"] }
+serde_json = { version = "1.0.157", features = ["raw_value"] }

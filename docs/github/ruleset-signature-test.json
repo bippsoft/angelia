@@ -1,0 +1,13 @@
+{
+  "name": "Signature test on ruleset-test branches",
+  "target": "branch",
+  "enforcement": "active",
+  "bypass_actors": [],
+  "conditions": {
+    "ref_name": {
+      "include": ["refs/heads/ruleset-test/**"],
+      "exclude": []
+    }
+  },
+  "rules": [{ "type": "required_signatures" }]
+}

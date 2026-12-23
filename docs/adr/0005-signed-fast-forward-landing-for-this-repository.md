@@ -11,7 +11,7 @@ The argument of the product is that a human signs what lands. GitHub's merge met
 
 `main` in `bippsoft/angelia` is protected by a ruleset that requires signed commits, linear history and passing status checks. The squash and merge buttons are disabled. Work happens on branches as unsigned commits, and the history is shaped and then signed once with the maintainer's YubiKey before it is pushed. A pull request runs CI, and when the checks pass the same signed SHA is pushed to `main` as a fast-forward, after which GitHub marks the pull request merged. The maintainer is a bypass actor for any rule that would otherwise demand a pull request merge.
 
-The ruleset used here is the same template that ships with the landing documentation in [ADR 0020](0020-landing-flow.md).
+The ruleset used here is the same template that ships with the landing documentation in [ADR 0020](0020-landing-flow.md). It lives in [`docs/github/`](../github/) with the merge settings and the commands that apply both. It has no pull request rule, so it lists no bypass actor.
 
 ## Consequences
 

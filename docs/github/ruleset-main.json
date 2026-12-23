@@ -1,0 +1,29 @@
+{
+  "name": "Signed fast-forward landing on main",
+  "target": "branch",
+  "enforcement": "active",
+  "bypass_actors": [],
+  "conditions": {
+    "ref_name": {
+      "include": ["refs/heads/main"],
+      "exclude": []
+    }
+  },
+  "rules": [
+    { "type": "required_signatures" },
+    { "type": "required_linear_history" },
+    { "type": "non_fast_forward" },
+    { "type": "deletion" },
+    {
+      "type": "required_status_checks",
+      "parameters": {
+        "strict_required_status_checks_policy": false,
+        "required_status_checks": [
+          { "context": "nix flake check (x86_64-linux)", "integration_id": 15368 },
+          { "context": "nix flake check (aarch64-linux)", "integration_id": 15368 },
+          { "context": "cargo deny check advisories", "integration_id": 15368 }
+        ]
+      }
+    }
+  ]
+}

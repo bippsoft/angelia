@@ -44,7 +44,7 @@ The daemon builds the final commit itself, so the signed bytes are produced in o
 5. The daemon pushes the commit to `angelia/<task>` with `git push --force-with-lease` and opens a pull request so CI runs.
 6. Once the required checks pass, the daemon fast-forwards the target branch to the same SHA, and GitHub marks the pull request merged. In a jj repository the daemon then runs `jj git import`.
 
-Each signing request is bound to a nonce, the tenant, the repository, the target ref and the expected parent, so a replayed approval or a substituted payload fails. Repositories are configured with a ruleset that requires signed commits and linear history, and the docs ship a template for it ([ADR 0005](adr/0005-signed-fast-forward-landing-for-this-repository.md)).
+Each signing request is bound to a nonce, the tenant, the repository, the target ref and the expected parent, so a replayed approval or a substituted payload fails. Repositories are configured with a ruleset that requires signed commits and linear history, and [`docs/github/`](github/) ships a template for it ([ADR 0005](adr/0005-signed-fast-forward-landing-for-this-repository.md)).
 
 ### Agents
 
@@ -59,7 +59,7 @@ crates/       Cargo workspace, every crate named angelia-*
 apps/         web, desktop (Tauri around web), mobile (from M4)
 packages/     ui, protocol (generated TypeScript)
 nix/          modules, packages
-docs/         design.md, adr/
+docs/         design.md, adr/, github/
 justfile      root recipes, delegating to justfiles in sub-trees
 flake.nix     flake-parts, crane, treefmt-nix, git-hooks.nix
 ```

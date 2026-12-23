@@ -20,7 +20,7 @@ concurrency:
 
 jobs:
   flake-check:
-    # The ruleset on main requires these names, so a rename here must change the ruleset too.
+    # The ruleset on main requires the two Linux names, so a rename here must change docs/github/ruleset-main.json too.
     name: nix flake check (${{ matrix.system }})
     # The flake inputs are locked, so a daily run would repeat the last push run.
     if: github.event_name != 'schedule'
@@ -65,7 +65,7 @@ jobs:
       - run: nix flake check -L
 
   advisories:
-    # The ruleset on main requires this name, so a rename here must change the ruleset too.
+    # The ruleset on main requires this name, so a rename here must change docs/github/ruleset-main.json too.
     name: cargo deny check advisories
     # The advisory database needs network access, which the `nix flake check`
     # sandbox does not have, so this check runs in the devShell instead.

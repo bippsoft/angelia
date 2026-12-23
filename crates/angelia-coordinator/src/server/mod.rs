@@ -34,6 +34,7 @@ use crate::auth::Accounts;
 use crate::storage::{Storage, TokenHash, User};
 use crate::tenant;
 
+pub mod client_address;
 mod http;
 pub mod limits;
 pub mod rpc;
@@ -63,6 +64,7 @@ pub struct Server {
     storage: Arc<dyn Storage>,
     accounts: Accounts,
     limits: limits::LoginLimits,
+    trusted_proxies: client_address::TrustedProxies,
     tls: Option<TlsAcceptor>,
     /// Sessions logged out, so their open connections close.
     revoked: broadcast::Sender<TokenHash>,
@@ -75,16 +77,19 @@ pub struct Server {
 impl Server {
     /// A server over `storage`, which `accounts` also uses. With `tls` the
     /// listener speaks TLS, and without it plain HTTP for loopback or a
-    /// reverse proxy.
+    /// reverse proxy, whose forwarded client address is believed when it is
+    /// among `trusted_proxies`.
     pub fn new(
         storage: Arc<dyn Storage>,
         accounts: Accounts,
         tls: Option<TlsAcceptor>,
+        trusted_proxies: client_address::TrustedProxies,
     ) -> Arc<Self> {
         Arc::new(Self {
             storage,
             accounts,
             limits: limits::LoginLimits::new(),
+            trusted_proxies,
             tls,
             revoked: broadcast::channel(64).0,
             stopping: watch::Sender::new(false),

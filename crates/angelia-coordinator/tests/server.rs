@@ -9,6 +9,7 @@ use std::time::{Duration, SystemTime};
 use angelia_coordinator::auth::{Accounts, SESSION_LIFETIME, StartBootstrap};
 use angelia_coordinator::config::Tls;
 use angelia_coordinator::secret::{Resolved, SecretOrigin};
+use angelia_coordinator::server::client_address::TrustedProxies;
 use angelia_coordinator::server::limits::ADDRESS_BURST;
 use angelia_coordinator::server::{self, CLOSE_LOGGED_OUT, CLOSE_SESSION_EXPIRED, Server};
 use angelia_coordinator::storage::{SqliteStorage, Storage};
@@ -80,6 +81,11 @@ struct Options {
 }
 
 async fn start(options: Options) -> Running {
+    start_behind(options, TrustedProxies::default()).await
+}
+
+/// Starts a server that believes the forwarded headers of `trusted_proxies`.
+async fn start_behind(options: Options, trusted_proxies: TrustedProxies) -> Running {
     angelia_tls::install_crypto_provider();
     let dir = TempDir::new();
     let storage: Arc<dyn Storage> = Arc::new(
@@ -126,7 +132,12 @@ async fn start(options: Options) -> Running {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
     let (stop, stopped) = oneshot::channel();
-    let server = Server::new(Arc::clone(&storage), accounts(&storage), acceptor);
+    let server = Server::new(
+        Arc::clone(&storage),
+        accounts(&storage),
+        acceptor,
+        trusted_proxies,
+    );
     let task = tokio::spawn(server.serve(listener, async {
         let _ = stopped.await;
     }));
@@ -489,6 +500,47 @@ async fn failed_logins_are_rate_limited() {
     assert_eq!(answer.json()["error"], "rate_limited");
     let retry: u64 = answer.header("retry-after").unwrap().parse().unwrap();
     assert!((1..=12).contains(&retry), "{retry}");
+    server.stop().await;
+}
+
+/// Fails logins until the address bucket is empty, then reports whether one
+/// more attempt with `forwarded_for` is rate limited.
+async fn limited_after_burst(server: &Running, burst_from: &str, then_from: &str) -> bool {
+    let wrong = json!({"username": "owner", "password": "wrong password, long enough"}).to_string();
+    for _ in 0..ADDRESS_BURST {
+        let headers = [("x-forwarded-for", burst_from)];
+        let answer = server
+            .http("POST", server::LOGIN_PATH, &headers, Some(&wrong))
+            .await;
+        assert_eq!(answer.status, 401, "{}", answer.body);
+    }
+    let headers = [("x-forwarded-for", then_from)];
+    let answer = server
+        .http("POST", server::LOGIN_PATH, &headers, Some(&wrong))
+        .await;
+    answer.status == 429
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_trusted_proxy_gives_each_client_its_own_limit() {
+    let options = Options {
+        tls: false,
+        owner: true,
+    };
+    let server = start_behind(options, TrustedProxies::parse(&["127.0.0.1"]).unwrap()).await;
+    assert!(!limited_after_burst(&server, "203.0.113.1", "203.0.113.2").await);
+    assert!(limited_after_burst(&server, "203.0.113.3", "203.0.113.3").await);
+    server.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn forwarded_headers_are_ignored_without_trusted_proxies() {
+    let options = Options {
+        tls: false,
+        owner: true,
+    };
+    let server = start(options).await;
+    assert!(limited_after_burst(&server, "203.0.113.1", "203.0.113.2").await);
     server.stop().await;
 }
 

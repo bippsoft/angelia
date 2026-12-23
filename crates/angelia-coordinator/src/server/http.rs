@@ -5,7 +5,7 @@
 //! `{"error": <code>, "message": <text>}` with a stable snake_case code.
 
 use std::fmt::Display;
-use std::net::SocketAddr;
+use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
 use std::time::{Instant, SystemTime};
 
@@ -107,14 +107,17 @@ struct LoggedIn<'a> {
 
 /// `POST /api/v1/login`.
 async fn login(server: &Server, request: Request<Incoming>, peer: SocketAddr) -> Response<Body> {
+    let client = server
+        .trusted_proxies
+        .client_address(peer.ip(), request.headers());
     let body: LoginBody = match read_json(request).await {
         Ok(body) => body,
         Err(response) => return response,
     };
     let password = SecretString::from(body.password);
-    let attempt = match server.limits.begin(peer.ip(), Instant::now()) {
+    let attempt = match server.limits.begin(client, Instant::now()) {
         Ok(attempt) => attempt,
-        Err(refusal) => return refused(refusal),
+        Err(refusal) => return refused(refusal, client),
     };
     match server
         .accounts
@@ -123,11 +126,11 @@ async fn login(server: &Server, request: Request<Incoming>, peer: SocketAddr) ->
     {
         Ok(issued) => {
             attempt.succeeded();
-            tracing::info!(user = %issued.user.id, %peer, "logged in");
+            tracing::info!(user = %issued.user.id, %client, %peer, "logged in");
             logged_in(server, &issued)
         }
         Err(AuthError::InvalidCredentials) => {
-            tracing::info!(%peer, "refused a login with a wrong username or password");
+            tracing::info!(%client, %peer, "refused a login with a wrong username or password");
             error(
                 StatusCode::UNAUTHORIZED,
                 "invalid_credentials",
@@ -145,6 +148,9 @@ async fn bootstrap(
     request: Request<Incoming>,
     peer: SocketAddr,
 ) -> Response<Body> {
+    let client = server
+        .trusted_proxies
+        .client_address(peer.ip(), request.headers());
     let body: BootstrapBody = match read_json(request).await {
         Ok(body) => body,
         Err(response) => return response,
@@ -152,9 +158,9 @@ async fn bootstrap(
     let token = SecretString::from(body.token);
     let password = SecretString::from(body.password);
     let subject = body.username.as_deref().unwrap_or(DEFAULT_OWNER_SUBJECT);
-    let attempt = match server.limits.begin(peer.ip(), Instant::now()) {
+    let attempt = match server.limits.begin(client, Instant::now()) {
         Ok(attempt) => attempt,
-        Err(refusal) => return refused(refusal),
+        Err(refusal) => return refused(refusal, client),
     };
     let created = server
         .accounts
@@ -184,12 +190,12 @@ async fn bootstrap(
             if status != StatusCode::FORBIDDEN {
                 attempt.succeeded();
             }
-            tracing::info!(%peer, code, "refused a bootstrap");
+            tracing::info!(%client, %peer, code, "refused a bootstrap");
             return error(status, code, refused);
         }
     };
     attempt.succeeded();
-    tracing::info!(user = %owner.id, subject = %owner.identity.subject, %peer, "created the owner account");
+    tracing::info!(user = %owner.id, subject = %owner.identity.subject, %client, %peer, "created the owner account");
     match server
         .accounts
         .login(subject, &password, SystemTime::now())
@@ -342,10 +348,11 @@ async fn read_json<T: DeserializeOwned>(request: Request<Incoming>) -> Result<T,
         .map_err(|failure| error(StatusCode::BAD_REQUEST, "invalid_request", failure))
 }
 
-fn refused(refusal: Refusal) -> Response<Body> {
+fn refused(refusal: Refusal, client: IpAddr) -> Response<Body> {
     let (mut response, retry_after) = match refusal {
         Refusal::RateLimited { retry_after } => {
             tracing::warn!(
+                %client,
                 retry_after_secs = retry_after.as_secs(),
                 "refused a login attempt, since too many failed"
             );

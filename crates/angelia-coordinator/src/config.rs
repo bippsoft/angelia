@@ -16,10 +16,11 @@ use figment::providers::{Format, Toml};
 use figment::value::{Dict, Map, Value};
 use figment::{Figment, Metadata, Profile, Provider};
 use secrecy::{SecretSlice, SecretString};
-use serde::Deserialize;
+use serde::{Deserialize, Deserializer};
 use url::Url;
 
 use crate::secret::{self, REDACTED, Resolved, SecretError, SecretLoader, SecretSpec};
+use crate::server::client_address::{InvalidProxy, TrustedProxies};
 
 /// Prefix of every environment variable that overrides a configuration key.
 pub const ENV_PREFIX: &str = "ANGELIA_COORDINATOR_";
@@ -88,6 +89,10 @@ pub struct Settings {
     pub listen_address: Option<SocketAddr>,
     pub web_dir: Option<PathBuf>,
     pub bootstrap_token_file: Option<PathBuf>,
+    /// Addresses and CIDR ranges of reverse proxies whose forwarded client
+    /// address is believed. An environment variable gives them comma-separated.
+    #[serde(deserialize_with = "list_or_commas")]
+    pub trusted_proxies: Vec<String>,
     pub database: DatabaseSettings,
     pub tls: TlsSettings,
     pub otlp: OtlpSettings,
@@ -121,6 +126,26 @@ pub struct LogSettings {
     pub format: Option<LogFormat>,
 }
 
+/// A TOML list, or one string of comma-separated entries as an environment
+/// variable carries it.
+fn list_or_commas<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Vec<String>, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Entries {
+        List(Vec<String>),
+        Text(String),
+    }
+    Ok(match Entries::deserialize(deserializer)? {
+        Entries::List(list) => list,
+        Entries::Text(text) => text
+            .split(',')
+            .map(str::trim)
+            .filter(|entry| !entry.is_empty())
+            .map(str::to_owned)
+            .collect(),
+    })
+}
+
 /// Output format of the log layer.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -135,6 +160,8 @@ pub enum LogFormat {
 pub struct Config {
     pub state_dir: PathBuf,
     pub listen_address: SocketAddr,
+    /// Reverse proxies whose forwarded client address is believed. None by default.
+    pub trusted_proxies: TrustedProxies,
     pub web_dir: Option<PathBuf>,
     pub database: Database,
     pub tls: Option<Tls>,
@@ -185,6 +212,9 @@ pub enum ConfigError {
 
     #[error(transparent)]
     Secret(#[from] SecretError),
+
+    #[error(transparent)]
+    TrustedProxy(#[from] InvalidProxy),
 
     #[error("environment variable `{name}` is not valid UTF-8")]
     EnvNotUnicode { name: String },
@@ -264,6 +294,8 @@ impl Config {
                 .expect("the default listen address parses")
         });
 
+        let trusted_proxies = TrustedProxies::parse(&settings.trusted_proxies)?;
+
         let loader = SecretLoader::new(env.path("CREDENTIALS_DIRECTORY"));
 
         let database = match settings.database.url {
@@ -332,6 +364,7 @@ impl Config {
         Ok(Self {
             state_dir,
             listen_address,
+            trusted_proxies,
             web_dir,
             database,
             tls,
@@ -353,6 +386,7 @@ impl Config {
         let mut entries = vec![
             ("stateDir", self.state_dir.display().to_string()),
             ("listenAddress", self.listen_address.to_string()),
+            ("trustedProxies", self.trusted_proxies.to_string()),
             (
                 "webDir",
                 self.web_dir
@@ -580,6 +614,7 @@ mod tests {
         assert!(config.tls.is_none());
         assert!(config.otlp_endpoint.is_none());
         assert!(config.web_dir.is_none());
+        assert!(config.trusted_proxies.is_empty());
         assert_eq!(config.log.filter, DEFAULT_LOG_FILTER);
         assert_eq!(config.log.format, LogFormat::Text);
     }
@@ -637,6 +672,32 @@ mod tests {
 
         let from_file = load(r#"webDir = "/srv/web""#, &wrapper).unwrap();
         assert_eq!(from_file.web_dir.as_deref(), Some(Path::new("/srv/web")));
+    }
+
+    #[test]
+    fn trusted_proxies_come_from_a_list_or_a_comma_separated_variable() {
+        let from_file = load(r#"trustedProxies = ["127.0.0.1", "10.0.0.0/8"]"#, &[]).unwrap();
+        assert_eq!(
+            from_file.trusted_proxies.to_string(),
+            "127.0.0.1/32, 10.0.0.0/8"
+        );
+
+        let from_env = load(
+            r#"trustedProxies = ["127.0.0.1"]"#,
+            &[("ANGELIA_COORDINATOR_TRUSTED_PROXIES", "::1, fd00::/8,")],
+        )
+        .unwrap();
+        assert_eq!(from_env.trusted_proxies.to_string(), "::1/128, fd00::/8");
+        assert!(
+            from_env
+                .effective_entries()
+                .contains(&("trustedProxies", "::1/128, fd00::/8".to_owned()))
+        );
+
+        let error = load(r#"trustedProxies = ["proxy.internal"]"#, &[]).unwrap_err();
+        assert!(matches!(error, ConfigError::TrustedProxy(_)), "{error}");
+        assert!(error.to_string().contains("`proxy.internal`"), "{error}");
+        assert!(load("trustedProxies = 1", &[]).is_err());
     }
 
     #[test]

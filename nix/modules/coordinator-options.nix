@@ -136,6 +136,15 @@ in
 
               listenAddress = nullable types.str "Socket address to listen on. The coordinator defaults to `127.0.0.1:8470`.";
 
+              trustedProxies = nullable (types.listOf types.str) ''
+                Addresses and CIDR ranges of reverse proxies, such as
+                `127.0.0.1` or `10.0.0.0/8`. For a request from one of them, the
+                client address for the per-address login limit and the log comes
+                from `Forwarded` or `X-Forwarded-For`, and a request carrying
+                both uses the proxy's own address. Headers from any other peer
+                are ignored. The coordinator trusts no proxy by default.
+              '';
+
               webDir = nullable types.path "Directory of the web build. The package wrapper sets the bundled build.";
 
               bootstrapTokenFile = secretFile ''

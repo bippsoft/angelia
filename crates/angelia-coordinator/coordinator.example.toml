@@ -13,6 +13,14 @@
 # Defaults to `$STATE_DIRECTORY`, then to /var/lib/angelia-coordinator.
 stateDir = "/var/lib/angelia-coordinator"
 listenAddress = "127.0.0.1:8470"
+# Reverse proxies whose `Forwarded` or `X-Forwarded-For` header names the
+# client address that the per-address login limit and the log use. Each entry
+# is an address or a CIDR range. The list is walked from the nearest hop, and
+# the first address not listed is the client. A request carrying both headers
+# or a malformed one keeps the proxy's address. Headers from any peer not
+# listed are ignored. Empty by default. As an environment variable the entries
+# are comma-separated, as in `ANGELIA_COORDINATOR_TRUSTED_PROXIES=127.0.0.1,::1`.
+# trustedProxies = ["127.0.0.1", "::1"]
 # Defaults to `$ANGELIA_WEB_DIR`, which the Nix wrapper sets.
 # webDir = "/srv/angelia-web"
 bootstrapTokenFile = "/run/secrets/angelia-bootstrap-token"

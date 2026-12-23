@@ -207,7 +207,7 @@ async fn serve(config: &Config, storage: Arc<dyn Storage>, accounts: Accounts) -
         .local_addr()
         .map_or_else(|_| config.listen_address.to_string(), |a| a.to_string());
     tracing::info!(address, tls = tls.is_some(), "listening");
-    Server::new(storage, accounts, tls)
+    Server::new(storage, accounts, tls, config.trusted_proxies.clone())
         .serve(listener, shutdown_signal())
         .await;
     ExitCode::SUCCESS

@@ -8,8 +8,10 @@
 //! Failed attempts drain two token buckets, one per client address and one for
 //! the whole coordinator. Each attempt takes a token from both before any
 //! hashing, and an attempt that succeeds gives them back. An attempt that finds
-//! either bucket empty is refused without a hash. Behind a reverse proxy every
-//! client shares the proxy's address, so the two buckets then act as one.
+//! either bucket empty is refused without a hash. The client address is the
+//! one [`super::client_address`] finds, so behind a proxy named in
+//! `trustedProxies` each client has its own bucket. Behind any other proxy
+//! every client shares the proxy's address, so the two buckets act as one.
 
 use std::collections::HashMap;
 use std::net::IpAddr;

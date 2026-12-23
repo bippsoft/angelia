@@ -70,7 +70,7 @@ flake.nix     flake-parts, crane, treefmt-nix, git-hooks.nix
 
 The web client covers the session sidebar, agent chat, diff review, terminal and browser preview, and it can review but cannot sign. The coordinator serves it from its own origin, so the session cookie authenticates its WebSocket, and its protocol client reconnects with backoff and replays its subscriptions ([ADR 0046](adr/0046-web-shell-protocol-client-and-browser-tests.md)). Diff review and the inline diffs of the chat render through `react-diff-view`, highlighted by highlight.js grammars through `lowlight` ([ADR 0049](adr/0049-diff-viewer-library.md)). The desktop app wraps the same React code in Tauri 2 and adds signing, local terminals and native notifications. The mobile app is Tauri 2 with a custom NFC plugin for YubiKey APDUs, and it is a review and signing surface first ([ADR 0024](adr/0024-mobile-stack.md)).
 
-The chat surface has a terminal look built from DOM elements, with monospace type, token themes, one-line tool cards, a status line and keyboard-first control ([ADR 0026](adr/0026-chat-surface.md)). Every action is registered in a central command registry that binds it to a shortcut ([ADR 0025](adr/0025-frontend-stack.md)).
+The chat surface has a terminal look built from DOM elements, with monospace type, token themes, one-line tool cards, a status line and keyboard-first control ([ADR 0026](adr/0026-chat-surface.md)). Every action is registered in a central command registry that binds it to a shortcut ([ADR 0025](adr/0025-frontend-stack.md)). Themes are JSON in a fixed token set, a deployment adds its own through `packages.web.withThemes`, and the registry generates the command palette and the shortcut list ([ADR 0048](adr/0048-token-themes-glyph-sets-and-command-registry.md)).
 
 ## Milestones
 
@@ -153,4 +153,5 @@ Angelia is in prerelease. No version numbers are cut until these milestones are 
 | [0045](adr/0045-daemon-enrollment-and-join-tokens.md) | Daemon enrollment with join tokens |
 | [0046](adr/0046-web-shell-protocol-client-and-browser-tests.md) | Web shell, protocol client and browser tests |
 | [0047](adr/0047-daemon-dial-out-and-reconnect.md) | Daemon dial-out and reconnect |
+| [0048](adr/0048-token-themes-glyph-sets-and-command-registry.md) | Token themes, glyph sets and the command registry |
 | [0049](adr/0049-diff-viewer-library.md) | Diff viewer library |

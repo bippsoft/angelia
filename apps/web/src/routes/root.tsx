@@ -1,4 +1,4 @@
-import { client, sessionKey } from "../connection.ts";
+import { CommandPalette, GLYPH_SET_NAMES, ShortcutHelp } from "@angelia/ui";
 import { useQueryClient } from "@tanstack/react-query";
 import {
   type ErrorComponentProps,
@@ -6,7 +6,17 @@ import {
   Outlet,
   useRouter,
 } from "@tanstack/react-router";
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
+
+import {
+  nextGlyphs,
+  nextTheme,
+  setGlyphs,
+  setTheme,
+  useAppearance,
+} from "../appearance.ts";
+import { registry } from "../commands.ts";
+import { client, sessionKey } from "../connection.ts";
 
 /** Sends the user to the login screen when the session ends under them. */
 export function Root() {
@@ -35,7 +45,94 @@ export function Root() {
     [router, queryClient],
   );
 
-  return <Outlet />;
+  return (
+    <>
+      <Outlet />
+      <GlobalCommands />
+    </>
+  );
+}
+
+/** The commands every screen offers, with the palette and the shortcut list. */
+function GlobalCommands() {
+  const [palette, setPalette] = useState(false);
+  const [help, setHelp] = useState(false);
+  const { themes } = useAppearance();
+
+  useEffect(
+    () =>
+      registry.register([
+        {
+          id: "palette.open",
+          title: "Open the command palette",
+          group: "General",
+          shortcut: "Mod+K",
+          run: () => {
+            setHelp(false);
+            setPalette((open) => !open);
+          },
+        },
+        {
+          id: "help.shortcuts",
+          title: "Show keyboard shortcuts",
+          group: "General",
+          shortcut: "?",
+          run: () => {
+            setPalette(false);
+            setHelp((open) => !open);
+          },
+        },
+        {
+          id: "theme.next",
+          title: "Next theme",
+          group: "Appearance",
+          shortcut: "Alt+T",
+          run: nextTheme,
+        },
+        {
+          id: "glyphs.next",
+          title: "Next glyph set",
+          group: "Appearance",
+          shortcut: "Alt+G",
+          run: nextGlyphs,
+        },
+        ...GLYPH_SET_NAMES.map((name) => ({
+          id: `glyphs.use.${name}`,
+          title: `Glyphs: ${name}`,
+          group: "Appearance",
+          run: () => setGlyphs(name),
+        })),
+      ]),
+    [],
+  );
+
+  useEffect(
+    () =>
+      registry.register(
+        themes.map((theme) => ({
+          id: `theme.use.${theme.id}`,
+          title: `Theme: ${theme.name}`,
+          group: "Appearance",
+          run: () => setTheme(theme.id),
+        })),
+      ),
+    [themes],
+  );
+
+  return (
+    <>
+      <CommandPalette
+        registry={registry}
+        open={palette}
+        onClose={() => setPalette(false)}
+      />
+      <ShortcutHelp
+        registry={registry}
+        open={help}
+        onClose={() => setHelp(false)}
+      />
+    </>
+  );
 }
 
 export function RootError({ error }: ErrorComponentProps) {

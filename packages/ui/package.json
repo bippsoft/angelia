@@ -9,12 +9,14 @@
     ".": "./src/index.ts"
   },
   "scripts": {
-    "typecheck": "tsc"
+    "typecheck": "tsc",
+    "test": "node --test --test-reporter=spec \"src/**/*.test.ts\""
   },
   "peerDependencies": {
     "react": "catalog:"
   },
   "devDependencies": {
+    "@types/node": "^24.19.5",
     "@types/react": "catalog:",
     "react": "catalog:",
     "typescript": "catalog:"

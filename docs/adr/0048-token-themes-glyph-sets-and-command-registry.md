@@ -1,0 +1,56 @@
+# 0048. Token themes, glyph sets and the command registry
+
+- Status: Accepted
+- Date: 2026-12-23
+
+## Context
+
+[ADR 0026](0026-chat-surface.md) gives the chat surface monospace type, a token theme loaded from JSON that Nix can also declare, and selectable glyph sets. [ADR 0025](0025-frontend-stack.md) requires a central command registry that the shortcut map, the command palette and the help screen all read. [ADR 0046](0046-web-shell-protocol-client-and-browser-tests.md) left the shell on one stylesheet of custom properties and expected Tailwind, shadcn/ui and the token themes with #52.
+
+Three facts constrain the design. The coordinator sends `Content-Security-Policy: default-src 'self'` with HTML, which refuses a generated `<style>` element and permits styles set from script through the CSSOM. The coordinator serves any file in its web directory, so a file added to the build reaches the client with no change to the coordinator. The desktop app of #62 wraps the same React code in Tauri, so the tokens and the registry cannot read browser globals such as `window`, `location` or `localStorage`.
+
+## Decision
+
+**Tokens.** A theme is a JSON object with `id`, `name`, `scheme`, `colors` and `font`. `scheme` is `dark` or `light`. `colors` sets thirteen tokens, which are `background`, `surface`, `foreground`, `muted`, `border`, `accent`, `selection`, `success`, `warning`, `danger`, `added`, `removed` and `thinking`. Every color is a hex color. `font` holds `family`, a CSS font-family list, `size` from 10 to 32 pixels and `line_height` from 1 to 3. `parseTheme` in `@angelia/ui` refuses a missing token, an unknown key, a color that is not hex and a font family holding `;`, `{`, `}`, `<`, `>` or a backslash. A misspelled token fails, and no value can end its declaration. `applyTheme` sets `--color-<token>`, `--font-family`, `--font-size`, `--line-height` and `color-scheme` on the root element through the CSSOM, and writes the theme id to `data-theme`.
+
+**Built-in and supplied themes.** `angelia-dark` and `angelia-light` ship in `packages/ui/themes` and are part of every build. A deployment adds themes with `packages.web.withThemes`, which takes a list of attribute sets in the token format or paths to JSON files. It checks them by running `packages/ui/src/check-themes.ts` under Node, which uses the same parser as the client, and writes them as `themes.json` beside `index.html`. A theme the client would refuse fails the Nix build. A supplied theme may not reuse a built-in id. An operator points `settings.webDir` of the coordinator module at the result. The client fetches `/themes.json` at start, and a missing file means the build carries no supplied themes. The `web-themes` flake check builds one supplied theme through `withThemes`.
+
+**The chosen theme.** The client stores the chosen theme whole in `localStorage` under `angelia.theme`, so a supplied theme applies before the first paint. Once `themes.json` loads, the stored theme is replaced by its current version, or by the built-in theme of its scheme when the deployment no longer supplies it. Without a stored choice the client follows `prefers-color-scheme`. The choice belongs to the browser and not to the account.
+
+**Glyph sets.** `unicode`, `nerd` and `ascii` name the same 21 glyphs, which cover tool card states, todo states, disclosure, thinking, approvals, questions, the prompt, status line segments and the connection. `unicode` stays out of the private use area, `nerd` takes its code points from the Nerd Fonts private use area, and `ascii` holds printable ASCII only. The default font list ends with `Symbols Nerd Font Mono`, so `nerd` renders wherever that font is installed. `unicode` is the default, and the choice is stored under `angelia.glyphs`.
+
+**Command registry.** `CommandRegistry` in `@angelia/ui` holds every user action. A command has a dotted lowercase id such as `session.logout`, a title, a group, an optional shortcut, an optional `enabled` predicate and a `run` function. `register` returns the function that removes what it added, so a screen registers its commands in an effect and they live as long as the screen is mounted. A repeated id or a shortcut that another command holds throws, and nothing from that call is added.
+
+- **Shortcut syntax.** Modifiers and one key are joined by `+`, as in `Mod+K` or `Alt+Shift+Q`. `Mod` is Command on Apple platforms and Control elsewhere, and the app passes the platform to the registry.
+- **Matching.** A printable symbol such as `?` is matched by its character, and Shift is neither written nor compared. With Option held on a Mac the physical key decides, since Option turns letters into other characters. Key repeats are ignored.
+- **Text fields.** While focus is in a text field, only shortcuts with Control, Alt or Meta apply, so typing `?` in a field stays text.
+- **Palette and list.** `Mod+K` opens the palette, which lists and filters every enabled command. `?` opens the shortcut list that `shortcutList()` generates, one table per group in the order groups first registered. A command without its own shortcut is reached through the palette, so every action stays reachable from the keyboard.
+- **Dialogs.** Both use the platform `<dialog>` through `showModal`, which keeps focus inside and closes on Escape.
+
+The first commands and their default shortcuts are these.
+
+| Command | Shortcut |
+| --- | --- |
+| `palette.open` | `Mod+K` |
+| `help.shortcuts` | `?` |
+| `theme.next` | `Alt+T` |
+| `glyphs.next` | `Alt+G` |
+| `theme.use.<id>` and `glyphs.use.<name>` | palette only |
+| `session.logout` | `Alt+Shift+Q` |
+| `connection.retry` | `Alt+R` |
+
+The defaults avoid Control and Command combinations that browsers keep for themselves, such as `Ctrl+T` and `Ctrl+W`, which a page cannot intercept. `Mod+K` is the one exception.
+
+**Styling.** Tailwind and shadcn/ui do not enter with this change. The shell stylesheet reads the token properties directly, and no JavaScript dependency is added. The token properties are plain CSS custom properties, so a later Tailwind theme can map its names onto them without changing a theme file. Tailwind and shadcn/ui arrive with the first component that needs a Radix primitive.
+
+## Consequences
+
+The web client and the desktop app share the token format, the glyph sets and the registry, since `@angelia/ui` reads no browser global. The desktop app of #62 passes its own platform and storage, while `apps/web/src/commands.ts` and `apps/web/src/appearance.ts` hold the browser wiring.
+
+Adding a color token is a breaking change for supplied themes, since every theme must set every token. The Nix build reports the missing token, so a deployment learns of it before its users do. Hex colors rule out named colors and gradients in themes.
+
+Every new action costs one command entry. A shortcut conflict throws when the second screen mounts, so it shows in development and in the Playwright tests, not only in use.
+
+The registry has no rebinding yet. User bindings would replace the default shortcut of a command by id, and the conflict check already covers them.
+
+The unit tests of `@angelia/ui` run in the `web-test` check, and `apps/web/e2e/commands.spec.ts` drives the palette, the shortcut list, the theme and glyph commands and a theme served as `themes.json` in the `web-e2e` check.

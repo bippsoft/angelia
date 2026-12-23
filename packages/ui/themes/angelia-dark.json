@@ -1,0 +1,25 @@
+{
+  "id": "angelia-dark",
+  "name": "Angelia dark",
+  "scheme": "dark",
+  "colors": {
+    "background": "#101214",
+    "surface": "#171a1d",
+    "foreground": "#d8dee4",
+    "muted": "#8a949e",
+    "border": "#2d333b",
+    "accent": "#7cc4fa",
+    "selection": "#264f78",
+    "success": "#6cc644",
+    "warning": "#e3b341",
+    "danger": "#f47067",
+    "added": "#57ab5a",
+    "removed": "#e5534b",
+    "thinking": "#b083f0"
+  },
+  "font": {
+    "family": "ui-monospace, \"SF Mono\", \"JetBrains Mono\", Menlo, Consolas, \"Symbols Nerd Font Mono\", monospace",
+    "size": 14,
+    "line_height": 1.5
+  }
+}

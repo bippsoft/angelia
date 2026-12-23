@@ -1,0 +1,25 @@
+{
+  "id": "angelia-light",
+  "name": "Angelia light",
+  "scheme": "light",
+  "colors": {
+    "background": "#fbfbfa",
+    "surface": "#f0f1f2",
+    "foreground": "#1f2328",
+    "muted": "#59636e",
+    "border": "#d1d9e0",
+    "accent": "#0b5cad",
+    "selection": "#b6d7ff",
+    "success": "#1a7f37",
+    "warning": "#9a6700",
+    "danger": "#cf222e",
+    "added": "#116329",
+    "removed": "#a40e26",
+    "thinking": "#6639ba"
+  },
+  "font": {
+    "family": "ui-monospace, \"SF Mono\", \"JetBrains Mono\", Menlo, Consolas, \"Symbols Nerd Font Mono\", monospace",
+    "size": 14,
+    "line_height": 1.5
+  }
+}

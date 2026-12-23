@@ -1,0 +1,154 @@
+// The command registry, its palette and its shortcut list, and the token
+// themes and glyph sets the appearance commands switch between.
+import type { Page } from "@playwright/test";
+
+import { connection, expect, isMac, logIn, test } from "./fixtures.ts";
+
+const nord = {
+  id: "e2e-nord",
+  name: "E2E Nord",
+  scheme: "dark",
+  colors: {
+    background: "#2e3440",
+    surface: "#3b4252",
+    foreground: "#eceff4",
+    muted: "#a3acb9",
+    border: "#4c566a",
+    accent: "#88c0d0",
+    selection: "#434c5e",
+    success: "#a3be8c",
+    warning: "#ebcb8b",
+    danger: "#bf616a",
+    added: "#a3be8c",
+    removed: "#bf616a",
+    thinking: "#b48ead",
+  },
+  font: { family: "monospace", size: 15, line_height: 1.4 },
+};
+
+function rootProperty(page: Page, name: string) {
+  return page.evaluate(
+    (name) => getComputedStyle(document.documentElement).getPropertyValue(name),
+    name,
+  );
+}
+
+async function runFromPalette(page: Page, query: string, option: string) {
+  await page.keyboard.press((await isMac(page)) ? "Meta+K" : "Control+K");
+  const input = page.getByRole("combobox", { name: "Command" });
+  await expect(input).toBeFocused();
+  await input.fill(query);
+  await expect(page.getByRole("option").first()).toHaveText(new RegExp(option));
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("dialog", { name: "Commands" })).toBeHidden();
+}
+
+test("the shortcut list is generated from the registry", async ({
+  page,
+  coordinator,
+}) => {
+  await coordinator.bootstrapOwner();
+  await logIn(page);
+  await page.locator("body").click();
+  await page.keyboard.press("?");
+  const help = page.getByRole("dialog", { name: "Keyboard shortcuts" });
+  await expect(help).toBeVisible();
+
+  const mod = (await isMac(page)) ? "\u2318K" : "Ctrl+K";
+  const rows = {
+    "palette.open": `${mod}Open the command palette`,
+    "help.shortcuts": "?Show keyboard shortcuts",
+    "theme.next": /^(Alt\+T|\u2325T)Next theme$/,
+    "glyphs.next": /^(Alt\+G|\u2325G)Next glyph set$/,
+    "theme.use.angelia-light": "paletteTheme: Angelia light",
+    "glyphs.use.nerd": "paletteGlyphs: nerd",
+    "session.logout": /^(Alt\+Shift\+Q|\u2325\u21e7Q)Log out$/,
+    "connection.retry": /^(Alt\+R|\u2325R)Reconnect now$/,
+  };
+  for (const [id, text] of Object.entries(rows))
+    await expect(help.locator(`tr[data-command="${id}"]`)).toHaveText(text);
+  await expect(help.getByRole("table")).toHaveCount(3);
+  await expect(help.locator("caption")).toHaveText([
+    "General",
+    "Appearance",
+    "Session",
+  ]);
+
+  await page.keyboard.press("Escape");
+  await expect(help).toBeHidden();
+});
+
+test("plain-key shortcuts stay out of text fields", async ({
+  page,
+  coordinator,
+}) => {
+  await coordinator.bootstrapOwner();
+  await page.goto("/login");
+  await page.getByLabel("Password").fill("what?");
+  await expect(page.getByLabel("Password")).toHaveValue("what?");
+  await expect(
+    page.getByRole("dialog", { name: "Keyboard shortcuts" }),
+  ).toBeHidden();
+});
+
+test("the palette switches the theme, and the choice survives a reload", async ({
+  page,
+  coordinator,
+}) => {
+  await coordinator.bootstrapOwner();
+  await page.emulateMedia({ colorScheme: "dark" });
+  await page.goto("/login");
+  await expect(page.locator("html")).toHaveAttribute(
+    "data-theme",
+    "angelia-dark",
+  );
+
+  await runFromPalette(page, "theme light", "Theme: Angelia light");
+  await expect(page.locator("html")).toHaveAttribute(
+    "data-theme",
+    "angelia-light",
+  );
+  expect(await rootProperty(page, "--color-background")).toBe("#fbfbfa");
+  expect(await rootProperty(page, "color-scheme")).toBe("light");
+
+  await page.reload();
+  await expect(page.locator("html")).toHaveAttribute(
+    "data-theme",
+    "angelia-light",
+  );
+});
+
+test("themes from themes.json join the built-in themes", async ({
+  page,
+  coordinator,
+}) => {
+  await coordinator.bootstrapOwner();
+  // The file a Nix build adds with `packages.web.withThemes`.
+  await page.route("**/themes.json", (route) =>
+    route.fulfill({ json: [nord] }),
+  );
+  await page.goto("/login");
+  await runFromPalette(page, "nord", "Theme: E2E Nord");
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "e2e-nord");
+  expect(await rootProperty(page, "--color-accent")).toBe("#88c0d0");
+  expect(await rootProperty(page, "--font-size")).toBe("15px");
+});
+
+test("shortcuts cycle the glyph set and log out", async ({
+  page,
+  coordinator,
+}) => {
+  await coordinator.bootstrapOwner();
+  await logIn(page);
+  const glyph = page.locator(".connection .glyph");
+  await expect(glyph).toHaveText("\u25cf");
+  await page.locator("body").click();
+  await page.keyboard.press("Alt+G");
+  await expect(glyph).toHaveText("\uf1e6");
+  await page.keyboard.press("Alt+G");
+  await expect(glyph).toHaveText("+");
+  await expect(connection(page)).toHaveText("Connected");
+
+  await page.keyboard.press("Alt+Shift+Q");
+  await expect(page).toHaveURL(/\/login$/);
+});

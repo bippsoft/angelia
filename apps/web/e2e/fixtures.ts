@@ -39,3 +39,17 @@ export async function logIn(page: Page): Promise<void> {
   await page.getByRole("button", { name: "Log in" }).click();
   await expect(connection(page)).toHaveText("Connected");
 }
+
+/**
+ * Whether the page binds `Mod` to Command, read as the app reads it. The
+ * device profile sets the reported platform, which can differ from the host
+ * that `ControlOrMeta` follows.
+ */
+export async function isMac(page: Page): Promise<boolean> {
+  return page.evaluate(() => {
+    const nav = navigator as Navigator & {
+      userAgentData?: { platform: string };
+    };
+    return /mac|iphone|ipad/i.test(nav.userAgentData?.platform ?? nav.platform);
+  });
+}

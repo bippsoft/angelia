@@ -5,6 +5,7 @@ import {
   describeUnsupportedVersion,
   UnsupportedVersionError,
 } from "@angelia/client";
+import { useCommands } from "@angelia/ui";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import {
   type ErrorComponentProps,
@@ -14,6 +15,8 @@ import {
 } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 
+import { useGlyphs } from "../appearance.ts";
+import { registry } from "../commands.ts";
 import {
   api,
   client,
@@ -48,6 +51,32 @@ export function Shell() {
     },
   });
 
+  // Re-render once the palette command registers, for the shortcut shown.
+  useCommands(registry);
+  const { mutate: logOut, isPending: loggingOut } = logout;
+  useEffect(
+    () =>
+      registry.register([
+        {
+          id: "session.logout",
+          title: "Log out",
+          group: "Session",
+          shortcut: "Alt+Shift+Q",
+          enabled: () => !loggingOut,
+          run: () => logOut(),
+        },
+        {
+          id: "connection.retry",
+          title: "Reconnect now",
+          group: "Session",
+          shortcut: "Alt+R",
+          enabled: () => client.state.status === "waiting",
+          run: () => client.retryNow(),
+        },
+      ]),
+    [logOut, loggingOut],
+  );
+
   // A final close that logging in again does not fix replaces the screen.
   const blocked =
     state.status === "closed" &&
@@ -68,6 +97,15 @@ export function Shell() {
         )}
         <button
           type="button"
+          className="link"
+          aria-keyshortcuts={registry.ariaKeys("palette.open")}
+          onClick={() => registry.run("palette.open")}
+        >
+          Commands <kbd>{registry.keys("palette.open")}</kbd>
+        </button>
+        <button
+          type="button"
+          aria-keyshortcuts={registry.ariaKeys("session.logout")}
           onClick={() => logout.mutate()}
           disabled={logout.isPending}
         >
@@ -96,6 +134,7 @@ export function Shell() {
 }
 
 function ConnectionStatus({ state }: { state: ConnectionState }) {
+  const glyphs = useGlyphs();
   const [now, setNow] = useState(() => Date.now());
   const waiting = state.status === "waiting";
 
@@ -126,7 +165,13 @@ function ConnectionStatus({ state }: { state: ConnectionState }) {
 
   return (
     <span className="connection" data-state={state.status}>
-      <span className="dot" aria-hidden="true" />
+      <span className="glyph" aria-hidden="true">
+        {state.status === "open"
+          ? glyphs.connected
+          : state.status === "closed" || state.status === "idle"
+            ? glyphs.disconnected
+            : glyphs.connecting}
+      </span>
       <span role="status" aria-label="Connection">
         {label}
       </span>
@@ -134,6 +179,7 @@ function ConnectionStatus({ state }: { state: ConnectionState }) {
         <button
           type="button"
           className="link"
+          aria-keyshortcuts={registry.ariaKeys("connection.retry")}
           onClick={() => client.retryNow()}
         >
           Retry now

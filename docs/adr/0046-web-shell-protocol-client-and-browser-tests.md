@@ -2,6 +2,7 @@
 
 - Status: Accepted
 - Date: 2026-12-23
+- Amended: 2026-12-23, styling under ADR 0048
 
 ## Context
 
@@ -45,7 +46,7 @@ The protocol has no subscription methods yet, while the chat surface will subscr
 
 The suite is the `web-e2e` flake check, built on every system against `angelia-coordinator-unwrapped` and `packages.web`. Chromium needs a fontconfig file, and the build sandbox has none, so the check sets `FONTCONFIG_FILE` to one naming the DejaVu fonts. Both required jobs, `nix flake check (x86_64-linux)` and `nix flake check (aarch64-linux)`, build it, since it needs no KVM, so the ruleset in `docs/github/ruleset-main.json` keeps its names. A separate CI job would have needed a new required name and a second build of the coordinator. The macOS job builds it too, without the sandbox, which is the Nix default on macOS. `just apps::e2e` runs the same suite from the devShell against a debug build. The unit tests of `@angelia/client` run on Node's own test runner as the `web-test` check.
 
-**Styling.** The shell uses one stylesheet of custom properties in a monospace dark theme. Tailwind, shadcn/ui and the token themes of [ADR 0026](0026-chat-surface.md) arrive with #52, which replaces it.
+**Styling.** The shell uses one stylesheet of custom properties. The token themes of [ADR 0026](0026-chat-surface.md) arrived with #52 and set those properties, as [ADR 0048](0048-token-themes-glyph-sets-and-command-registry.md) records. Tailwind and shadcn/ui arrive later, with the first component that needs a Radix primitive.
 
 ## Consequences
 

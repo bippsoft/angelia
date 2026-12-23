@@ -1,6 +1,7 @@
 # The pnpm workspace under `apps/` and `packages/`, built from the committed
 # `pnpm-lock.yaml` with a pinned dependency hash. The web build, typecheck,
-# lint and unit tests are flake checks, per ADR 0004.
+# lint and unit tests are flake checks, per ADR 0004. `packages.web.withThemes`
+# adds token themes to the build under ADR 0048.
 { lib, ... }:
 {
   perSystem =
@@ -73,13 +74,49 @@
             runHook postInstall
           '';
         };
-    in
-    {
-      packages.web = mkWorkspaceDerivation {
+
+      web = mkWorkspaceDerivation {
         pname = "angelia-web";
         script = "build";
         installPhase = "cp -r apps/web/dist $out";
       };
+
+      # The theme parser of `@angelia/ui`, which Node runs from its TypeScript
+      # source with no install, since it imports nothing outside the package.
+      themeChecker = lib.fileset.toSource {
+        root = root + "/packages/ui";
+        fileset = lib.fileset.unions [
+          (root + "/packages/ui/package.json")
+          (root + "/packages/ui/themes")
+          (root + "/packages/ui/src/builtin-themes.ts")
+          (root + "/packages/ui/src/check-themes.ts")
+          (root + "/packages/ui/src/theme.ts")
+        ];
+      };
+
+      # The web build with `themes.json` added, which the client reads at
+      # start. Each theme is an attribute set in the JSON token format or a
+      # path to a JSON file, and the build fails on a theme the client would
+      # refuse. Point `settings.webDir` of the coordinator module at the result.
+      withThemes =
+        themes:
+        let
+          load = theme: if builtins.isAttrs theme then theme else lib.importJSON theme;
+          file = pkgs.writeText "themes.json" (builtins.toJSON (map load themes));
+        in
+        pkgs.runCommand "angelia-web-themed-${version}" { nativeBuildInputs = [ nodejs ]; } ''
+          node ${themeChecker}/src/check-themes.ts ${file}
+          cp -r ${web} $out
+          chmod u+w $out
+          cp ${file} $out/themes.json
+        '';
+    in
+    {
+      packages.web = web.overrideAttrs (old: {
+        passthru = (old.passthru or { }) // {
+          inherit withThemes;
+        };
+      });
 
       checks = {
         web = config.packages.web;
@@ -94,11 +131,31 @@
           script = "lint";
         };
 
-        # The unit tests of `@angelia/client`, on Node's own test runner.
+        # The unit tests of `@angelia/client` and `@angelia/ui`, on Node's own
+        # test runner.
         web-test = mkWorkspaceDerivation {
           pname = "angelia-web-test";
           script = "test";
         };
+
+        # A theme supplied from Nix reaches the build as `themes.json`.
+        web-themes =
+          let
+            themed = withThemes [
+              (
+                (lib.importJSON (root + "/packages/ui/themes/angelia-dark.json"))
+                // {
+                  id = "nix-check";
+                  name = "Nix check";
+                }
+              )
+            ];
+          in
+          pkgs.runCommand "angelia-web-themes-check" { nativeBuildInputs = [ pkgs.jq ]; } ''
+            test -f ${themed}/index.html
+            test "$(jq -r '.[0].id' ${themed}/themes.json)" = nix-check
+            touch $out
+          '';
       };
     };
 }

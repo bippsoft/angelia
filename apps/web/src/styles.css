@@ -1,25 +1,13 @@
 /*
- * The shell's own styles until the token themes of #52 replace them. The
- * values sit in custom properties, so a theme can override them in one place.
+ * The shell's styles. Colors and type come from the token theme, which
+ * `applyTheme` sets as custom properties on the root element under ADR 0048.
  */
 :root {
-  --bg: #101214;
-  --panel: #171a1d;
-  --fg: #d8dee4;
-  --muted: #8a949e;
-  --accent: #7cc4fa;
-  --ok: #6cc644;
-  --warn: #e3b341;
-  --bad: #f47067;
-  --line: #2d333b;
-  --font: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace;
-
-  color-scheme: dark;
-  font-family: var(--font);
-  font-size: 14px;
-  line-height: 1.5;
-  background: var(--bg);
-  color: var(--fg);
+  font-family: var(--font-family);
+  font-size: var(--font-size);
+  line-height: var(--line-height);
+  background: var(--color-background);
+  color: var(--color-foreground);
 }
 
 * {
@@ -38,13 +26,13 @@ h2 {
 
 a,
 .link {
-  color: var(--accent);
+  color: var(--color-accent);
 }
 
 button {
   font: inherit;
-  color: var(--bg);
-  background: var(--accent);
+  color: var(--color-background);
+  background: var(--color-accent);
   border: 0;
   padding: 0.35rem 0.9rem;
   cursor: pointer;
@@ -63,23 +51,23 @@ button.link {
 
 input {
   font: inherit;
-  color: var(--fg);
-  background: var(--bg);
-  border: 1px solid var(--line);
+  color: var(--color-foreground);
+  background: var(--color-background);
+  border: 1px solid var(--color-border);
   padding: 0.35rem 0.5rem;
   width: 100%;
 }
 
 input:focus,
 button:focus-visible {
-  outline: 1px solid var(--accent);
+  outline: 1px solid var(--color-accent);
   outline-offset: 1px;
 }
 
 label {
   display: grid;
   gap: 0.25rem;
-  color: var(--muted);
+  color: var(--color-muted);
 }
 
 form {
@@ -88,11 +76,11 @@ form {
 }
 
 code {
-  color: var(--accent);
+  color: var(--color-accent);
 }
 
 .brand {
-  color: var(--accent);
+  color: var(--color-accent);
   font-weight: bold;
 }
 
@@ -100,27 +88,27 @@ code {
   max-width: 28rem;
   margin: 10vh auto;
   padding: 1.5rem;
-  background: var(--panel);
-  border: 1px solid var(--line);
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
 }
 
 .error {
-  color: var(--bad);
+  color: var(--color-danger);
   margin: 0;
 }
 
 .notice {
-  color: var(--warn);
+  color: var(--color-warning);
 }
 
 .hint {
-  color: var(--muted);
+  color: var(--color-muted);
   margin: 0;
 }
 
 .banner {
   padding: 0.4rem 1rem;
-  border-bottom: 1px solid var(--line);
+  border-bottom: 1px solid var(--color-border);
 }
 
 .problems {
@@ -140,8 +128,8 @@ code {
   align-items: center;
   gap: 1rem;
   padding: 0.4rem 1rem;
-  background: var(--panel);
-  border-bottom: 1px solid var(--line);
+  background: var(--color-surface);
+  border-bottom: 1px solid var(--color-border);
 }
 
 .shell-main {
@@ -154,29 +142,26 @@ code {
 }
 
 .user {
-  color: var(--muted);
+  color: var(--color-muted);
 }
 
 .connection {
   display: inline-flex;
   align-items: center;
   gap: 0.4rem;
-  color: var(--muted);
+  color: var(--color-muted);
 }
 
-.connection .dot {
-  width: 0.55rem;
-  height: 0.55rem;
-  border-radius: 50%;
-  background: var(--warn);
+.connection .glyph {
+  color: var(--color-warning);
 }
 
-.connection[data-state="open"] .dot {
-  background: var(--ok);
+.connection[data-state="open"] .glyph {
+  color: var(--color-success);
 }
 
-.connection[data-state="closed"] .dot {
-  background: var(--bad);
+.connection[data-state="closed"] .glyph {
+  color: var(--color-danger);
 }
 
 .home dl {
@@ -186,9 +171,91 @@ code {
 }
 
 .home dt {
-  color: var(--muted);
+  color: var(--color-muted);
 }
 
 .home dd {
   margin: 0;
+}
+
+::selection {
+  background: var(--color-selection);
+}
+
+kbd {
+  font: inherit;
+  color: var(--color-muted);
+  border: 1px solid var(--color-border);
+  padding: 0 0.3rem;
+}
+
+dialog {
+  color: inherit;
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  padding: 0;
+  width: min(36rem, calc(100vw - 2rem));
+  margin: 12vh auto auto;
+}
+
+dialog::backdrop {
+  background: rgb(0 0 0 / 50%);
+}
+
+.palette input {
+  border: 0;
+  border-bottom: 1px solid var(--color-border);
+  padding: 0.6rem 0.8rem;
+}
+
+.palette ul {
+  list-style: none;
+  margin: 0;
+  padding: 0.25rem 0;
+  max-height: 50vh;
+  overflow-y: auto;
+}
+
+.palette li {
+  display: flex;
+  gap: 0.75rem;
+  padding: 0.2rem 0.8rem;
+  cursor: pointer;
+}
+
+.palette li[aria-selected="true"] {
+  background: var(--color-selection);
+}
+
+.palette .group {
+  color: var(--color-muted);
+  min-width: 7rem;
+}
+
+.palette .title {
+  flex: 1;
+}
+
+.palette .hint {
+  padding: 0.4rem 0.8rem;
+}
+
+.shortcut-help {
+  padding: 1rem 1.25rem;
+}
+
+.shortcut-help table {
+  border-collapse: collapse;
+  width: 100%;
+  margin-bottom: 0.75rem;
+}
+
+.shortcut-help caption {
+  text-align: left;
+  color: var(--color-accent);
+}
+
+.shortcut-help td:first-child {
+  width: 9rem;
+  padding: 0.1rem 0;
 }

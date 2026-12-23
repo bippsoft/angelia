@@ -25,7 +25,7 @@ pub(crate) trait Fixture {
 /// [`Fixture`]. Most cases receive the fixture opened once. Reopen cases
 /// receive the fixture itself. Attributes after the fixture, such as an
 /// `#[ignore]` for a backend that needs a server, are put on every case,
-/// including the audit and auth cases.
+/// including the audit, auth, daemon and passkey cases.
 macro_rules! storage_tests {
     ($fixture:ident $(, #[$meta:meta])* $(,)?) => {
         mod conformance {
@@ -35,6 +35,8 @@ macro_rules! storage_tests {
             $crate::storage::conformance::auth::auth_storage_tests!($fixture $(, #[$meta])*);
             // The cases for `DaemonStorage` under ADR 0045, in a nested `daemon` module.
             $crate::storage::daemon::conformance::daemon_tests!($fixture $(, #[$meta])*);
+            // The cases for `PasskeyStorage` under ADR 0050, in a nested `passkey` module.
+            $crate::storage::passkey::conformance::passkey_tests!($fixture $(, #[$meta])*);
 
             $crate::storage::conformance::storage_tests!(
                 @storage $fixture [$(#[$meta])*];

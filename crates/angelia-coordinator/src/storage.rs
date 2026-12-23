@@ -52,6 +52,12 @@ pub use daemon::{
     RevokeOutcome,
 };
 
+// Passkeys and their ceremony challenges under ADR 0050, in their own trait
+// beside `AuthStorage`.
+mod passkey;
+
+pub use passkey::{ChallengePurpose, Passkey, PasskeyChallenge, PasskeyStorage};
+
 /// The coordinator's own id for a user, which other tables refer to.
 ///
 /// It is a UUIDv7 that the coordinator generates when it creates the user,
@@ -116,9 +122,10 @@ pub struct User {
 /// Every backend gives the same answers to the same calls, which the shared
 /// tests in `conformance` check. The audit log is the supertrait [`AuditLog`],
 /// the local owner account and sessions are the supertrait [`AuthStorage`],
-/// and daemon enrollment is the supertrait [`DaemonStorage`].
+/// daemon enrollment is the supertrait [`DaemonStorage`], and passkeys are
+/// the supertrait [`PasskeyStorage`].
 #[async_trait]
-pub trait Storage: AuditLog + AuthStorage + DaemonStorage + Send + Sync {
+pub trait Storage: AuditLog + AuthStorage + DaemonStorage + PasskeyStorage + Send + Sync {
     /// Creates a user holding `identity` under a newly generated [`UserId`]
     /// and returns the stored user. Fails with [`StorageError::UserExists`]
     /// when another user holds `identity` and with
@@ -150,6 +157,9 @@ pub enum StorageError {
 
     #[error("a user's issuer and subject must not be empty")]
     InvalidUser,
+
+    #[error("a passkey with this credential id is registered already")]
+    PasskeyExists,
 
     #[error("cannot create the state directory {}: {source}", path.display())]
     CreateDirectory {

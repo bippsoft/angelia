@@ -24,6 +24,8 @@ mod audit;
 mod auth;
 // `DaemonStorage` for this backend, under ADR 0045.
 mod daemon;
+// `PasskeyStorage` for this backend, under ADR 0050.
+mod passkey;
 
 /// The SQLite migrations, embedded at compile time from `migrations/sqlite/`.
 static MIGRATOR: Migrator = sqlx::migrate!("./migrations/sqlite");

@@ -3,6 +3,7 @@
 pub mod auth;
 pub mod config;
 pub mod daemons;
+pub mod passkey;
 pub mod secret;
 pub mod server;
 pub mod storage;

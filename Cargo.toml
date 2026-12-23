@@ -73,6 +73,15 @@ percent-encoding = "2.3.2"
 # the certificate with the platform verifier the OTLP exporter already uses.
 rustls-platform-verifier = { version = "0.7.1", default-features = false }
 
+# Passkeys under ADR 0050. The coordinator checks WebAuthn signatures with the
+# aws-lc-rs that rustls already builds under ADR 0034, so no second crypto
+# library enters the graph.
+aws-lc-rs = { version = "1.20.0", default-features = false, features = ["aws-lc-sys"] }
+# The attestation object and the credential public key are CBOR, read with
+# `ciborium`, and the key is a COSE key, read with `coset`.
+ciborium = { version = "0.2.2", default-features = false, features = ["std"] }
+coset = { version = "0.4.2", default-features = false, features = ["std"] }
+
 # Tests of the TLS listener generate a self-signed certificate at run time,
 # on the same aws-lc-rs provider, so no private key sits in the repository.
 rcgen = { version = "0.14.12", default-features = false, features = ["aws_lc_rs", "crypto", "pem"] }

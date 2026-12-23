@@ -17,6 +17,7 @@ Angelia is a Nix-native environment for agentic software development. Coding age
 ## System overview
 
 The daemon dials out to the coordinator over one WebSocket connection, so development hosts open no inbound ports. It dials again with jittered backoff after a lost connection, and any coordinator replica accepts it, since its token is checked against the shared database ([ADR 0047](adr/0047-daemon-dial-out-and-reconnect.md)). Clients also connect to the coordinator, which routes traffic between clients and daemons. A client logs in over HTTP and opens a WebSocket on port 8470 with its session token ([ADR 0043](adr/0043-client-server-and-websocket-transport.md)). A reverse proxy in front of the coordinator is optional and handles TLS, mTLS and load balancing.
+The daemon dials out to the coordinator over one WebSocket connection, so development hosts open no inbound ports. Clients also connect to the coordinator, which routes traffic between clients and daemons. A client logs in over HTTP and opens a WebSocket on port 8470 with its session token ([ADR 0043](adr/0043-client-server-and-websocket-transport.md)). The owner logs in with a password or, once `webauthn.rpId` names the relying party, with a passkey that requires user verification ([ADR 0050](adr/0050-passkeys-for-the-owner.md)). A reverse proxy in front of the coordinator is optional and handles TLS, mTLS and load balancing.
 
 The coordinator is the source of truth for users, tenants, tasks, approval rules and the audit log. The daemon is the source of truth for workspace state, which covers repositories, workspaces, environments and agent processes. Each daemon belongs to exactly one tenant.
 
@@ -155,3 +156,4 @@ Angelia is in prerelease. No version numbers are cut until these milestones are 
 | [0047](adr/0047-daemon-dial-out-and-reconnect.md) | Daemon dial-out and reconnect |
 | [0048](adr/0048-token-themes-glyph-sets-and-command-registry.md) | Token themes, glyph sets and the command registry |
 | [0049](adr/0049-diff-viewer-library.md) | Diff viewer library |
+| [0050](adr/0050-passkeys-for-the-owner.md) | Passkeys for the owner |

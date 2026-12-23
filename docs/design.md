@@ -64,7 +64,7 @@ justfile      root recipes, delegating to justfiles in sub-trees
 flake.nix     flake-parts, crane, treefmt-nix, git-hooks.nix
 ```
 
-`nix flake check` runs clippy, `cargo nextest`, `cargo-deny`, the web typecheck and lint, the codegen drift check, both storage backends and the NixOS VM tests. The coordinator crate is AGPL-3.0, and the daemon, client and protocol crates are Apache-2.0 ([ADR 0002](adr/0002-licence-split.md)).
+`nix flake check` runs clippy, `cargo nextest`, `cargo-deny`, the web typecheck and lint, the codegen drift check, both storage backends and the NixOS VM tests. The coordinator crate is AGPL-3.0, and the daemon, client and protocol crates are Apache-2.0 ([ADR 0002](adr/0002-license-split.md)).
 
 ## Clients
 
@@ -107,8 +107,8 @@ Angelia is in prerelease. No version numbers are cut until these milestones are 
 | ADR | Decision |
 | --- | --- |
 | [0001](adr/0001-three-programs-and-naming.md) | Three programs and their names |
-| [0002](adr/0002-licence-split.md) | AGPL coordinator, Apache-2.0 elsewhere |
-| [0003](adr/0003-clean-room-specifications.md) | Reimplementing behaviour from specifications |
+| [0002](adr/0002-license-split.md) | AGPL coordinator, Apache-2.0 elsewhere |
+| [0003](adr/0003-clean-room-specifications.md) | Reimplementing behavior from specifications |
 | [0004](adr/0004-monorepo-layout.md) | Monorepo layout and justfile hierarchy |
 | [0005](adr/0005-signed-fast-forward-landing-for-this-repository.md) | Signed fast-forward landing for this repository |
 | [0006](adr/0006-platform-targets.md) | Platform targets |

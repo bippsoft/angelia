@@ -21,4 +21,4 @@ Rules are stored in the coordinator. Every automatic answer is written to the au
 
 ## Consequences
 
-Approval behaviour is the same across Claude Code, Codex and later ACP agents, because the rules live in Angelia and not in each vendor. The first slice is slower to drive than an agent in a skip-permissions mode, which is the intended trade until M3. Because the coordinator holds the rules and the daemon applies them, the daemon needs the current rules for its tenant and must re-fetch them on reconnect.
+Approval behavior is the same across Claude Code, Codex and later ACP agents, because the rules live in Angelia and not in each vendor. The first slice is slower to drive than an agent in a skip-permissions mode, which is the intended trade until M3. Because the coordinator holds the rules and the daemon applies them, the daemon needs the current rules for its tenant and must re-fetch them on reconnect.

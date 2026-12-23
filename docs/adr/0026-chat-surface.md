@@ -7,7 +7,7 @@
 
 Agents render as structured chat rather than terminal panes, since the adapters in [ADR 0015](0015-claude-code-integration.md) and [ADR 0016](0016-codex-integration.md) deliver structured events. The chat surface needs a visual language. We chose a terminal-styled design studied through the clean-room process in [ADR 0003](0003-clean-room-specifications.md). It suits a keyboard-first product and renders the same at phone width.
 
-Every chat feature must be normalised across Claude Code stream-json, the Codex App Server and ACP, so each feature carries a cost in every adapter.
+Every chat feature must be normalized across Claude Code stream-json, the Codex App Server and ACP, so each feature carries a cost in every adapter.
 
 ## Decision
 
@@ -24,7 +24,7 @@ The first slice contains:
 - a status line showing model, branch, context use and cost
 - a composer with history search
 
-Later milestones add a subagent roster with per-agent cards, rewind and branching session navigation, effort cycling, a colour-blind palette, and handoff to `$EDITOR`, which only the desktop client can offer. A permissive approval mode as the default and shared guest sessions are not adopted.
+Later milestones add a subagent roster with per-agent cards, rewind and branching session navigation, effort cycling, a color-blind palette, and handoff to `$EDITOR`, which only the desktop client can offer. A permissive approval mode as the default and shared guest sessions are not adopted.
 
 ## Consequences
 

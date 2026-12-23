@@ -19,4 +19,4 @@ We build from tier 3 back to tier 1. Tier 3 ships in M1 with the first slice. Ti
 
 ## Consequences
 
-The first users must run NixOS, nix-darwin or Home Manager. Tier 2 falls out of the flake outputs with little extra work. Tier 1 is the most OS-specific and the largest support burden, so it comes last, after the modules it wraps have settled. Because tier 1 uses the upstream Nix installer, its uninstall and upgrade behaviour follows upstream.
+The first users must run NixOS, nix-darwin or Home Manager. Tier 2 falls out of the flake outputs with little extra work. Tier 1 is the most OS-specific and the largest support burden, so it comes last, after the modules it wraps have settled. Because tier 1 uses the upstream Nix installer, its uninstall and upgrade behavior follows upstream.

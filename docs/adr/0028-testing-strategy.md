@@ -5,7 +5,7 @@
 
 ## Context
 
-Angelia spans three programs, several vendor agents, two version control systems, two database backends and three client platforms. End-to-end behaviour cannot depend on vendor logins in CI, and work is done in focused pull requests by the maintainer and by agents, so each issue needs a verification step an agent can run.
+Angelia spans three programs, several vendor agents, two version control systems, two database backends and three client platforms. End-to-end behavior cannot depend on vendor logins in CI, and work is done in focused pull requests by the maintainer and by agents, so each issue needs a verification step an agent can run.
 
 ## Decision
 

@@ -1,0 +1,21 @@
+# 0002. License split between the coordinator and everything else
+
+- Status: Accepted
+- Date: 2026-12-19
+
+## Context
+
+The license decides two things for us. It decides what third-party code we may reuse, and it decides whether someone else can run our coordinator as a closed hosted service. Open-source OIDC multi-tenancy for an agent harness is one of the gaps this product fills, and the coordinator is the piece that implements it. The daemon, the client and the protocol crates are the pieces other people are most likely to embed or build against, so restrictive terms there would slow adoption without protecting anything we need to protect.
+
+## Decision
+
+The repository uses two licenses.
+
+- `angelia-coordinator` and any crate used only by it are licensed under AGPL-3.0.
+- The daemon, the clients, the protocol crates and every shared library are licensed under Apache-2.0.
+
+Each crate states its license explicitly in its own `Cargo.toml`, and each JavaScript package does the same in its `package.json`. `cargo-deny` and a JavaScript license check run in CI and enforce the set of licenses each component may depend on, so an Apache-2.0 crate cannot pull in an AGPL dependency by accident.
+
+## Consequences
+
+A party that modifies the coordinator and offers it as a network service must publish those changes. Anyone can embed the daemon or speak the protocol from closed software. Dependencies under AGPL or other copyleft licenses may only enter crates on the coordinator side, which the CI check makes visible at review time. Contributions are accepted under the license of the component they touch.

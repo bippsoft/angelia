@@ -11,11 +11,11 @@ Angelia is a Nix-native environment for agentic software development. Coding age
 
 ## Reimplementation from specifications
 
-ADR 0003 governs every behaviour Angelia matches from another tool.
+ADR 0003 governs every behavior Angelia matches from another tool.
 
-1. Where we study another project, a review step writes a specification in prose describing behaviour, data shapes and protocols. The specification contains no code, no identifiers copied verbatim and no copied comments.
+1. Where we study another project, a review step writes a specification in prose describing behavior, data shapes and protocols. The specification contains no code, no identifiers copied verbatim and no copied comments.
 2. Implementation works from the specification and this repository, not from the other project's source.
-3. Code we do take from another project, as a dependency or a vendored copy, keeps its licence and notices. `cargo-deny` and the JavaScript licence check enforce the allowed licences under ADR 0002.
+3. Code we do take from another project, as a dependency or a vendored copy, keeps its license and notices. `cargo-deny` and the JavaScript license check enforce the allowed licenses under ADR 0002.
 
 Specifications are working material. Keep them out of the repository and out of commits.
 
@@ -69,5 +69,5 @@ These rules cover documentation, ADRs, code comments, commit messages and anythi
 - **Dashes.** Use no em dash and no en dash. Split the sentence, or subordinate with `while`, `since`, `because` or `which`.
 - **Punctuation.** Use colons, semicolons and parentheses rarely, about one of each per thousand words. A semicolon between clauses becomes a full stop.
 - **Vocabulary.** Leave out promotional words such as `robust`, `seamless`, `powerful`, `comprehensive`, `leverage` and `streamline`. State the fact and its consequence.
-- **Spelling.** British, as the existing documents use it, so `licence` and `behaviour`.
+- **Spelling.** American English, so `license`, `behavior` and `color`.
 - **Identifiers.** Name files, options, commands and versions exactly, in backticks.

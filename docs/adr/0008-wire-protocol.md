@@ -12,7 +12,7 @@ The daemon talks to the coordinator, and clients talk to the coordinator. Daemon
 One protocol serves both connections. It is JSON-RPC 2.0 over WebSocket.
 
 - The Rust types in `angelia-protocol` are the source of truth. `schemars` generates the JSON Schema, and `ts-rs` or `specta` generates the TypeScript in `packages/protocol`. The `xtask` crate regenerates both, and CI fails on drift.
-- Sessions are modelled as Thread, Turn and Item. Approvals are requests the server sends to the client.
+- Sessions are modeled as Thread, Turn and Item. Approvals are requests the server sends to the client.
 - Where a concept exists in ACP, we reuse its session and update vocabulary, so ACP agents pass through with little translation.
 - Every message carries a protocol version. The protocol version is numbered apart from the product version, and CI checks backward compatibility against the last published schema.
 - The envelope separates routing metadata from payload from version 1, so the payload can later be encrypted end to end without a protocol change, as [ADR 0013](0013-transport-security-and-end-to-end-encryption.md) describes.

@@ -9,7 +9,7 @@ Each agent task needs an isolated working copy. Agents and forges assume git, wh
 
 jj 0.47.1 is the current release. Since 0.46.0, `jj workspace add --colocate` creates a secondary workspace that is also a git worktree, through `git worktree add --orphan`, which needs git 2.42.0 or later. In such a workspace `git` commands work. Release 0.47.0 fixed several races in colocated workspaces involving the git index and fetch. Without colocation a workspace has no `.git` directory.
 
-`jj-lib` is labelled experimental, publishes no API stability policy, and has shipped 44 releases at 0.x on a monthly cadence.
+`jj-lib` is labeled experimental, publishes no API stability policy, and has shipped 44 releases at 0.x on a monthly cadence.
 
 ## Decision
 

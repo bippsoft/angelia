@@ -11,5 +11,23 @@ publish.workspace = true
 name = "angelia-coordinator"
 path = "src/main.rs"
 
+[features]
+# The OTLP exporter brings an HTTP client stack, so it sits behind a feature.
+# It is on by default, so the release build exports when `otlp.endpoint` is set.
+default = ["otlp"]
+otlp = ["dep:opentelemetry-otlp"]
+
 [dependencies]
 angelia-protocol.workspace = true
+clap.workspace = true
+figment.workspace = true
+opentelemetry.workspace = true
+opentelemetry-otlp = { workspace = true, optional = true }
+opentelemetry_sdk.workspace = true
+secrecy.workspace = true
+serde.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+tracing-opentelemetry.workspace = true
+tracing-subscriber.workspace = true
+url.workspace = true

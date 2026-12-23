@@ -1,0 +1,38 @@
+# Example configuration for `angelia-coordinator --config <path>`.
+#
+# Every key can be overridden by an environment variable named
+# `ANGELIA_COORDINATOR_` followed by the key in SCREAMING_SNAKE_CASE, with `__`
+# between nesting levels. `database.passwordFile` becomes
+# `ANGELIA_COORDINATOR_DATABASE__PASSWORD_FILE`.
+#
+# Secrets are never written here. Each one is a `*File` option holding an
+# absolute path, or a systemd credential of the secret's name, such as
+# `database.password`, in `$CREDENTIALS_DIRECTORY`. The credential wins when
+# both exist.
+
+# Defaults to `$STATE_DIRECTORY`, then to /var/lib/angelia-coordinator.
+stateDir = "/var/lib/angelia-coordinator"
+listenAddress = "127.0.0.1:8470"
+# Defaults to `$ANGELIA_WEB_DIR`, which the Nix wrapper sets.
+# webDir = "/srv/angelia-web"
+bootstrapTokenFile = "/run/secrets/angelia-bootstrap-token"
+
+[database]
+# Leave `url` unset to use SQLite at `${stateDir}/coordinator.db`.
+url = "postgres://angelia@db.internal/angelia"
+passwordFile = "/run/secrets/angelia-database-password"
+
+[tls]
+certificate = "/etc/angelia/coordinator.crt"
+keyFile = "/run/secrets/angelia-coordinator.key"
+
+[otlp]
+# Base URL of an OTLP/HTTP collector. Spans go to `<endpoint>/v1/traces`.
+# Export is off when this is unset.
+endpoint = "http://127.0.0.1:4318"
+
+[log]
+# An `EnvFilter` directive.
+filter = "info,angelia_coordinator=debug"
+# `text` or `json`.
+format = "text"

@@ -15,7 +15,7 @@ The official protocol types live in `codex-rs/app-server-protocol` inside the `o
 
 The daemon drives Codex through the App Server over stdio.
 
-The Codex binary is pinned through Nix. An `xtask` command runs `codex app-server generate-json-schema` against that pinned binary and generates Rust types from the output. The generated types are committed, and CI fails when they differ from a fresh generation, using the same drift check as [ADR 0004](0004-monorepo-layout.md).
+The Codex binary is pinned through Nix. A Nix build runs `codex app-server generate-json-schema` with that pinned binary, and an `xtask` command generates Rust types from its output ([ADR 0044](0044-codex-app-server-code-generation.md)). The schema and the generated types are committed, and CI fails when they differ from a fresh generation, using the same drift check as [ADR 0004](0004-monorepo-layout.md).
 
 The adapter maps Codex threads, turns and items onto Angelia's own Thread, Turn and Item model from [ADR 0008](0008-wire-protocol.md), and maps Codex approval requests onto the approval flow in [ADR 0019](0019-agent-permissions-and-approval-rules.md).
 

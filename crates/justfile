@@ -38,10 +38,26 @@ build:
 fmt:
     cargo fmt --all
 
+# Regenerate the protocol schema and TypeScript in `packages/protocol`, and the
+# Codex App Server schema and Rust types in `crates/angelia-codex-protocol`.
+codegen: protocol-codegen codex-codegen
+
+# Fail when any committed generated file differs from a fresh generation.
+codegen-check: protocol-codegen-check codex-codegen-check
+
 # Regenerate the JSON Schema and TypeScript types in `packages/protocol`.
-codegen:
+protocol-codegen:
     cargo run --locked -p xtask -- codegen
 
 # Fail when the committed protocol code differs from a fresh generation.
-codegen-check:
+protocol-codegen-check:
     cargo run --locked -p xtask -- codegen --check
+
+# Regenerate the Codex App Server schema with the `codex` pinned in
+# `nix/agents.nix`, and the Rust types in `crates/angelia-codex-protocol`.
+codex-codegen:
+    cargo run --locked -p xtask -- codex-codegen --schema "$(nix build --no-link --print-out-paths ../#codex-app-server-schema)"
+
+# Fail when the committed Codex schema or types differ from a fresh generation.
+codex-codegen-check:
+    cargo run --locked -p xtask -- codex-codegen --schema "$(nix build --no-link --print-out-paths ../#codex-app-server-schema)" --check

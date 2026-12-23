@@ -48,7 +48,7 @@ Each signing request is bound to a nonce, the tenant, the repository, the target
 
 ### Agents
 
-Claude Code runs as the unmodified `claude` binary in stream-json mode for users who log in with their own subscription, and permission prompts reach Angelia through an MCP tool the daemon hosts. Users with an API key or gateway credential can use the ACP adapter instead, and the daemon refuses that path without such a credential ([ADR 0015](adr/0015-claude-code-integration.md)). Codex runs through its App Server over stdio, with Rust types generated from the schema of the version pinned in Nix ([ADR 0016](adr/0016-codex-integration.md)). Other agents arrive through ACP in M2. Until a sandbox tier exists, agents run only in their default approval mode, and YOLO modes require a sandbox.
+Claude Code runs as the unmodified `claude` binary in stream-json mode for users who log in with their own subscription, and permission prompts reach Angelia through an MCP tool the daemon hosts. Users with an API key or gateway credential can use the ACP adapter instead, and the daemon refuses that path without such a credential ([ADR 0015](adr/0015-claude-code-integration.md)). Codex runs through its App Server over stdio, with Rust types generated from the schema of the version pinned in Nix ([ADR 0016](adr/0016-codex-integration.md), [ADR 0044](adr/0044-codex-app-server-code-generation.md)). Other agents arrive through ACP in M2. Until a sandbox tier exists, agents run only in their default approval mode, and YOLO modes require a sandbox.
 
 ## Repository layout
 
@@ -149,3 +149,4 @@ Angelia is in prerelease. No version numbers are cut until these milestones are 
 | [0041](adr/0041-nix-darwin-and-home-manager-modules.md) | nix-darwin and Home Manager modules |
 | [0042](adr/0042-postgres-backend-and-test-server.md) | Postgres backend and its test server |
 | [0043](adr/0043-client-server-and-websocket-transport.md) | Client server, login and WebSocket transport |
+| [0044](adr/0044-codex-app-server-code-generation.md) | Codex App Server code generation |

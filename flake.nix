@@ -83,7 +83,13 @@
 
             programs.nixfmt.enable = true;
 
-            programs.rustfmt.enable = true;
+            programs.rustfmt = {
+              enable = true;
+              # `xtask codex-codegen` writes this, and the
+              # `codex-protocol-codegen` check compares it byte for byte with
+              # a fresh generation.
+              excludes = [ "crates/angelia-codex-protocol/src/generated.rs" ];
+            };
 
             programs.prettier = {
               enable = true;

@@ -2,7 +2,7 @@
 { inputs, ... }:
 {
   perSystem =
-    { pkgs, ... }:
+    { config, pkgs, ... }:
     let
       inherit (pkgs) lib;
 
@@ -32,6 +32,16 @@
           cargoFileset
           ../packages/protocol/schema
           ../packages/protocol/src/generated
+        ];
+      };
+
+      # The committed Codex App Server schema and the Rust generated from it
+      # under ADR 0044. `generated.rs` is already a Cargo source.
+      codexCodegenSrc = lib.fileset.toSource {
+        root = ../.;
+        fileset = lib.fileset.unions [
+          cargoFileset
+          ../crates/angelia-codex-protocol/schema
         ];
       };
 
@@ -141,6 +151,20 @@
             src = codegenSrc;
             pname = "angelia-protocol-codegen";
             buildPhaseCargoCommand = "cargo run --locked --release -p xtask -- codegen --check";
+          }
+        );
+
+        # Fails when the committed Codex App Server schema differs from what
+        # the pinned `codex` writes, or the Rust differs from a fresh
+        # rendering of it, and the message tells the reader to run
+        # `just codegen`.
+        codex-protocol-codegen = craneLib.mkCargoDerivation (
+          commonArgs
+          // {
+            inherit cargoArtifacts;
+            src = codexCodegenSrc;
+            pname = "angelia-codex-protocol-codegen";
+            buildPhaseCargoCommand = "cargo run --locked --release -p xtask -- codex-codegen --schema ${config.packages.codex-app-server-schema} --check";
           }
         );
 

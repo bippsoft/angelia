@@ -8,6 +8,8 @@
 # and its version by name, and `devShell` gives the jj and full git the
 # devShell uses under the same floors. `checks.daemon-tools` runs each binary's
 # `--version` in the sandbox, and on Linux it also hashes the `claude` binary.
+# `packages.codex-app-server-schema` holds the App Server schema the pinned
+# `codex` writes, which `crates/angelia-codex-protocol` is generated from.
 #
 # `llm-agents` licenses `claude-code` as nixpkgs' `unfree` with `free = true`,
 # so it evaluates without `allowUnfree`. Its `meta.license.shortName` stays
@@ -123,6 +125,28 @@
           };
         };
       };
+
+      # The App Server schema of the pinned `codex`, under ADR 0044. The
+      # binary runs with an empty `HOME` and `CODEX_HOME`, so it reads no login
+      # and no configuration, and the build sandbox gives it no network. The
+      # stable surface is kept without `--experimental`, and only the bundle
+      # that holds every definition is kept, beside the version that wrote it.
+      # The bundle carries Codex's Apache-2.0 description text, so `NOTICE` and
+      # `LICENSE` come along from the root of the pinned source, as section
+      # 4(d) of that license requires. `xtask codex-codegen` reads this
+      # directory. The build reads only `codex` and its source, so the Cachix
+      # filter of ADR 0032 does not apply.
+      packages.codex-app-server-schema =
+        pkgs.runCommand "codex-app-server-schema-${tools.codex.version}"
+          { nativeBuildInputs = [ tools.codex ]; }
+          ''
+            export HOME=$TMPDIR/home CODEX_HOME=$TMPDIR/codex-home
+            mkdir -p "$HOME" "$CODEX_HOME" schema "$out"
+            codex app-server generate-json-schema --out schema
+            cp schema/codex_app_server_protocol.schemas.json "$out"/
+            echo ${tools.codex.version} > "$out"/codex-version
+            cp ${tools.codex.src}/NOTICE ${tools.codex.src}/LICENSE "$out"/
+          '';
 
       # Each binary must print the version its package declares, and that
       # version must meet its floor. HOME points at the build directory since

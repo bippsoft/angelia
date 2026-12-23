@@ -50,17 +50,22 @@ pub enum Mode {
 
 /// One generated file, by its path from the repository root.
 pub struct Output {
-    pub path: &'static str,
+    pub path: String,
     pub contents: String,
 }
 
 pub fn run(mode: Mode) -> Result<(), String> {
+    apply(generate()?, mode, "generated protocol files")
+}
+
+/// Writes `outputs`, or in check mode fails when any differs from the tree.
+/// `what` names the outputs in the message of a check that passes.
+pub fn apply(outputs: Vec<Output>, mode: Mode, what: &str) -> Result<(), String> {
     let root = repository_root();
-    let outputs = generate()?;
     match mode {
         Mode::Write => {
             for output in &outputs {
-                let path = root.join(output.path);
+                let path = root.join(&output.path);
                 let parent = path.parent().expect("outputs live in directories");
                 fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
                 fs::write(&path, &output.contents)
@@ -73,13 +78,13 @@ pub fn run(mode: Mode) -> Result<(), String> {
             let stale: Vec<&str> = outputs
                 .iter()
                 .filter(|output| {
-                    fs::read_to_string(root.join(output.path)).ok().as_deref()
+                    fs::read_to_string(root.join(&output.path)).ok().as_deref()
                         != Some(output.contents.as_str())
                 })
-                .map(|output| output.path)
+                .map(|output| output.path.as_str())
                 .collect();
             if stale.is_empty() {
-                println!("generated protocol files are up to date");
+                println!("{what} are up to date");
                 return Ok(());
             }
             Err(format!(
@@ -198,19 +203,19 @@ pub fn generate() -> Result<Vec<Output>, String> {
 
     Ok(vec![
         Output {
-            path: SCHEMA,
+            path: SCHEMA.to_owned(),
             contents: pretty(&schema),
         },
         Output {
-            path: METHODS,
+            path: METHODS.to_owned(),
             contents: pretty(&method_table(&methods)),
         },
         Output {
-            path: TYPES_TS,
+            path: TYPES_TS.to_owned(),
             contents: types_ts(&defs)?,
         },
         Output {
-            path: METHODS_TS,
+            path: METHODS_TS.to_owned(),
             contents: methods_ts(&methods)?,
         },
     ])

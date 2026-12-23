@@ -1,10 +1,12 @@
-//! Library half of `angelia-coordinator`, holding configuration, secrets, storage and telemetry.
+//! Library half of `angelia-coordinator`, holding configuration, secrets, storage, telemetry and the client server.
 
 pub mod auth;
 pub mod config;
 pub mod secret;
+pub mod server;
 pub mod storage;
 pub mod telemetry;
+pub mod tenant;
 pub mod trace_context;
 
 #[cfg(test)]

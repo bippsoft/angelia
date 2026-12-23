@@ -96,6 +96,17 @@
       "result": {
         "$ref": "protocol.schema.json#/$defs/AskResponse"
       }
+    },
+    {
+      "direction": "client_to_coordinator",
+      "frame": "request",
+      "method": "account/session",
+      "params": {
+        "$ref": "protocol.schema.json#/$defs/AccountSessionParams"
+      },
+      "result": {
+        "$ref": "protocol.schema.json#/$defs/AccountSession"
+      }
     }
   ]
 }

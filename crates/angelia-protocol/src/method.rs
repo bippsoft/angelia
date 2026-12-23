@@ -1,4 +1,5 @@
-//! The JSON-RPC methods of a session.
+//! The JSON-RPC methods of a session, and the methods a client calls on the
+//! coordinator itself.
 //!
 //! Each method is a marker type that names the method and its params and
 //! result types, so a sender and a receiver agree on both from one place.
@@ -19,6 +20,7 @@
 //! | `item/delta` | notification | daemon to client | [`ItemDeltaParams`] | |
 //! | `approval/request` | request | daemon to client | [`ApprovalParams`] | [`ApprovalResponse`] |
 //! | `ask/request` | request | daemon to client | [`AskParams`] | [`AskResponse`] |
+//! | `account/session` | request | client to coordinator | [`AccountSessionParams`] | [`AccountSession`] |
 
 use schemars::JsonSchema;
 use serde::de::DeserializeOwned;
@@ -27,7 +29,7 @@ use serde::{Deserialize, Serialize};
 use crate::approval::{ApprovalParams, ApprovalResponse};
 use crate::ask::{AskParams, AskResponse};
 use crate::session::{Item, ItemId, Thread, Turn, TurnId};
-use crate::{Id, Notification, Params, Request};
+use crate::{Id, Notification, Params, Request, TenantId};
 
 /// Which peer sends the request or notification of a method. For a
 /// request, the response travels the other way.
@@ -38,6 +40,8 @@ pub enum Direction {
     ClientToDaemon,
     /// The daemon sends it and every client on the thread receives it.
     DaemonToClient,
+    /// A client sends it and the coordinator answers it without a daemon.
+    ClientToCoordinator,
 }
 
 /// A method called with a request, which expects a response.
@@ -163,6 +167,13 @@ method! {
     AskRequest = "ask/request", request AskParams => AskResponse, DaemonToClient
 }
 
+method! {
+    /// Describes the session the connection authenticated with, so a client
+    /// learns its user, the tenant to put in `routing.tenant` and when the
+    /// coordinator will close the connection.
+    AccountSessionRead = "account/session", request AccountSessionParams => AccountSession, ClientToCoordinator
+}
+
 /// The params of `thread/read`. The thread is `routing.thread`.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct ThreadReadParams {}
@@ -214,6 +225,28 @@ pub struct ItemDeltaParams {
     /// Text to append. It extends `text` of a message or thinking item and
     /// `output` of a tool call.
     pub text: String,
+}
+
+/// The params of `account/session`.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct AccountSessionParams {}
+
+/// The result of `account/session`, which the coordinator's login endpoints
+/// also return.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct AccountSession {
+    /// The tenant every envelope on this connection names in `routing.tenant`.
+    pub tenant: TenantId,
+    /// The coordinator's id for the user.
+    pub user_id: String,
+    /// The name the user logs in with.
+    pub username: String,
+    /// The name shown for the user, when one is set.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub display_name: Option<String>,
+    /// When the session ends, in whole seconds since the Unix epoch. The
+    /// coordinator closes the connection then, and the client logs in again.
+    pub expires_at: u64,
 }
 
 #[cfg(test)]
@@ -272,6 +305,7 @@ mod tests {
             ItemDelta::NAME,
             ApprovalRequest::NAME,
             AskRequest::NAME,
+            AccountSessionRead::NAME,
         ];
         assert_eq!(
             names,
@@ -286,6 +320,7 @@ mod tests {
                 "item/delta",
                 "approval/request",
                 "ask/request",
+                "account/session",
             ]
         );
     }
@@ -328,6 +363,7 @@ mod tests {
             notification::<ItemDelta>(),
             request::<ApprovalRequest>(),
             request::<AskRequest>(),
+            request::<AccountSessionRead>(),
         ];
         let bound: Vec<(String, String, String)> = bound
             .into_iter()
@@ -335,6 +371,7 @@ mod tests {
                 let direction = match direction {
                     Direction::ClientToDaemon => "client to daemon",
                     Direction::DaemonToClient => "daemon to client",
+                    Direction::ClientToCoordinator => "client to coordinator",
                 };
                 (name.to_owned(), frame.to_owned(), direction.to_owned())
             })
@@ -351,6 +388,10 @@ mod tests {
         assert_eq!(
             serde_json::to_value(Direction::DaemonToClient).unwrap(),
             json!("daemon_to_client")
+        );
+        assert_eq!(
+            serde_json::to_value(Direction::ClientToCoordinator).unwrap(),
+            json!("client_to_coordinator")
         );
     }
 
@@ -389,6 +430,10 @@ mod tests {
             questions: Vec::new(),
         };
         assert_eq!(request_round_trip::<AskRequest>(&ask), ask);
+        assert_eq!(
+            request_round_trip::<AccountSessionRead>(&AccountSessionParams {}),
+            AccountSessionParams {}
+        );
 
         let started = TurnNotification {
             turn: Turn {
@@ -485,7 +530,11 @@ mod tests {
         generator.subschema_for::<ApprovalResponse>();
         generator.subschema_for::<AskParams>();
         generator.subschema_for::<AskResponse>();
+        generator.subschema_for::<AccountSessionParams>();
+        generator.subschema_for::<AccountSession>();
         let expected = [
+            "AccountSession = {display_name?, expires_at, tenant, user_id, username}",
+            "AccountSessionParams = object",
             "Answer = {choices?, question, text?}",
             "Approval = {decision?, prompt}",
             "ApprovalDecision = {option, rule?, scope}",
@@ -511,6 +560,7 @@ mod tests {
             "Question = {choices?, free_text?, header?, id, multiple?, recommended?, text}",
             "RuleId = string",
             "RuleTarget = call {input, tool} | file {path, tool} | directory {path, tool}",
+            "TenantId = string",
             "Thread = {id, model?, turns?}",
             "ThreadId = string",
             "ThreadReadParams = object",

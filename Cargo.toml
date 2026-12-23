@@ -54,6 +54,20 @@ base64ct = { version = "1.8.3", features = ["alloc"] }
 getrandom = { version = "0.4.4", default-features = false }
 sha2 = { version = "0.11.3", default-features = false }
 
+# The client server of ADR 0043. hyper serves HTTP/1.1, tokio-tungstenite
+# speaks WebSocket on the upgraded connection, and tokio-rustls terminates TLS
+# on the provider `angelia-tls` installs.
+futures-util = { version = "0.3.34", default-features = false, features = ["sink", "std"] }
+http-body-util = "0.1.5"
+hyper = { version = "1.13.1", default-features = false, features = ["http1", "server"] }
+hyper-util = { version = "0.1.22", default-features = false, features = ["tokio"] }
+tokio-rustls = { version = "0.26.6", default-features = false }
+tokio-tungstenite = { version = "0.30.0", default-features = false, features = ["handshake"] }
+
+# Tests of the TLS listener generate a self-signed certificate at run time,
+# on the same aws-lc-rs provider, so no private key sits in the repository.
+rcgen = { version = "0.14.12", default-features = false, features = ["aws_lc_rs", "crypto", "pem"] }
+
 # Protocol types, framing and schema generation in `angelia-protocol`.
 schemars = { version = "1.2.3", features = ["raw_value"] }
 serde_json = { version = "1.0.157", features = ["raw_value"] }

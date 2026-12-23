@@ -3,6 +3,7 @@
 - Status: Accepted
 - Date: 2026-12-22
 - Amended: 2026-12-23, CA bundle added to the image under ADR 0034
+- Amended: 2026-12-23, port 8470 exposed under ADR 0043
 
 ## Context
 
@@ -17,10 +18,10 @@ The flake exports `daemon`, `coordinator` and `cli` as packages and apps, and `d
 - **Image.** `coordinator-image` is built with `dockerTools.buildLayeredImage` on Linux only. Its entrypoint is the wrapped coordinator. It runs as user and group `10001`, named `angelia` in `/etc/passwd`, and contains no shell. It carries the `cacert` bundle and sets `SSL_CERT_FILE` to it, since the OTLP exporter of [ADR 0034](0034-rustls-crypto-provider.md) needs CA certificates on Linux.
 - **Volume.** `/var/lib/angelia-coordinator` is the only volume, owned by `10001` with mode `0700`, and the image sets `STATE_DIRECTORY` to it.
 - **Secrets.** The image carries no secret and no secret variable. Secrets are mounted as files and named by the `*File` settings of [ADR 0012](0012-secrets-through-nix.md).
-- **Ports.** The image exposes no port until the ADR that adds the coordinator listener fixes one.
+- **Ports.** The image exposes `8470/tcp`, the port of the client server in [ADR 0043](0043-client-server-and-websocket-transport.md), and sets `ANGELIA_COORDINATOR_LISTEN_ADDRESS` to `0.0.0.0:8470`. The coordinator's default of `127.0.0.1:8470` would listen on the container's own loopback, which nothing outside the container reaches.
 
 The image tag is the hash Nix derives for it, since [ADR 0030](0030-prerelease-without-versioning.md) cuts no versions.
 
 ## Consequences
 
-`nix run .#coordinator` and the image start the same wrapped program with the same web build. A fresh named volume inherits the ownership of the image directory, so the non-root user can write to it without an init step. A bind mount from the host must be writable by uid `10001`. The image has no shell, so debugging happens from a sidecar or with `docker cp`. The listener issue amends this record with the port and adds it to the image.
+`nix run .#coordinator` and the image start the same wrapped program with the same web build. A fresh named volume inherits the ownership of the image directory, so the non-root user can write to it without an init step. A bind mount from the host must be writable by uid `10001`. The image has no shell, so debugging happens from a sidecar or with `docker cp`. A deployment publishes the port with `-p 8470:8470` or its orchestrator's equivalent, and it sets `tls.certificate` and `tls.keyFile` or puts a reverse proxy in front, since the image serves plain HTTP by default.

@@ -53,6 +53,9 @@
 //!   payloads and hides the JSON-RPC id.
 //! - **Not in v1.** Batch arrays, requests with a `null` id and W3C
 //!   `tracestate` are not supported.
+//! - **Version mismatch.** A receiver answers an envelope from a version it
+//!   does not speak with an [`error_code::UNSUPPORTED_VERSION`] error whose
+//!   data is an [`UnsupportedVersionData`], and does not drop it.
 //!
 //! Two details belong to this crate alone. [`TenantId`], [`DaemonId`] and
 //! [`ThreadId`] are strings with no format enforced, so storage under ADR 0010
@@ -91,7 +94,10 @@ pub mod jsonrpc;
 pub mod method;
 pub mod session;
 
-pub use envelope::{DaemonId, Envelope, Payload, ProtocolVersion, Routing, TenantId, ThreadId};
+pub use envelope::{
+    DaemonId, Envelope, Payload, ProtocolVersion, Routing, TenantId, ThreadId,
+    UnsupportedVersionData,
+};
 pub use jsonrpc::{
     ErrorObject, FrameError, Id, JsonRpcVersion, Message, Notification, Outcome, Params, Request,
     Response, error_code,

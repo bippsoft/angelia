@@ -71,6 +71,29 @@ impl JsonSchema for ProtocolVersion {
     }
 }
 
+/// The `data` of the [`UNSUPPORTED_VERSION`](crate::error_code::UNSUPPORTED_VERSION)
+/// error a peer answers to an envelope whose version it does not speak.
+///
+/// The answer itself is a current-version envelope, so a client on another
+/// version learns which versions the peer speaks and can tell its user.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct UnsupportedVersionData {
+    /// The version number the envelope declared.
+    pub found: u64,
+    /// Every version the peer speaks.
+    pub supported: Vec<ProtocolVersion>,
+}
+
+impl UnsupportedVersionData {
+    /// The data for an envelope that declared `found`.
+    pub fn new(found: u64) -> Self {
+        Self {
+            found,
+            supported: vec![ProtocolVersion::CURRENT],
+        }
+    }
+}
+
 /// Declares a string identifier that serializes as a bare JSON string.
 macro_rules! string_id {
     ($(#[$doc:meta])* $name:ident) => {
@@ -388,6 +411,14 @@ mod tests {
             Err(DecodeError::UnsupportedVersion { found: 9 })
         ));
         assert!(serde_json::from_str::<Envelope>(v2).is_err());
+    }
+
+    #[test]
+    fn unsupported_version_data_names_the_versions_spoken() {
+        assert_eq!(
+            serde_json::to_value(UnsupportedVersionData::new(2)).unwrap(),
+            json!({"found": 2, "supported": [1]})
+        );
     }
 
     #[test]

@@ -1,0 +1,421 @@
+//! JSON-RPC over the v1 envelope of ADR 0008, for one authenticated client.
+//!
+//! Each WebSocket text message is one envelope. [`handle_text`] decodes it,
+//! continues the sender's trace from `traceparent`, answers the request when
+//! the coordinator handles its method, and returns the envelope to send back.
+//!
+//! - **Version mismatch.** An envelope from another protocol version is
+//!   answered with [`error_code::UNSUPPORTED_VERSION`] and an
+//!   [`UnsupportedVersionData`], in a current-version envelope.
+//! - **Broken rules.** A message that is not JSON is a parse error. An
+//!   envelope of the wrong shape, a malformed frame, a kind that differs
+//!   from the payload method, a binary message and a request for another
+//!   tenant are invalid requests. Each answer echoes the request id and the
+//!   kind when the text still names them, and `null` and an empty kind when
+//!   it does not.
+//! - **Methods.** The coordinator answers `account/session`. Every other
+//!   request is answered with method not found until daemons connect in #26
+//!   and #27. Notifications and responses from a client are ignored, since
+//!   the coordinator sends clients no requests yet.
+
+use angelia_protocol::method::{
+    AccountSession, AccountSessionParams, AccountSessionRead, RequestMethod as _,
+};
+use angelia_protocol::{
+    DaemonId, DecodeError, Envelope, ErrorObject, Id, Message, Outcome, Params, Request, Response,
+    Routing, ThreadId, UnsupportedVersionData, error_code,
+};
+use serde_json::Value;
+use tracing::Span;
+
+use crate::tenant;
+use crate::trace_context;
+
+/// Handles one text message and returns the envelope to answer with, if any.
+pub fn handle_text(text: &str, session: &AccountSession) -> Option<Envelope> {
+    let envelope = match Envelope::from_json(text) {
+        Ok(envelope) => envelope,
+        Err(error) => {
+            let echo = Echo::from_text(text);
+            let reply = match error {
+                DecodeError::UnsupportedVersion { found } => {
+                    tracing::info!(
+                        found,
+                        "refused an envelope from an unsupported protocol version"
+                    );
+                    let mut object =
+                        ErrorObject::new(error_code::UNSUPPORTED_VERSION, error.to_string());
+                    object.data = serde_json::to_value(UnsupportedVersionData::new(found)).ok();
+                    object
+                }
+                DecodeError::Json(_) if echo.not_json => {
+                    ErrorObject::new(error_code::PARSE_ERROR, error.to_string())
+                }
+                _ => ErrorObject::new(error_code::INVALID_REQUEST, error.to_string()),
+            };
+            let id = echo.id.clone();
+            return reply_envelope(echo.routing(), Response::error(id, reply), None);
+        }
+    };
+
+    let span = tracing::info_span!("rpc", kind = %envelope.routing.kind);
+    if let Some(traceparent) = &envelope.traceparent
+        && let Err(error) = trace_context::extract(&span, traceparent)
+    {
+        tracing::debug!(%error, "starting a new trace");
+    }
+    let _entered = span.enter();
+
+    let routing = Routing {
+        tenant: tenant::single_tenant(),
+        ..envelope.routing.clone()
+    };
+    let frame = match envelope.frame() {
+        Ok(frame) => frame,
+        Err(error) => {
+            let id = Echo::from_text(text).id;
+            let code = match error {
+                DecodeError::Json(_) => error_code::PARSE_ERROR,
+                _ => error_code::INVALID_REQUEST,
+            };
+            let reply = Response::error(id, ErrorObject::new(code, error.to_string()));
+            return reply_envelope(routing, reply, Some(&span));
+        }
+    };
+
+    let request = match frame {
+        Message::Request(request) => request,
+        Message::Notification(notification) => {
+            tracing::debug!(method = %notification.method, "ignored a notification from a client");
+            return None;
+        }
+        Message::Response(response) => {
+            tracing::debug!(id = ?response.id, "ignored a response from a client");
+            return None;
+        }
+    };
+
+    let reply = if envelope.routing.tenant.as_str() != tenant::SINGLE_TENANT {
+        Response::error(
+            Some(request.id),
+            ErrorObject::new(
+                error_code::INVALID_REQUEST,
+                format!(
+                    "unknown tenant `{}`. This coordinator serves the tenant `{}`",
+                    envelope.routing.tenant,
+                    tenant::SINGLE_TENANT
+                ),
+            ),
+        )
+    } else {
+        call(request, session)
+    };
+    reply_envelope(routing, reply, Some(&span))
+}
+
+/// Answers a binary message, which ADR 0008 does not allow.
+pub fn handle_binary() -> Option<Envelope> {
+    let error = ErrorObject::new(
+        error_code::INVALID_REQUEST,
+        "envelopes travel in WebSocket text messages, not binary ones",
+    );
+    reply_envelope(
+        Echo::default().routing(),
+        Response::error(None, error),
+        None,
+    )
+}
+
+/// Runs a request the tenant check let through.
+fn call(request: Request, session: &AccountSession) -> Response {
+    match request.method.as_str() {
+        AccountSessionRead::NAME => match params::<AccountSessionParams>(request.params) {
+            Ok(_) => match serde_json::to_value(session) {
+                Ok(result) => Response::result(request.id, result),
+                Err(error) => Response::error(
+                    Some(request.id),
+                    ErrorObject::new(error_code::INTERNAL_ERROR, error.to_string()),
+                ),
+            },
+            Err(error) => Response::error(Some(request.id), error),
+        },
+        method => Response::error(
+            Some(request.id),
+            ErrorObject::new(
+                error_code::METHOD_NOT_FOUND,
+                format!("the method `{method}` is not available on this coordinator"),
+            ),
+        ),
+    }
+}
+
+/// Decodes named params, treating absent params as an empty object.
+fn params<P: serde::de::DeserializeOwned>(params: Option<Params>) -> Result<P, ErrorObject> {
+    let object = match params {
+        None => serde_json::Map::new(),
+        Some(Params::Object(object)) => object,
+        Some(Params::Array(_)) => {
+            return Err(ErrorObject::new(
+                error_code::INVALID_PARAMS,
+                "this method takes named params",
+            ));
+        }
+    };
+    serde_json::from_value(Value::Object(object))
+        .map_err(|error| ErrorObject::new(error_code::INVALID_PARAMS, error.to_string()))
+}
+
+fn reply_envelope(routing: Routing, response: Response, span: Option<&Span>) -> Option<Envelope> {
+    if let Outcome::Error(error) = &response.outcome {
+        tracing::debug!(code = error.code, message = %error.message, "answered with an error");
+    }
+    match Envelope::new(routing, &Message::Response(response)) {
+        Ok(envelope) => Some(match span.and_then(trace_context::inject) {
+            Some(traceparent) => envelope.with_traceparent(traceparent),
+            None => envelope,
+        }),
+        Err(error) => {
+            tracing::error!(%error, "cannot encode a response");
+            None
+        }
+    }
+}
+
+/// What an answer can echo from text that did not decode as an envelope.
+#[derive(Debug, Default)]
+struct Echo {
+    not_json: bool,
+    id: Option<Id>,
+    kind: String,
+    daemon: Option<DaemonId>,
+    thread: Option<ThreadId>,
+}
+
+impl Echo {
+    fn from_text(text: &str) -> Self {
+        let Ok(value) = serde_json::from_str::<Value>(text) else {
+            return Self {
+                not_json: true,
+                ..Self::default()
+            };
+        };
+        let string = |value: &Value| value.as_str().map(str::to_owned);
+        let routing = &value["routing"];
+        let payload = &value["payload"];
+        Self {
+            not_json: false,
+            id: match &payload["id"] {
+                Value::String(id) => Some(Id::String(id.clone())),
+                Value::Number(id) => id.as_i64().map(Id::Number),
+                _ => None,
+            },
+            kind: string(&routing["kind"])
+                .or_else(|| string(&payload["method"]))
+                .unwrap_or_default(),
+            daemon: string(&routing["daemon"]).map(DaemonId::from),
+            thread: string(&routing["thread"]).map(ThreadId::from),
+        }
+    }
+
+    fn routing(self) -> Routing {
+        Routing {
+            tenant: tenant::single_tenant(),
+            daemon: self.daemon,
+            thread: self.thread,
+            kind: self.kind,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    fn session() -> AccountSession {
+        AccountSession {
+            tenant: tenant::single_tenant(),
+            user_id: "0190a8b4-0000-7000-8000-000000000000".into(),
+            username: "owner".into(),
+            display_name: None,
+            expires_at: 1_800_000_000,
+        }
+    }
+
+    /// Sends `message` and returns the answer as JSON.
+    fn answer(message: Value) -> Value {
+        let reply = handle_text(&message.to_string(), &session()).expect("an answer");
+        serde_json::to_value(reply).unwrap()
+    }
+
+    fn envelope(kind: &str, payload: Value) -> Value {
+        json!({"version": 1, "routing": {"tenant": "default", "kind": kind}, "payload": payload})
+    }
+
+    #[test]
+    fn account_session_returns_the_session() {
+        let reply = answer(envelope(
+            "account/session",
+            json!({"jsonrpc": "2.0", "id": 1, "method": "account/session"}),
+        ));
+        assert_eq!(reply["version"], 1);
+        assert_eq!(
+            reply["routing"],
+            json!({"tenant": "default", "kind": "account/session"})
+        );
+        assert_eq!(
+            reply["payload"],
+            json!({"jsonrpc": "2.0", "id": 1, "result": serde_json::to_value(session()).unwrap()})
+        );
+    }
+
+    #[test]
+    fn other_methods_are_not_found() {
+        let reply = answer(json!({
+            "version": 1,
+            "routing": {"tenant": "default", "daemon": "devbox-1", "thread": "th-1", "kind": "turn/start"},
+            "payload": {"jsonrpc": "2.0", "id": "r1", "method": "turn/start", "params": {"text": "hi"}},
+        }));
+        assert_eq!(
+            reply["routing"],
+            json!({"tenant": "default", "daemon": "devbox-1", "thread": "th-1", "kind": "turn/start"})
+        );
+        assert_eq!(reply["payload"]["id"], "r1");
+        assert_eq!(
+            reply["payload"]["error"]["code"],
+            error_code::METHOD_NOT_FOUND
+        );
+    }
+
+    #[test]
+    fn a_version_mismatch_is_answered_with_a_typed_error() {
+        let reply = answer(json!({
+            "version": 2,
+            "routing": {"tenant": "default", "kind": "account/session"},
+            "payload": {"jsonrpc": "2.0", "id": 9, "method": "account/session"},
+            "encrypted": true,
+        }));
+        assert_eq!(reply["version"], 1);
+        assert_eq!(reply["routing"]["kind"], "account/session");
+        let payload = &reply["payload"];
+        assert_eq!(payload["id"], 9);
+        assert_eq!(payload["error"]["code"], error_code::UNSUPPORTED_VERSION);
+        assert_eq!(
+            payload["error"]["data"],
+            json!({"found": 2, "supported": [1]})
+        );
+    }
+
+    #[test]
+    fn a_version_mismatch_of_any_shape_is_answered() {
+        let reply = answer(json!({"version": 7, "something": "else"}));
+        assert_eq!(reply["routing"]["kind"], "");
+        assert_eq!(reply["payload"]["id"], Value::Null);
+        assert_eq!(reply["payload"]["error"]["data"]["found"], 7);
+    }
+
+    #[test]
+    fn text_that_is_not_json_is_a_parse_error() {
+        let reply = handle_text("{not json", &session()).unwrap();
+        let reply = serde_json::to_value(reply).unwrap();
+        assert_eq!(reply["payload"]["error"]["code"], error_code::PARSE_ERROR);
+        assert_eq!(reply["payload"]["id"], Value::Null);
+    }
+
+    #[test]
+    fn rule_breaking_frames_are_invalid_requests() {
+        let cases = [
+            // No routing.
+            json!({"version": 1, "payload": {"jsonrpc": "2.0", "id": 1, "method": "m"}}),
+            // A batch.
+            envelope("m", json!([{"jsonrpc": "2.0", "id": 1, "method": "m"}])),
+            // A null request id.
+            envelope("m", json!({"jsonrpc": "2.0", "id": null, "method": "m"})),
+            // A member JSON-RPC does not define.
+            envelope(
+                "m",
+                json!({"jsonrpc": "2.0", "id": 1, "method": "m", "extra": 1}),
+            ),
+            // A kind that differs from the method.
+            envelope(
+                "item/delta",
+                json!({"jsonrpc": "2.0", "id": 1, "method": "landing/sign"}),
+            ),
+            // Another tenant.
+            json!({
+                "version": 1,
+                "routing": {"tenant": "acme", "kind": "account/session"},
+                "payload": {"jsonrpc": "2.0", "id": 1, "method": "account/session"},
+            }),
+        ];
+        for case in cases {
+            let reply = answer(case.clone());
+            assert_eq!(reply["version"], 1, "{case}");
+            assert_eq!(
+                reply["payload"]["error"]["code"],
+                error_code::INVALID_REQUEST,
+                "{case}"
+            );
+        }
+        let reply = answer(envelope(
+            "item/delta",
+            json!({"jsonrpc": "2.0", "id": 4, "method": "landing/sign"}),
+        ));
+        assert_eq!(reply["payload"]["id"], 4);
+        assert_eq!(reply["routing"]["kind"], "item/delta");
+    }
+
+    #[test]
+    fn positional_params_are_invalid_params() {
+        let reply = answer(envelope(
+            "account/session",
+            json!({"jsonrpc": "2.0", "id": 1, "method": "account/session", "params": []}),
+        ));
+        assert_eq!(
+            reply["payload"]["error"]["code"],
+            error_code::INVALID_PARAMS
+        );
+    }
+
+    #[test]
+    fn notifications_and_responses_get_no_answer() {
+        for payload in [
+            json!({"jsonrpc": "2.0", "method": "m"}),
+            json!({"jsonrpc": "2.0", "id": 1, "result": null}),
+        ] {
+            assert!(handle_text(&envelope("m", payload).to_string(), &session()).is_none());
+        }
+    }
+
+    #[test]
+    fn binary_messages_are_invalid_requests() {
+        let reply = serde_json::to_value(handle_binary().unwrap()).unwrap();
+        assert_eq!(
+            reply["payload"]["error"]["code"],
+            error_code::INVALID_REQUEST
+        );
+    }
+
+    #[test]
+    fn the_answer_continues_the_senders_trace() {
+        use opentelemetry::trace::TracerProvider as _;
+        use tracing_subscriber::layer::SubscriberExt as _;
+
+        let provider = opentelemetry_sdk::trace::SdkTracerProvider::builder().build();
+        let subscriber = tracing_subscriber::registry()
+            .with(tracing_opentelemetry::layer().with_tracer(provider.tracer("test")));
+        let sent = "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01";
+        let mut message = envelope(
+            "account/session",
+            json!({"jsonrpc": "2.0", "id": 1, "method": "account/session"}),
+        );
+        message["traceparent"] = json!(sent);
+        let reply = tracing::subscriber::with_default(subscriber, || {
+            handle_text(&message.to_string(), &session()).unwrap()
+        });
+        let received = reply.traceparent.expect("the answer carries a traceparent");
+        assert_eq!(received.split('-').nth(1), sent.split('-').nth(1));
+        assert_ne!(received.split('-').nth(2), sent.split('-').nth(2));
+    }
+}

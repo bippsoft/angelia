@@ -20,7 +20,9 @@ use serde_json::{Map, Value};
 
 use crate::DecodeError;
 
-/// Error codes the JSON-RPC 2.0 specification reserves.
+/// Error codes the JSON-RPC 2.0 specification reserves, and the Angelia
+/// codes inside its range for implementation-defined server errors, which
+/// runs from -32000 to -32099.
 pub mod error_code {
     /// The receiver could not parse the frame as JSON.
     pub const PARSE_ERROR: i64 = -32700;
@@ -32,6 +34,10 @@ pub mod error_code {
     pub const INVALID_PARAMS: i64 = -32602;
     /// The receiver failed while handling the call.
     pub const INTERNAL_ERROR: i64 = -32603;
+    /// The envelope declares a protocol version the receiver does not speak.
+    /// The `data` member is an
+    /// [`UnsupportedVersionData`](crate::UnsupportedVersionData).
+    pub const UNSUPPORTED_VERSION: i64 = -32000;
 }
 
 /// The `"jsonrpc": "2.0"` member every frame carries.

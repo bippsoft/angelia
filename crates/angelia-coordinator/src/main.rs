@@ -12,7 +12,8 @@ use angelia_coordinator::auth::{
 };
 use angelia_coordinator::config::{Config, Environment};
 use angelia_coordinator::secret::{SecretLoader, SecretSpec};
-use angelia_coordinator::storage;
+use angelia_coordinator::server::{self, BOOTSTRAP_PATH, Server};
+use angelia_coordinator::storage::{self, Storage};
 use angelia_coordinator::telemetry::Telemetry;
 use clap::{Args, Parser, Subcommand};
 use secrecy::{ExposeSecret as _, SecretString};
@@ -24,7 +25,8 @@ struct Cli {
     #[arg(long, value_name = "PATH", global = true)]
     config: Option<PathBuf>,
 
-    /// Without a command, the coordinator starts.
+    /// Without a command, the coordinator starts and serves clients until
+    /// SIGTERM or SIGINT.
     #[command(subcommand)]
     command: Option<Command>,
 }
@@ -102,10 +104,10 @@ fn main() -> ExitCode {
     let status = match cli.command {
         None => {
             config.log_effective();
-            block_on(start(&config))
+            block_on(Flavor::MultiThread, start(&config))
         }
         Some(Command::Owner(OwnerCommand::Bootstrap(args))) => {
-            block_on(bootstrap_owner(&config, args))
+            block_on(Flavor::CurrentThread, bootstrap_owner(&config, args))
         }
     };
 
@@ -113,11 +115,18 @@ fn main() -> ExitCode {
     status
 }
 
-fn block_on(future: impl Future<Output = ExitCode>) -> ExitCode {
-    match tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-    {
+/// The server answers many clients at once and the subcommand does one thing.
+enum Flavor {
+    MultiThread,
+    CurrentThread,
+}
+
+fn block_on(flavor: Flavor, future: impl Future<Output = ExitCode>) -> ExitCode {
+    let mut builder = match flavor {
+        Flavor::MultiThread => tokio::runtime::Builder::new_multi_thread(),
+        Flavor::CurrentThread => tokio::runtime::Builder::new_current_thread(),
+    };
+    match builder.enable_all().build() {
         Ok(runtime) => runtime.block_on(future),
         Err(error) => {
             tracing::error!(%error, "cannot start the async runtime");
@@ -126,8 +135,8 @@ fn block_on(future: impl Future<Output = ExitCode>) -> ExitCode {
     }
 }
 
-/// Opens or creates the database, applies its migrations and, while no owner
-/// exists, issues the bootstrap token.
+/// Opens or creates the database, applies its migrations, issues the
+/// bootstrap token while no owner exists, and serves clients.
 async fn start(config: &Config) -> ExitCode {
     let storage = match storage::open(&config.database).await {
         Ok(storage) => storage,
@@ -140,7 +149,6 @@ async fn start(config: &Config) -> ExitCode {
     let started = accounts
         .start_bootstrap(config.bootstrap_token.as_ref(), SystemTime::now())
         .await;
-    storage.close().await;
 
     let valid_for_minutes = BOOTSTRAP_TOKEN_LIFETIME.as_secs() / 60;
     match started {
@@ -151,7 +159,8 @@ async fn start(config: &Config) -> ExitCode {
             tracing::warn!(
                 origin = %origin,
                 valid_for_minutes,
-                "no owner account exists. Run `angelia-coordinator owner bootstrap` with the configured bootstrap token before it expires"
+                path = BOOTSTRAP_PATH,
+                "no owner account exists. Set it up through the web client or `angelia-coordinator owner bootstrap` with the configured bootstrap token before it expires"
             );
         }
         Ok(StartBootstrap::Generated { token, .. }) => {
@@ -159,15 +168,72 @@ async fn start(config: &Config) -> ExitCode {
             tracing::warn!(
                 bootstrap_token = token.expose_secret(),
                 valid_for_minutes,
-                "no owner account exists. Run `angelia-coordinator owner bootstrap` with this bootstrap token before it expires. Only its hash is stored, so it is not printed again"
+                path = BOOTSTRAP_PATH,
+                "no owner account exists. Set it up through the web client or `angelia-coordinator owner bootstrap` with this bootstrap token before it expires. Only its hash is stored, so it is not printed again"
             );
         }
         Err(error) => {
             tracing::error!(%error, "cannot issue the bootstrap token");
+            storage.close().await;
             return ExitCode::FAILURE;
         }
     }
+
+    let status = serve(config, Arc::clone(&storage), accounts).await;
+    storage.close().await;
+    status
+}
+
+/// Listens on `listenAddress`, with TLS when it is configured, until a signal.
+async fn serve(config: &Config, storage: Arc<dyn Storage>, accounts: Accounts) -> ExitCode {
+    let tls = match &config.tls {
+        None => None,
+        Some(tls) => match server::tls::acceptor(tls) {
+            Ok(acceptor) => Some(acceptor),
+            Err(error) => {
+                tracing::error!(%error, "cannot set up TLS");
+                return ExitCode::FAILURE;
+            }
+        },
+    };
+    let listener = match tokio::net::TcpListener::bind(config.listen_address).await {
+        Ok(listener) => listener,
+        Err(error) => {
+            tracing::error!(%error, address = %config.listen_address, "cannot listen");
+            return ExitCode::FAILURE;
+        }
+    };
+    let address = listener
+        .local_addr()
+        .map_or_else(|_| config.listen_address.to_string(), |a| a.to_string());
+    tracing::info!(address, tls = tls.is_some(), "listening");
+    Server::new(storage, accounts, tls)
+        .serve(listener, shutdown_signal())
+        .await;
     ExitCode::SUCCESS
+}
+
+/// Completes on SIGTERM, which systemd and container runtimes send, or on SIGINT.
+async fn shutdown_signal() {
+    #[cfg(unix)]
+    {
+        use tokio::signal::unix::{SignalKind, signal};
+        match signal(SignalKind::terminate()) {
+            Ok(mut terminate) => {
+                tokio::select! {
+                    _ = terminate.recv() => {}
+                    _ = tokio::signal::ctrl_c() => {}
+                }
+            }
+            Err(error) => {
+                tracing::warn!(%error, "cannot watch for SIGTERM, so only SIGINT stops the server");
+                let _ = tokio::signal::ctrl_c().await;
+            }
+        }
+    }
+    #[cfg(not(unix))]
+    let _ = tokio::signal::ctrl_c().await;
+    tracing::info!("received a signal to stop");
 }
 
 /// `angelia-coordinator owner bootstrap`.

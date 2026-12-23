@@ -1,8 +1,14 @@
 //! Runs the `angelia-coordinator` binary against a fresh state directory.
+//!
+//! The coordinator serves until a signal, so each start listens on a free
+//! loopback port, logs JSON, and is stopped with SIGTERM once a test is done.
 
-use std::io::Write as _;
+use std::io::{BufRead as _, BufReader, Read as _, Write as _};
+use std::net::TcpStream;
 use std::path::PathBuf;
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, ExitStatus, Stdio};
+use std::sync::mpsc;
+use std::time::Duration;
 
 use angelia_coordinator::storage::{SqliteStorage, Storage as _};
 
@@ -54,6 +60,96 @@ fn run_with(args: &[&str], envs: &[(&str, &str)], stdin: &str) -> std::process::
     child.wait_with_output().unwrap()
 }
 
+/// A coordinator process serving on a free loopback port.
+struct Serving {
+    child: Child,
+    address: String,
+    lines: mpsc::Receiver<String>,
+    log: String,
+}
+
+impl Serving {
+    /// Starts the binary and waits until it listens. Everything it logged
+    /// before listening, such as the bootstrap token, is then in [`Self::log`].
+    fn start(args: &[&str], envs: &[(&str, &str)]) -> Self {
+        let mut child = Command::new(env!("CARGO_BIN_EXE_angelia-coordinator"))
+            .args(args)
+            .env_clear()
+            .envs(envs.iter().copied())
+            .env("ANGELIA_COORDINATOR_LISTEN_ADDRESS", "127.0.0.1:0")
+            .env("ANGELIA_COORDINATOR_LOG__FORMAT", "json")
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let stderr = child.stderr.take().unwrap();
+        let (sender, lines) = mpsc::channel();
+        std::thread::spawn(move || {
+            for line in BufReader::new(stderr).lines().map_while(Result::ok) {
+                if sender.send(line).is_err() {
+                    break;
+                }
+            }
+        });
+        let mut log = String::new();
+        loop {
+            let Ok(line) = lines.recv_timeout(Duration::from_secs(60)) else {
+                let _ = child.kill();
+                let _ = child.wait();
+                panic!("the coordinator did not start listening:\n{log}");
+            };
+            log.push_str(&line);
+            log.push('\n');
+            if let Ok(event) = serde_json::from_str::<serde_json::Value>(&line)
+                && event["fields"]["message"] == "listening"
+                && let Some(address) = event["fields"]["address"].as_str()
+            {
+                return Self {
+                    child,
+                    address: address.to_owned(),
+                    lines,
+                    log,
+                };
+            }
+        }
+    }
+
+    fn log(&self) -> &str {
+        &self.log
+    }
+
+    /// Sends one HTTP/1.1 request and returns the whole answer.
+    fn get(&self, path: &str) -> String {
+        let mut stream = TcpStream::connect(&self.address).unwrap();
+        write!(
+            stream,
+            "GET {path} HTTP/1.1\r\nhost: {}\r\nconnection: close\r\n\r\n",
+            self.address
+        )
+        .unwrap();
+        let mut answer = String::new();
+        stream.read_to_string(&mut answer).unwrap();
+        answer
+    }
+
+    /// Stops the coordinator with SIGTERM and returns its status and whole log.
+    fn stop(mut self) -> (ExitStatus, String) {
+        let killed = Command::new("kill")
+            .args(["-TERM", &self.child.id().to_string()])
+            .status()
+            .unwrap();
+        assert!(killed.success());
+        let status = self.child.wait().unwrap();
+        // The reader ends at the end of stderr, which closes the channel.
+        while let Ok(line) = self.lines.recv_timeout(Duration::from_secs(30)) {
+            self.log.push_str(&line);
+            self.log.push('\n');
+        }
+        (status, self.log)
+    }
+}
+
 fn text(bytes: &[u8]) -> String {
     String::from_utf8_lossy(bytes).into_owned()
 }
@@ -82,12 +178,13 @@ fn start_creates_the_sqlite_database_and_migrates_it() {
 
     // The second start finds the database and its migrations already in place.
     for _ in 0..2 {
-        let output = run(&config);
-        assert!(
-            output.status.success(),
-            "{}",
-            String::from_utf8_lossy(&output.stderr)
-        );
+        let serving = Serving::start(&["--config", config.to_str().unwrap()], &[]);
+        let status = serving.get("/api/v1/status");
+        assert!(status.starts_with("HTTP/1.1 200"), "{status}");
+        assert!(status.contains(r#""owner_exists":false"#), "{status}");
+        let (exit, log) = serving.stop();
+        assert!(exit.success(), "{log}");
+        assert!(log.contains("received a signal to stop"), "{log}");
     }
 
     let database = state_dir.join("coordinator.db");
@@ -144,9 +241,8 @@ fn generated_token_is_logged_once_and_sets_the_password_once() {
     let config = config.to_str().unwrap();
     let password = password.to_str().unwrap();
 
-    let started = run_with(&["--config", config], &[], "");
-    assert!(started.status.success(), "{}", text(&started.stderr));
-    let log = text(&started.stderr);
+    let (exit, log) = Serving::start(&["--config", config], &[]).stop();
+    assert!(exit.success(), "{log}");
     let tokens = generated_tokens(&log);
     assert_eq!(tokens.len(), 1, "{log}");
     assert!(log.contains("no owner account exists"), "{log}");
@@ -178,9 +274,8 @@ fn generated_token_is_logged_once_and_sets_the_password_once() {
     );
 
     // Once the owner exists, a start issues no token.
-    let restarted = run_with(&["--config", config], &[], "");
-    assert!(restarted.status.success(), "{}", text(&restarted.stderr));
-    let log = text(&restarted.stderr);
+    let (exit, log) = Serving::start(&["--config", config], &[]).stop();
+    assert!(exit.success(), "{log}");
     assert!(generated_tokens(&log).is_empty(), "{log}");
     assert!(log.contains("the owner account exists"), "{log}");
 }
@@ -200,9 +295,8 @@ fn configured_token_is_never_logged_and_sets_the_password_once() {
         ),
     ];
 
-    let started = run_with(&[], &envs, "");
-    assert!(started.status.success(), "{}", text(&started.stderr));
-    let log = text(&started.stderr);
+    let (exit, log) = Serving::start(&[], &envs).stop();
+    assert!(exit.success(), "{log}");
     assert!(!log.contains(token), "{log}");
     assert!(generated_tokens(&log).is_empty(), "{log}");
     assert!(log.contains("with the configured bootstrap token"), "{log}");
@@ -231,8 +325,8 @@ fn wrong_token_is_refused_and_leaves_the_bootstrap_pending() {
     let state_dir = dir.0.join("state");
     let envs = [("ANGELIA_COORDINATOR_STATE_DIR", state_dir.to_str().unwrap())];
 
-    let started = run_with(&[], &envs, "");
-    let tokens = generated_tokens(&text(&started.stderr));
+    let (_, log) = Serving::start(&[], &envs).stop();
+    let tokens = generated_tokens(&log);
     assert_eq!(tokens.len(), 1);
     let password = dir.0.join("password");
     std::fs::write(&password, PASSWORD).unwrap();
@@ -267,4 +361,30 @@ fn wrong_token_is_refused_and_leaves_the_bootstrap_pending() {
         &format!("{}\n{PASSWORD}\n", tokens[0]),
     );
     assert!(right.status.success(), "{}", text(&right.stderr));
+}
+
+#[test]
+fn the_owner_bootstraps_while_the_coordinator_serves() {
+    let dir = TempDir::new("bootstrap-while-serving");
+    let state_dir = dir.0.join("state");
+    let envs = [("ANGELIA_COORDINATOR_STATE_DIR", state_dir.to_str().unwrap())];
+    let serving = Serving::start(&[], &envs);
+    let tokens = generated_tokens(serving.log());
+    assert_eq!(tokens.len(), 1, "{}", serving.log());
+
+    let bootstrap = [
+        "owner",
+        "bootstrap",
+        "--token-file",
+        "-",
+        "--password-file",
+        "-",
+    ];
+    let created = run_with(&bootstrap, &envs, &format!("{}\n{PASSWORD}\n", tokens[0]));
+    assert!(created.status.success(), "{}", text(&created.stderr));
+    let status = serving.get("/api/v1/status");
+    assert!(status.contains(r#""owner_exists":true"#), "{status}");
+
+    let (exit, log) = serving.stop();
+    assert!(exit.success(), "{log}");
 }

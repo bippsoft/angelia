@@ -3,6 +3,7 @@
 - Status: Accepted
 - Date: 2026-12-19
 - Amended: 2026-12-23, TypeScript rendered from the JSON Schema under ADR 0037
+- Amended: 2026-12-23, single-tenant id and the version mismatch answer under ADR 0043
 
 ## Context
 
@@ -26,7 +27,8 @@ Each WebSocket text frame carries one envelope with the members `version`, `rout
 
 - **Message kind.** `routing.kind` is the JSON-RPC method of the frame in the payload, and a response carries the method of the request it answers. The coordinator checks permissions against the kind, so a receiver rejects a request or notification whose method differs from it. Without that check a sender could pass the coordinator under a harmless kind and invoke a privileged method.
 - **Nested routing.** The routing members `tenant`, `daemon`, `thread` and `kind` sit in a `routing` object beside `payload`, not at the top level of the envelope. The part that M5 leaves readable is then one member, and the payload can stay raw JSON text that relays pass on without parsing it.
-- **Tenant.** `routing.tenant` is required on every message. A single-tenant deployment uses one fixed tenant id, so routing and audit follow one path in both kinds of deployment and M5 adds tenants without a protocol change. `daemon` and `thread` are omitted when a message concerns no daemon or no thread.
+- **Tenant.** `routing.tenant` is required on every message. A single-tenant deployment uses one fixed tenant id, so routing and audit follow one path in both kinds of deployment and M5 adds tenants without a protocol change. That id is `default`, which `angelia_coordinator::tenant` defines and the coordinator returns at login, as [ADR 0043](0043-client-server-and-websocket-transport.md) records. `daemon` and `thread` are omitted when a message concerns no daemon or no thread.
+- **Version mismatch.** A receiver answers an envelope from a protocol version it does not speak and does not drop it. The answer is a current-version envelope whose payload is an error response with code -32000 and data naming the version found and the versions supported, so a client on another version can tell its user.
 - **Unknown members.** A reader ignores envelope members it does not know, so a later v1 build can add an optional member without breaking older peers. A member that older peers must not ignore, such as a marker that the payload is encrypted, needs a new protocol version. JSON-RPC frames reject members that JSON-RPC 2.0 does not define, since that specification fixes their shape.
 - **Reply routing.** Before M5 the coordinator matches a response to the requesting connection by the JSON-RPC id in the plaintext payload. Encryption hides that id, so a correlation member has to be added to `routing` before M5 encrypts payloads. Under the rule on unknown members that addition stays within v1.
 - **Not in v1.** JSON-RPC batch arrays are not supported, so each envelope carries exactly one frame. A request with a `null` id is rejected, although JSON-RPC 2.0 only discourages it. Trace context is the W3C `traceparent` alone, and `tracestate` can follow as an optional member.

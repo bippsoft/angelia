@@ -12,10 +12,11 @@ use angelia_protocol::approval::{
 };
 use angelia_protocol::ask::{Answer, AskParams, AskResponse, Choice, Question};
 use angelia_protocol::method::{
-    ApprovalRequest, AskRequest, Direction, ItemDelta, ItemDeltaParams, ItemNotification,
-    ItemStarted, ItemUpdated, NotificationMethod, RequestMethod, ThreadRead, ThreadReadParams,
-    TurnCompleted, TurnInterrupt, TurnInterruptParams, TurnNotification, TurnStart,
-    TurnStartParams, TurnStartResult, TurnStarted,
+    AccountSession, AccountSessionParams, AccountSessionRead, ApprovalRequest, AskRequest,
+    Direction, ItemDelta, ItemDeltaParams, ItemNotification, ItemStarted, ItemUpdated,
+    NotificationMethod, RequestMethod, ThreadRead, ThreadReadParams, TurnCompleted, TurnInterrupt,
+    TurnInterruptParams, TurnNotification, TurnStart, TurnStartParams, TurnStartResult,
+    TurnStarted,
 };
 use angelia_protocol::session::{
     Approval, AskForm, Diff, FileChange, FileChangeKind, Item, ItemContent, ItemId, ItemStatus,
@@ -24,6 +25,7 @@ use angelia_protocol::session::{
 use angelia_protocol::{
     DaemonId, Envelope, ErrorObject, Id, JsonRpcVersion, Message, Notification, Outcome, Params,
     Payload, ProtocolVersion, Request, Response, Routing, TenantId, ThreadId,
+    UnsupportedVersionData,
 };
 use schemars::generate::SchemaSettings;
 use schemars::{JsonSchema, SchemaGenerator};
@@ -137,6 +139,7 @@ fn methods(generator: &mut SchemaGenerator) -> Vec<Method> {
         notification::<ItemDelta>(generator),
         request::<ApprovalRequest>(generator),
         request::<AskRequest>(generator),
+        request::<AccountSessionRead>(generator),
     ]
 }
 
@@ -159,6 +162,7 @@ fn definitions(generator: &mut SchemaGenerator) -> Result<(), String> {
         Envelope, ProtocolVersion, Routing, TenantId, DaemonId, ThreadId, Payload,
         // JSON-RPC 2.0 frames.
         Message, Request, Notification, Response, Outcome, ErrorObject, Id, Params, JsonRpcVersion,
+        UnsupportedVersionData,
         // The session model.
         Thread, Turn, TurnId, TurnStatus, Usage, Item, ItemId, ItemStatus, ItemContent, ToolCall,
         ToolKind, Diff, FileChange, FileChangeKind, TodoList, TodoEntry, TodoStatus, Approval,
@@ -169,7 +173,7 @@ fn definitions(generator: &mut SchemaGenerator) -> Result<(), String> {
         // Method directions, params and results.
         Direction,
         ThreadReadParams, TurnStartParams, TurnStartResult, TurnInterruptParams, TurnNotification,
-        ItemNotification, ItemDeltaParams,
+        ItemNotification, ItemDeltaParams, AccountSessionParams, AccountSession,
     );
     Ok(())
 }
@@ -378,15 +382,23 @@ fn methods_ts(methods: &[Method]) -> Result<String, String> {
          export const notificationMethods = [\n{}] as const satisfies readonly NotificationMethod[];\n",
         list(&notifications)
     ));
-    for sender in [Direction::ClientToDaemon, Direction::DaemonToClient] {
+    for sender in [
+        Direction::ClientToDaemon,
+        Direction::DaemonToClient,
+        Direction::ClientToCoordinator,
+    ] {
         let (name, doc) = match sender {
             Direction::ClientToDaemon => (
                 "clientToDaemonMethods",
-                "Every method whose request or notification a client sends, in the order of `method.rs`.",
+                "Every method whose request or notification a client sends to a daemon, in the order of `method.rs`.",
             ),
             Direction::DaemonToClient => (
                 "daemonToClientMethods",
                 "Every method whose request or notification the daemon sends, in the order of `method.rs`.",
+            ),
+            Direction::ClientToCoordinator => (
+                "clientToCoordinatorMethods",
+                "Every method a client calls on the coordinator itself, in the order of `method.rs`.",
             ),
         };
         let methods: Vec<&Method> = methods

@@ -49,7 +49,7 @@ skip = [
   { crate = "base64:^0.22", reason = "sqlx-core 0.9 has not moved to base64 0.23, which hyper-util uses" },
   { crate = "hashbrown:^0.16", reason = "sqlx-core 0.9 and hashlink 0.11 have not moved to hashbrown 0.17, which indexmap uses" },
   { crate = "syn:^2", reason = "prost-derive and zerocopy-derive have not moved to syn 3" },
-  { crate = "rand:^0.9", reason = "opentelemetry_sdk 0.33 has not moved to rand 0.10, which sqlx-postgres uses" },
+  { crate = "rand:^0.9", reason = "opentelemetry_sdk 0.33 has not moved to rand 0.10, which sqlx-postgres and tungstenite 0.30 use" },
   { crate = "rand_core:^0.9", reason = "rand 0.9 under opentelemetry_sdk uses rand_core 0.9, while rand 0.10 uses rand_core 0.10" },
   { crate = "windows-link:^0.2", reason = "windows-sys 0.61 under mio and socket2 has not moved to windows-link 0.101, which tokio uses" },
   # The next three enter with rustls and aws-lc-rs under ADR 0034, and the

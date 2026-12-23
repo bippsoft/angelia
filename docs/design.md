@@ -16,7 +16,7 @@ Angelia is a Nix-native environment for agentic software development. Coding age
 
 ## System overview
 
-The daemon dials out to the coordinator over one WebSocket connection, so development hosts open no inbound ports. Clients also connect to the coordinator, which routes traffic between clients and daemons. A reverse proxy in front of the coordinator is optional and handles TLS, mTLS and load balancing.
+The daemon dials out to the coordinator over one WebSocket connection, so development hosts open no inbound ports. Clients also connect to the coordinator, which routes traffic between clients and daemons. A client logs in over HTTP and opens a WebSocket on port 8470 with its session token ([ADR 0043](adr/0043-client-server-and-websocket-transport.md)). A reverse proxy in front of the coordinator is optional and handles TLS, mTLS and load balancing.
 
 The coordinator is the source of truth for users, tenants, tasks, approval rules and the audit log. The daemon is the source of truth for workspace state, which covers repositories, workspaces, environments and agent processes. Each daemon belongs to exactly one tenant.
 
@@ -148,3 +148,4 @@ Angelia is in prerelease. No version numbers are cut until these milestones are 
 | [0040](adr/0040-fake-agent-transcripts.md) | Fake agent and its transcript format |
 | [0041](adr/0041-nix-darwin-and-home-manager-modules.md) | nix-darwin and Home Manager modules |
 | [0042](adr/0042-postgres-backend-and-test-server.md) | Postgres backend and its test server |
+| [0043](adr/0043-client-server-and-websocket-transport.md) | Client server, login and WebSocket transport |

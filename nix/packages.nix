@@ -38,6 +38,11 @@
       # rustls reads this bundle for OTLP export under ADR 0034.
       caBundle = "${pkgs.cacert}/etc/ssl/certs/ca-bundle.crt";
 
+      # The client server of ADR 0043 defaults to loopback, which a container
+      # cannot reach from outside, so the image listens on every IPv4 address.
+      port = 8470;
+      listenAddress = "0.0.0.0:${toString port}";
+
       image = pkgs.dockerTools.buildLayeredImage {
         name = "angelia-coordinator";
 
@@ -64,7 +69,9 @@
           Env = [
             "STATE_DIRECTORY=${stateDir}"
             "SSL_CERT_FILE=${caBundle}"
+            "ANGELIA_COORDINATOR_LISTEN_ADDRESS=${listenAddress}"
           ];
+          ExposedPorts."${toString port}/tcp" = { };
           WorkingDir = stateDir;
           Volumes.${stateDir} = { };
           Labels = {
@@ -85,8 +92,8 @@
             layer=$(jq -r '.[0].Layers[-1]' manifest.json)
             jq -e '.config.User == "${toString uid}:${toString uid}"' "$config"
             jq -e '.config.Volumes | keys == ["${stateDir}"]' "$config"
-            jq -e '.config.Env == ["STATE_DIRECTORY=${stateDir}", "SSL_CERT_FILE=${caBundle}"]' "$config"
-            jq -e '.config.ExposedPorts == null' "$config"
+            jq -e '.config.Env == ["STATE_DIRECTORY=${stateDir}", "SSL_CERT_FILE=${caBundle}", "ANGELIA_COORDINATOR_LISTEN_ADDRESS=${listenAddress}"]' "$config"
+            jq -e '.config.ExposedPorts | keys == ["${toString port}/tcp"]' "$config"
             tar -tvf "$layer" --numeric-owner | grep -E '^drwx------ ${toString uid}/${toString uid} .* (\./)?${lib.removePrefix "/" stateDir}/?$'
             jq -r '.[0].Layers[]' manifest.json | while read -r l; do tar -tvf "$l"; done \
               | grep -E '^-r.* (\./|/)?${lib.removePrefix "/" caBundle}$'

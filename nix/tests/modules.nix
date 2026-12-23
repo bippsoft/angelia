@@ -1,9 +1,10 @@
 # NixOS VM test of `services.angelia-coordinator` and `services.angelia-daemon`.
 #
-# Both programs exit 0 today once they have started, so the test waits for
-# each unit to exit and checks its result rather than waiting for it to be
-# active. The issue that adds the coordinator listener changes the coordinator
-# subtest to `wait_for_unit` and `wait_for_open_port`.
+# The coordinator serves clients on 127.0.0.1:8470 under ADR 0043, so the test
+# waits for an active unit and an open port. A client logs in with `curl`,
+# upgrades with `websocat` and calls `account/session`, and an upgrade
+# without a session is refused. The daemon still exits 0 once it has
+# started, so the test waits for that unit to exit and checks its result.
 #
 # The coordinator's first start arms the bootstrap token from its credential,
 # and `angelia-coordinator-owner-bootstrap` then sets the owner password with
@@ -21,36 +22,60 @@ let
   # At least the 32 bytes the coordinator requires of a configured token.
   token = "angelia-test-bootstrap-token-0123456789";
   password = "correct horse battery staple";
+  port = 8470;
+  base = "http://127.0.0.1:${toString port}";
+  envelope =
+    version: id: method:
+    builtins.toJSON {
+      inherit version;
+      routing = {
+        tenant = "default";
+        kind = method;
+      };
+      payload = {
+        jsonrpc = "2.0";
+        inherit id method;
+      };
+    };
 in
 pkgs.testers.runNixOSTest {
   name = "angelia-modules";
 
-  nodes.machine = {
-    imports = modules;
+  # The node's own `pkgs` builds for the guest, which differs from the
+  # driver's `pkgs` when the test runs from a macOS host.
+  nodes.machine =
+    { pkgs, ... }:
+    {
+      imports = modules;
 
-    # A host places the token at run time with sops-nix or agenix. The test
-    # writes it from tmpfiles, outside every path the module renders.
-    systemd.tmpfiles.settings.angelia-test = {
-      "/run/angelia-test".d.mode = "0700";
-      ${tokenFile}.f = {
-        mode = "0400";
-        argument = token;
+      # A host places the token at run time with sops-nix or agenix. The test
+      # writes it from tmpfiles, outside every path the module renders.
+      systemd.tmpfiles.settings.angelia-test = {
+        "/run/angelia-test".d.mode = "0700";
+        ${tokenFile}.f = {
+          mode = "0400";
+          argument = token;
+        };
       };
-    };
 
-    services.angelia-coordinator = {
-      enable = true;
-      settings = {
-        bootstrapTokenFile = tokenFile;
-        log.format = "json";
+      services.angelia-coordinator = {
+        enable = true;
+        settings = {
+          bootstrapTokenFile = tokenFile;
+          log.format = "json";
+        };
       };
-    };
 
-    services.angelia-daemon = {
-      enable = true;
-      toolsPackage = testTools;
+      services.angelia-daemon = {
+        enable = true;
+        toolsPackage = testTools;
+      };
+
+      environment.systemPackages = [
+        pkgs.curl
+        pkgs.websocat
+      ];
     };
-  };
 
   testScript =
     { nodes, ... }:
@@ -88,7 +113,8 @@ pkgs.testers.runNixOSTest {
       machine.wait_for_unit("multi-user.target")
 
       with subtest("coordinator reads the token from its credential and logs it redacted"):
-          wait_for_exit("angelia-coordinator.service")
+          machine.wait_for_unit("angelia-coordinator.service")
+          machine.wait_for_open_port(${toString port})
 
           journal = machine.succeed("journalctl -b -o cat -u angelia-coordinator.service")
           effective = {
@@ -114,6 +140,11 @@ pkgs.testers.runNixOSTest {
           assert armed[0].get("origin") == f"credential {credential}", armed
           assert "bootstrap_token" not in armed[0], armed
           assert "agb_" not in journal
+
+          listening = [fields for fields in events(journal) if fields.get("message") == "listening"]
+          assert len(listening) == 1, listening
+          assert listening[0].get("address") == "127.0.0.1:${toString port}", listening
+          assert listening[0].get("tls") is False, listening
 
           machine.succeed("grep -qxF 'bootstrapTokenFile = \"${tokenFile}\"' ${configFile}")
           machine.fail("grep -qF '${token}' ${configFile}")
@@ -143,16 +174,20 @@ pkgs.testers.runNixOSTest {
           # service can still open every file it left.
           machine.succeed("test -z \"$(find /var/lib/private/angelia-coordinator -user root)\"")
 
-      with subtest("a start after the bootstrap issues no token"):
+      with subtest("a restart after the bootstrap issues no token"):
           unit = "angelia-coordinator.service"
           before = show(unit, "InvocationID")
-          machine.succeed(f"systemctl start {unit}")
+          machine.succeed(f"systemctl restart {unit}")
           machine.wait_until_succeeds(
               f"test \"$(systemctl show --value -p InvocationID {unit})\" != {before}"
-              f" && test \"$(systemctl show --value -p ActiveState {unit})\" = inactive"
+              f" && test \"$(systemctl show --value -p ActiveState {unit})\" = active"
           )
-          assert show(unit, "Result") == "success", show(unit, "Result")
+          machine.wait_for_open_port(${toString port})
+          assert show(unit, "NRestarts") == "0", show(unit, "NRestarts")
           invocation = show(unit, "InvocationID")
+          # SIGTERM from the restart ended the previous run with status 0.
+          stopped = machine.succeed(f"journalctl -b -o cat _SYSTEMD_INVOCATION_ID={before}")
+          assert "received a signal to stop" in stopped, stopped
           journal = machine.succeed(f"journalctl -b -o cat _SYSTEMD_INVOCATION_ID={invocation}")
           messages = [fields.get("message") for fields in events(journal)]
           assert "the owner account exists, so no bootstrap token is issued" in messages, messages
@@ -162,6 +197,49 @@ pkgs.testers.runNixOSTest {
           everything = machine.succeed("journalctl -b -o cat")
           assert "${token}" not in everything
           assert "${password}" not in everything
+
+      with subtest("a client logs in, upgrades and is refused without a session"):
+          def status_of(command):
+              return machine.succeed(f"curl -sS -o /dev/null -w '%{{http_code}}' {command}").strip()
+
+          upgrade = (
+              "-H 'Connection: Upgrade' -H 'Upgrade: websocket' -H 'Sec-WebSocket-Version: 13'"
+              " -H 'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ=='"
+          )
+          assert status_of(f"{upgrade} ${base}/api/v1/ws") == "401"
+          bogus = "ags_" + "A" * 43
+          assert status_of(f"{upgrade} -H 'Authorization: Bearer {bogus}' ${base}/api/v1/ws") == "401"
+
+          status = json.loads(machine.succeed("curl -sS ${base}/api/v1/status"))
+          assert status == {"protocol_version": 1, "tenant": "default", "owner_exists": True}, status
+
+          login = json.loads(machine.succeed(
+              "printf '%s' '{\"username\": \"owner\", \"password\": \"${password}\"}'"
+              " | curl -sS --fail-with-body -H 'Content-Type: application/json' --data-binary @- ${base}/api/v1/login"
+          ))
+          token = login["token"]
+          assert token.startswith("ags_"), login
+          assert login["session"]["tenant"] == "default", login
+
+          def call(message):
+              answer = machine.succeed(
+                  f"printf '%s\\n' '{message}'"
+                  # `-H` takes several values, so it comes last.
+                  f" | websocat ws://127.0.0.1:${toString port}/api/v1/ws --no-close --one-message -H 'Authorization: Bearer {token}'"
+              )
+              print(answer)
+              return json.loads(answer)
+
+          answer = call('${envelope 1 1 "account/session"}')
+          assert answer["version"] == 1, answer
+          assert answer["routing"] == {"tenant": "default", "kind": "account/session"}, answer
+          assert answer["payload"]["result"] == login["session"], answer
+
+          answer = call('${envelope 2 2 "account/session"}')
+          assert answer["payload"]["error"]["code"] == -32000, answer
+          assert answer["payload"]["error"]["data"] == {"found": 2, "supported": [1]}, answer
+
+          assert token not in machine.succeed("journalctl -b -o cat")
 
       with subtest("daemon runs as its own user with the tools on PATH"):
           wait_for_exit("angelia-daemon.service")

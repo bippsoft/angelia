@@ -1,0 +1,63 @@
+name: Spike
+description: A time-boxed investigation that ends in an ADR.
+labels: ["spike"]
+body:
+  - type: markdown
+    attributes:
+      value: >-
+        Title the issue verb-first in Title Case, as in `Choose the Diff Viewer Library`.
+        Add one component label and attach the issue to its milestone epic as a sub-issue (ADR 0029).
+  - type: textarea
+    id: summary
+    attributes:
+      label: Summary
+      description: The question to answer and the options to compare.
+      placeholder: Compare `@git-diff-view/react` and `react-diff-view` for split and unified views, inline comments and large diffs.
+    validations:
+      required: true
+  - type: textarea
+    id: acceptance-criteria
+    attributes:
+      label: Acceptance criteria
+      description: What the investigation must try or measure before the decision is made.
+      value: |
+        - [ ] 
+        - [ ] The outcome is an ADR in `docs/adr/`
+    validations:
+      required: true
+  - type: textarea
+    id: outcome
+    attributes:
+      label: Outcome
+      description: A spike ends in an ADR in `docs/adr/` with status `Proposed`. Name the decision that ADR records.
+      placeholder: An ADR recording the diff viewer library for the web client.
+    validations:
+      required: true
+  - type: dropdown
+    id: verification
+    attributes:
+      label: Verification
+      description: A spike is verified by review of its ADR. Add a layer from ADR 0028 when the spike also commits code.
+      multiple: true
+      options:
+        - ADR review
+        - Unit tests
+        - Fake agent end to end
+        - NixOS VM test
+        - Playwright
+        - Manual
+      default: 0
+    validations:
+      required: true
+  - type: textarea
+    id: references
+    attributes:
+      label: References
+      description: Every ADR the question touches, linked to its file on `main`.
+      placeholder: "- [ADR 0025](https://github.com/bippsoft/angelia/blob/main/docs/adr/0025-frontend-stack.md)"
+  - type: textarea
+    id: depends-on
+    attributes:
+      label: Depends on
+      description: Issues that land before this one. Leave empty when there are none.
+      placeholder: "- #51"

@@ -1,0 +1,55 @@
+name: Feature
+description: A work item sized for one focused pull request of roughly 500 changed lines.
+labels: ["feature"]
+body:
+  - type: markdown
+    attributes:
+      value: >-
+        Title the issue verb-first in Title Case, as in `Add Fake Agent Replaying Scripted Transcripts`.
+        Add one component label and attach the issue to its milestone epic as a sub-issue (ADR 0029).
+  - type: textarea
+    id: summary
+    attributes:
+      label: Summary
+      description: One or two sentences naming what is built and where it lives.
+      placeholder: Define the v1 envelope in `angelia-protocol` with routing metadata separate from an opaque payload.
+    validations:
+      required: true
+  - type: textarea
+    id: acceptance-criteria
+    attributes:
+      label: Acceptance criteria
+      description: Each criterion is a fact a reviewer or a test can check.
+      value: |
+        - [ ] 
+    validations:
+      required: true
+  - type: dropdown
+    id: verification
+    attributes:
+      label: Verification
+      description: The layer from ADR 0028 that verifies this work. `nix flake check` reaches every automated layer.
+      multiple: true
+      options:
+        - Unit tests
+        - Fake agent end to end
+        - NixOS VM test
+        - Playwright
+        - Manual
+        - Review
+    validations:
+      required: true
+  - type: textarea
+    id: references
+    attributes:
+      label: References
+      description: Every ADR the work rests on, linked to its file on `main`.
+      placeholder: "- [ADR 0028](https://github.com/bippsoft/angelia/blob/main/docs/adr/0028-testing-strategy.md)"
+    validations:
+      required: true
+  - type: textarea
+    id: depends-on
+    attributes:
+      label: Depends on
+      description: Issues that land before this one. Leave empty when there are none.
+      placeholder: "- #9"

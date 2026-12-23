@@ -18,7 +18,7 @@ Everything lives in one repository with this layout.
 - An `xtask` crate regenerates the TypeScript types and JSON Schema, and CI fails when the committed output differs.
 - `docs/design.md` is the agreed plan, and `docs/adr/` holds one record per decision.
 
-Commands are tied together by a hierarchy of justfiles. The root `justfile` offers the common entry points and delegates to justfiles in subprojects such as `crates/`, `apps/web` and `nix/`, each of which can also be run on its own. CI runs `nix flake check` on GitHub Actions with a Cachix cache, and that check covers clippy, `cargo nextest`, `cargo-deny`, the web typecheck and lint, and the codegen drift check.
+Commands are tied together by a hierarchy of justfiles. The root `justfile` offers the common entry points and delegates to justfiles in subprojects such as `crates/`, `apps/web` and `nix/`, each of which can also be run on its own. CI runs `nix flake check` on GitHub Actions with a Cachix cache, and that check covers clippy, `cargo nextest`, `cargo-deny`, the web typecheck and lint, and the codegen drift check. The `cargo-deny` advisories check needs the network, so it runs in a separate CI job on every pull request, every push to `main` and once a day.
 
 ## Consequences
 

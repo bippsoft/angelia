@@ -5,18 +5,25 @@ on:
   push:
     branches:
       - main
+  # A new advisory fails the advisories job without any change to the lockfile.
+  schedule:
+    - cron: "17 6 * * *"
 
 permissions:
   contents: read
 
+# The event name keeps the daily run on main apart from push runs on main, so
+# neither cancels the other.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
   flake-check:
     # The ruleset on main requires these names, so a rename here must change the ruleset too.
     name: nix flake check (${{ matrix.system }})
+    # The flake inputs are locked, so a daily run would repeat the last push run.
+    if: github.event_name != 'schedule'
     runs-on: ${{ matrix.runner }}
     strategy:
       fail-fast: false
@@ -56,3 +63,28 @@ jobs:
           fi
 
       - run: nix flake check -L
+
+  advisories:
+    # The ruleset on main requires this name, so a rename here must change the ruleset too.
+    name: cargo deny check advisories
+    # The advisory database needs network access, which the `nix flake check`
+    # sandbox does not have, so this check runs in the devShell instead.
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
+
+      # Without the token, as on pull requests from forks, the action pulls from the cache and skips pushing.
+      - if: vars.CACHIX_CACHE != ''
+        uses: cachix/cachix-action@982fc1dcbd6f7b2fc2fffb14df5755bd482f4a1d # v18.0.0
+        with:
+          name: ${{ vars.CACHIX_CACHE }}
+          authToken: ${{ secrets.CACHIX_AUTH_TOKEN }}
+
+      - if: vars.CACHIX_CACHE == ''
+        run: echo "::notice::CACHIX_CACHE is not set, so this run uses no binary cache."
+
+      - run: nix develop -c cargo deny check advisories

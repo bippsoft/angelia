@@ -64,7 +64,7 @@ justfile      root recipes, delegating to justfiles in sub-trees
 flake.nix     flake-parts, crane, treefmt-nix, git-hooks.nix
 ```
 
-`nix flake check` runs clippy, `cargo nextest`, `cargo-deny`, the web typecheck and lint, the codegen drift check, both storage backends and the NixOS VM tests. The coordinator crate is AGPL-3.0, and the daemon, client and protocol crates are Apache-2.0 ([ADR 0002](adr/0002-license-split.md)).
+`nix flake check` runs clippy, `cargo nextest`, `cargo-deny`, the web typecheck and lint, the codegen drift check, both storage backends and the NixOS VM tests. The `cargo-deny` advisories check needs the network, so CI runs it as a separate job on every pull request, every push to `main` and once a day. The coordinator crate is AGPL-3.0, and the daemon, client and protocol crates are Apache-2.0 ([ADR 0002](adr/0002-license-split.md)).
 
 ## Clients
 

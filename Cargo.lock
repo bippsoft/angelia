@@ -83,6 +83,22 @@ name = "angelia-daemon"
 version = "0.0.0"
 dependencies = [
  "angelia-protocol",
+ "angelia-tls",
+ "clap",
+ "futures-util",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
+ "rustls",
+ "rustls-platform-verifier",
+ "secrecy",
+ "serde",
+ "serde_json",
+ "thiserror",
+ "tokio",
+ "tokio-rustls",
+ "tokio-tungstenite",
+ "url",
 ]
 
 [[package]]

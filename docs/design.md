@@ -150,3 +150,4 @@ Angelia is in prerelease. No version numbers are cut until these milestones are 
 | [0042](adr/0042-postgres-backend-and-test-server.md) | Postgres backend and its test server |
 | [0043](adr/0043-client-server-and-websocket-transport.md) | Client server, login and WebSocket transport |
 | [0044](adr/0044-codex-app-server-code-generation.md) | Codex App Server code generation |
+| [0045](adr/0045-daemon-enrollment-and-join-tokens.md) | Daemon enrollment with join tokens |

@@ -33,6 +33,8 @@ macro_rules! storage_tests {
             $crate::storage::audit::conformance::audit_tests!($fixture $(, #[$meta])*);
             // The cases for `AuthStorage` under ADR 0039, in a nested `auth` module.
             $crate::storage::conformance::auth::auth_storage_tests!($fixture $(, #[$meta])*);
+            // The cases for `DaemonStorage` under ADR 0045, in a nested `daemon` module.
+            $crate::storage::daemon::conformance::daemon_tests!($fixture $(, #[$meta])*);
 
             $crate::storage::conformance::storage_tests!(
                 @storage $fixture [$(#[$meta])*];

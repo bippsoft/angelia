@@ -9,6 +9,7 @@
 //! requires it, so the coordinator reaches the audit log through the same
 //! `Arc<dyn Storage>` as the rest of its storage.
 
+use std::borrow::Cow;
 use std::ops::Range;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -18,6 +19,7 @@ use angelia_protocol::session::ItemId;
 use async_trait::async_trait;
 use uuid::Uuid;
 
+use super::daemon::{DaemonId, JoinTokenId};
 use super::{StorageError, UserId};
 
 #[cfg(test)]
@@ -44,6 +46,8 @@ pub enum AuditActor {
     Rule { rule: RuleId, owner: UserId },
     /// The coordinator itself.
     Coordinator,
+    /// An enrolled daemon of ADR 0045, which is also the event's daemon.
+    Daemon(DaemonId),
 }
 
 /// What happened. The set is closed, and each new action needs a migration
@@ -62,17 +66,29 @@ pub enum AuditAction {
     SigningDeclined,
     /// A signed commit was fast-forwarded onto its target branch.
     Landed,
+    /// The owner minted a join token for a daemon.
+    JoinTokenCreated,
+    /// A daemon exchanged a join token for its id and first token.
+    DaemonEnrolled,
+    /// A daemon's new token replaced its earlier one.
+    DaemonTokenRotated,
+    /// The owner revoked a daemon.
+    DaemonRevoked,
 }
 
 impl AuditAction {
     /// Every action, so the shared tests can check that each backend stores each one.
-    pub const ALL: [AuditAction; 6] = [
+    pub const ALL: [AuditAction; 10] = [
         AuditAction::ApprovalAllowed,
         AuditAction::ApprovalRejected,
         AuditAction::SigningRequested,
         AuditAction::SigningCompleted,
         AuditAction::SigningDeclined,
         AuditAction::Landed,
+        AuditAction::JoinTokenCreated,
+        AuditAction::DaemonEnrolled,
+        AuditAction::DaemonTokenRotated,
+        AuditAction::DaemonRevoked,
     ];
 
     /// The name stored in the database.
@@ -84,6 +100,10 @@ impl AuditAction {
             AuditAction::SigningCompleted => "signing_completed",
             AuditAction::SigningDeclined => "signing_declined",
             AuditAction::Landed => "landed",
+            AuditAction::JoinTokenCreated => "join_token_created",
+            AuditAction::DaemonEnrolled => "daemon_enrolled",
+            AuditAction::DaemonTokenRotated => "daemon_token_rotated",
+            AuditAction::DaemonRevoked => "daemon_revoked",
         }
     }
 
@@ -95,6 +115,10 @@ impl AuditAction {
             "signing_completed" => AuditAction::SigningCompleted,
             "signing_declined" => AuditAction::SigningDeclined,
             "landed" => AuditAction::Landed,
+            "join_token_created" => AuditAction::JoinTokenCreated,
+            "daemon_enrolled" => AuditAction::DaemonEnrolled,
+            "daemon_token_rotated" => AuditAction::DaemonTokenRotated,
+            "daemon_revoked" => AuditAction::DaemonRevoked,
             _ => return None,
         })
     }
@@ -109,6 +133,10 @@ pub enum AuditSubject {
     SigningRequest(String),
     /// A task, by its id.
     Task(String),
+    /// An enrolled daemon, which is also the event's daemon.
+    Daemon(DaemonId),
+    /// A join token, by the id it keeps in the log after it is used.
+    JoinToken(JoinTokenId),
 }
 
 /// One row of the audit log.
@@ -120,6 +148,9 @@ pub struct AuditEvent {
     pub actor: AuditActor,
     pub action: AuditAction,
     pub subject: AuditSubject,
+    /// The daemon the event concerns, which a daemon actor or a daemon
+    /// subject names. ADR 0014 asks each row to name it.
+    pub daemon: Option<DaemonId>,
 }
 
 /// Appends audit events and reads them back. Nothing here changes or removes an event.
@@ -131,7 +162,8 @@ pub trait AuditLog: Send + Sync {
     ///
     /// Fails with a foreign key violation in [`StorageError::Query`] when the
     /// actor names a user that does not exist, and with a check violation
-    /// when an id in the actor or subject is empty.
+    /// when an id in the actor or subject is empty, or when a daemon actor
+    /// and a daemon subject name different daemons.
     async fn append_audit_event(
         &self,
         actor: &AuditActor,
@@ -157,6 +189,21 @@ pub trait AuditLog: Send + Sync {
         &self,
         actor: &AuditActor,
     ) -> Result<Vec<AuditEvent>, StorageError>;
+
+    /// Events whose daemon is `daemon`, whether it acted or was acted on.
+    async fn audit_events_for_daemon(
+        &self,
+        daemon: DaemonId,
+    ) -> Result<Vec<AuditEvent>, StorageError>;
+}
+
+/// The daemon an event concerns. A daemon actor names it first, so an
+/// event whose subject names another daemon fails the table check.
+pub(super) fn event_daemon(actor: &AuditActor, subject: &AuditSubject) -> Option<DaemonId> {
+    match (actor, subject) {
+        (AuditActor::Daemon(daemon), _) | (_, AuditSubject::Daemon(daemon)) => Some(*daemon),
+        _ => None,
+    }
 }
 
 /// The actor as the columns `actor_kind`, `actor_user_id` and `actor_rule_id`.
@@ -184,6 +231,11 @@ impl<'a> From<&'a AuditActor> for ActorColumns<'a> {
                 user_id: None,
                 rule_id: None,
             },
+            AuditActor::Daemon(_) => Self {
+                kind: "daemon",
+                user_id: None,
+                rule_id: None,
+            },
         }
     }
 }
@@ -191,7 +243,7 @@ impl<'a> From<&'a AuditActor> for ActorColumns<'a> {
 /// The subject as the columns `subject_kind`, `subject_id` and `subject_thread`.
 pub(super) struct SubjectColumns<'a> {
     pub kind: &'static str,
-    pub id: &'a str,
+    pub id: Cow<'a, str>,
     pub thread: Option<&'a str>,
 }
 
@@ -200,17 +252,27 @@ impl<'a> From<&'a AuditSubject> for SubjectColumns<'a> {
         match subject {
             AuditSubject::Approval { thread, item } => Self {
                 kind: "approval",
-                id: item.as_str(),
+                id: Cow::Borrowed(item.as_str()),
                 thread: Some(thread.as_str()),
             },
             AuditSubject::SigningRequest(id) => Self {
                 kind: "signing_request",
-                id,
+                id: Cow::Borrowed(id),
                 thread: None,
             },
             AuditSubject::Task(id) => Self {
                 kind: "task",
-                id,
+                id: Cow::Borrowed(id),
+                thread: None,
+            },
+            AuditSubject::Daemon(id) => Self {
+                kind: "daemon",
+                id: Cow::Owned(id.to_string()),
+                thread: None,
+            },
+            AuditSubject::JoinToken(id) => Self {
+                kind: "join_token",
+                id: Cow::Owned(id.to_string()),
                 thread: None,
             },
         }
@@ -229,18 +291,32 @@ pub(super) type AuditRow = (
     String,
     String,
     Option<String>,
+    Option<Uuid>,
 );
 
 pub(super) fn audit_event_from_row(
-    (id, recorded_at, actor_kind, user_id, rule_id, action, subject_kind, subject_id, thread): AuditRow,
+    (
+        id,
+        recorded_at,
+        actor_kind,
+        user_id,
+        rule_id,
+        action,
+        subject_kind,
+        subject_id,
+        thread,
+        daemon,
+    ): AuditRow,
 ) -> Result<AuditEvent, StorageError> {
-    let actor = match (actor_kind.as_str(), user_id, rule_id) {
-        ("user", Some(user), None) => AuditActor::User(UserId::from_uuid(user)),
-        ("rule", Some(owner), Some(rule)) => AuditActor::Rule {
+    let daemon = daemon.map(DaemonId::from_uuid);
+    let actor = match (actor_kind.as_str(), user_id, rule_id, daemon) {
+        ("user", Some(user), None, _) => AuditActor::User(UserId::from_uuid(user)),
+        ("rule", Some(owner), Some(rule), _) => AuditActor::Rule {
             rule: RuleId(rule),
             owner: UserId::from_uuid(owner),
         },
-        ("coordinator", None, None) => AuditActor::Coordinator,
+        ("coordinator", None, None, _) => AuditActor::Coordinator,
+        ("daemon", None, None, Some(daemon)) => AuditActor::Daemon(daemon),
         _ => return Err(undecodable(format!("audit actor of kind `{actor_kind}`"))),
     };
     let action = AuditAction::from_name(&action)
@@ -252,6 +328,14 @@ pub(super) fn audit_event_from_row(
         },
         ("signing_request", None) => AuditSubject::SigningRequest(subject_id),
         ("task", None) => AuditSubject::Task(subject_id),
+        ("daemon", None) => AuditSubject::Daemon(
+            DaemonId::parse(&subject_id)
+                .ok_or_else(|| undecodable(format!("audit subject daemon `{subject_id}`")))?,
+        ),
+        ("join_token", None) => AuditSubject::JoinToken(
+            JoinTokenId::parse(&subject_id)
+                .ok_or_else(|| undecodable(format!("audit subject join token `{subject_id}`")))?,
+        ),
         _ => {
             return Err(undecodable(format!(
                 "audit subject of kind `{subject_kind}`"
@@ -264,6 +348,7 @@ pub(super) fn audit_event_from_row(
         actor,
         action,
         subject,
+        daemon,
     })
 }
 

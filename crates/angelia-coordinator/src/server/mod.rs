@@ -31,10 +31,11 @@ use tokio::sync::{OwnedSemaphorePermit, Semaphore, broadcast, watch};
 use tokio_rustls::TlsAcceptor;
 
 use crate::auth::Accounts;
-use crate::storage::{Storage, TokenHash, User};
+use crate::storage::{DaemonId, Storage, TokenHash, User};
 use crate::tenant;
 
 pub mod client_address;
+pub mod daemon;
 mod http;
 pub mod limits;
 pub mod rpc;
@@ -68,6 +69,8 @@ pub struct Server {
     tls: Option<TlsAcceptor>,
     /// Sessions logged out, so their open connections close.
     revoked: broadcast::Sender<TokenHash>,
+    /// Daemons revoked, so their open connections close.
+    revoked_daemons: broadcast::Sender<DaemonId>,
     /// Becomes `true` when the server stops.
     stopping: watch::Sender<bool>,
     /// One permit per open connection.
@@ -92,6 +95,7 @@ impl Server {
             trusted_proxies,
             tls,
             revoked: broadcast::channel(64).0,
+            revoked_daemons: broadcast::channel(64).0,
             stopping: watch::Sender::new(false),
             connections: Arc::new(Semaphore::new(MAX_CONNECTIONS)),
         })

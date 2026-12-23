@@ -43,6 +43,15 @@ pub use auth::{
     AuthStorage, BootstrapOutcome, BootstrapToken, StoredSession, TokenHash, stored_time,
 };
 
+// Join tokens, enrolled daemons and their tokens under ADR 0045, in their
+// own trait beside `AuthStorage`.
+mod daemon;
+
+pub use daemon::{
+    Daemon, DaemonId, DaemonStorage, EnrollOutcome, JoinToken, JoinTokenId, NewDaemon,
+    RevokeOutcome,
+};
+
 /// The coordinator's own id for a user, which other tables refer to.
 ///
 /// It is a UUIDv7 that the coordinator generates when it creates the user,
@@ -106,9 +115,10 @@ pub struct User {
 ///
 /// Every backend gives the same answers to the same calls, which the shared
 /// tests in `conformance` check. The audit log is the supertrait [`AuditLog`],
-/// and the local owner account and sessions are the supertrait [`AuthStorage`].
+/// the local owner account and sessions are the supertrait [`AuthStorage`],
+/// and daemon enrollment is the supertrait [`DaemonStorage`].
 #[async_trait]
-pub trait Storage: AuditLog + AuthStorage + Send + Sync {
+pub trait Storage: AuditLog + AuthStorage + DaemonStorage + Send + Sync {
     /// Creates a user holding `identity` under a newly generated [`UserId`]
     /// and returns the stored user. Fails with [`StorageError::UserExists`]
     /// when another user holds `identity` and with

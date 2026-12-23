@@ -9,7 +9,7 @@ The daemon and coordinator are configured through NixOS, nix-darwin and Home Man
 
 ## Decision
 
-Every secret is declared as a file path option whose name ends in `File`. Examples are `apiKeyFile`, `oidc.clientSecretFile`, `database.passwordFile` and `enrollmentTokenFile`. No module option accepts a secret value directly.
+Every secret is declared as a file path option whose name ends in `File`. Examples are `apiKeyFile`, `oidc.clientSecretFile`, `database.passwordFile` and `joinTokenFile`, the daemon option of [ADR 0045](0045-daemon-enrollment-and-join-tokens.md). No module option accepts a secret value directly.
 
 The services read each file at start. On NixOS the modules pass the files through systemd `LoadCredential`, and the programs read them from `$CREDENTIALS_DIRECTORY`. Outside systemd, each `*File` setting can also be given as an environment variable holding a path, so the programs behave the same under launchd or a shell.
 

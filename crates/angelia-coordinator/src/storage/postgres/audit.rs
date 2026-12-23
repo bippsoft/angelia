@@ -10,21 +10,22 @@ use std::ops::Range;
 use std::time::SystemTime;
 
 use async_trait::async_trait;
+use sqlx::PgExecutor;
 
 use super::PostgresStorage;
-use crate::storage::StorageError;
 use crate::storage::audit::{
     ActorColumns, AuditAction, AuditActor, AuditEvent, AuditEventId, AuditLog, AuditRow,
-    AuditSubject, SubjectColumns, audit_event_from_row, micros_at_or_after, now_micros,
-    time_from_micros,
+    AuditSubject, SubjectColumns, audit_event_from_row, event_daemon, micros_at_or_after,
+    now_micros, time_from_micros,
 };
+use crate::storage::{DaemonId, StorageError};
 
 /// The event columns in the order of [`AuditRow`], followed by `$rest`.
 macro_rules! select_events {
     ($rest:literal) => {
         concat!(
             "SELECT id, recorded_at, actor_kind, actor_user_id, actor_rule_id, ",
-            "action, subject_kind, subject_id, subject_thread FROM audit_events ",
+            "action, subject_kind, subject_id, subject_thread, daemon_id FROM audit_events ",
             $rest
         )
     };
@@ -32,6 +33,44 @@ macro_rules! select_events {
 
 fn decode_all(rows: Vec<AuditRow>) -> Result<Vec<AuditEvent>, StorageError> {
     rows.into_iter().map(audit_event_from_row).collect()
+}
+
+/// Appends an event through `executor`, which is the pool or a transaction
+/// that the event belongs to under ADR 0045.
+pub(super) async fn insert_event<'e>(
+    executor: impl PgExecutor<'e>,
+    actor: &AuditActor,
+    action: AuditAction,
+    subject: &AuditSubject,
+) -> Result<AuditEvent, StorageError> {
+    let recorded_at = now_micros();
+    let actor_columns = ActorColumns::from(actor);
+    let subject_columns = SubjectColumns::from(subject);
+    let daemon = event_daemon(actor, subject);
+    let id: i64 = sqlx::query_scalar(
+        "INSERT INTO audit_events (recorded_at, actor_kind, actor_user_id, actor_rule_id, \
+         action, subject_kind, subject_id, subject_thread, daemon_id) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING id",
+    )
+    .bind(recorded_at)
+    .bind(actor_columns.kind)
+    .bind(actor_columns.user_id)
+    .bind(actor_columns.rule_id)
+    .bind(action.as_str())
+    .bind(subject_columns.kind)
+    .bind(&*subject_columns.id)
+    .bind(subject_columns.thread)
+    .bind(daemon.map(|daemon| daemon.as_uuid()))
+    .fetch_one(executor)
+    .await?;
+    Ok(AuditEvent {
+        id: AuditEventId(id),
+        recorded_at: time_from_micros(recorded_at),
+        actor: actor.clone(),
+        action,
+        subject: subject.clone(),
+        daemon,
+    })
 }
 
 #[async_trait]
@@ -42,31 +81,7 @@ impl AuditLog for PostgresStorage {
         action: AuditAction,
         subject: &AuditSubject,
     ) -> Result<AuditEvent, StorageError> {
-        let recorded_at = now_micros();
-        let actor_columns = ActorColumns::from(actor);
-        let subject_columns = SubjectColumns::from(subject);
-        let id: i64 = sqlx::query_scalar(
-            "INSERT INTO audit_events (recorded_at, actor_kind, actor_user_id, actor_rule_id, \
-             action, subject_kind, subject_id, subject_thread) \
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id",
-        )
-        .bind(recorded_at)
-        .bind(actor_columns.kind)
-        .bind(actor_columns.user_id)
-        .bind(actor_columns.rule_id)
-        .bind(action.as_str())
-        .bind(subject_columns.kind)
-        .bind(subject_columns.id)
-        .bind(subject_columns.thread)
-        .fetch_one(&self.pool)
-        .await?;
-        Ok(AuditEvent {
-            id: AuditEventId(id),
-            recorded_at: time_from_micros(recorded_at),
-            actor: actor.clone(),
-            action,
-            subject: subject.clone(),
-        })
+        insert_event(&self.pool, actor, action, subject).await
     }
 
     async fn audit_events_between(
@@ -93,13 +108,13 @@ impl AuditLog for PostgresStorage {
                 "WHERE subject_kind = $1 AND subject_id = $2 AND subject_thread = $3 ORDER BY id"
             ))
             .bind(columns.kind)
-            .bind(columns.id)
+            .bind(&*columns.id)
             .bind(thread),
             None => sqlx::query_as(select_events!(
                 "WHERE subject_kind = $1 AND subject_id = $2 ORDER BY id"
             ))
             .bind(columns.kind)
-            .bind(columns.id),
+            .bind(&*columns.id),
         };
         decode_all(query.fetch_all(&self.pool).await?)
     }
@@ -109,7 +124,17 @@ impl AuditLog for PostgresStorage {
         actor: &AuditActor,
     ) -> Result<Vec<AuditEvent>, StorageError> {
         let columns = ActorColumns::from(actor);
+        // A daemon actor fills only `daemon_id`.
+        let daemon = match actor {
+            AuditActor::Daemon(daemon) => Some(daemon.as_uuid()),
+            _ => None,
+        };
         let query = match (columns.user_id, columns.rule_id) {
+            (None, _) if daemon.is_some() => sqlx::query_as(select_events!(
+                "WHERE actor_kind = $1 AND daemon_id = $2 ORDER BY id"
+            ))
+            .bind(columns.kind)
+            .bind(daemon),
             (Some(user), Some(rule)) => sqlx::query_as(select_events!(
                 "WHERE actor_kind = $1 AND actor_user_id = $2 AND actor_rule_id = $3 ORDER BY id"
             ))
@@ -125,6 +150,17 @@ impl AuditLog for PostgresStorage {
                 .bind(columns.kind),
         };
         decode_all(query.fetch_all(&self.pool).await?)
+    }
+
+    async fn audit_events_for_daemon(
+        &self,
+        daemon: DaemonId,
+    ) -> Result<Vec<AuditEvent>, StorageError> {
+        let rows = sqlx::query_as(select_events!("WHERE daemon_id = $1 ORDER BY id"))
+            .bind(daemon.as_uuid())
+            .fetch_all(&self.pool)
+            .await?;
+        decode_all(rows)
     }
 }
 

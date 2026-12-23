@@ -26,7 +26,7 @@ An event has an id, the time it was recorded, an actor, an action and a subject.
 
 The database itself refuses to change an audit row. On SQLite, triggers abort every `UPDATE` and `DELETE` on `audit_events`. A third trigger aborts an insert whose id is already taken, since `INSERT OR REPLACE` removes the old row without firing delete triggers while recursive triggers are off. A Postgres backend must likewise reject `UPDATE`, `DELETE` and `TRUNCATE` in the database. The shared case runs raw statements through a test-only `RawStatement` trait that each backend implements. These guards stop application code. They do not stop a database role that may drop the triggers.
 
-ADR 0014 also asks each row to name the tenant and the daemon. Neither has a table yet, so this schema leaves them out. Daemon enrollment adds a daemon column and its action, and tenants add theirs in M5.
+ADR 0014 also asks each row to name the tenant and the daemon. Neither has a table yet, so this schema leaves them out. Daemon enrollment adds a daemon column and its action, and tenants add theirs in M5. [ADR 0045](0045-daemon-enrollment-and-join-tokens.md) added `daemon_id`, the `daemon` actor kind, the `daemon` and `join_token` subject kinds, and the enrollment, rotation and revocation actions.
 
 ## Consequences
 

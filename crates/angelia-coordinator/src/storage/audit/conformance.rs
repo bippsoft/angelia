@@ -14,7 +14,8 @@ use angelia_protocol::session::ItemId;
 
 use super::{AuditAction, AuditActor, AuditEvent, AuditLog as _, AuditSubject};
 use crate::storage::conformance::Fixture;
-use crate::storage::{Identity, Storage, StorageError, UserId};
+use crate::storage::daemon::conformance::{enrolled, mint};
+use crate::storage::{DaemonId, Identity, Storage, StorageError, UserId};
 
 /// Runs one SQL statement against the backend's database without the storage API.
 pub(crate) trait RawStatement {
@@ -40,6 +41,8 @@ macro_rules! audit_tests {
                 actor_query_matches_kind_user_and_rule,
                 unknown_user_actor_is_rejected,
                 empty_ids_are_rejected,
+                daemon_events_name_their_daemon,
+                daemon_actor_and_subject_name_one_known_daemon,
                 database_rejects_update_and_delete_of_audit_rows,
             );
             $crate::storage::audit::conformance::audit_tests!(
@@ -165,6 +168,9 @@ pub async fn every_action_and_subject_kind_is_stored(storage: &dyn Storage) {
     // Each name must be in the backend's lookup tables, so a new variant
     // without its migration fails here.
     let owner = user(storage, "owner").await;
+    let daemon = enrolled(storage, owner, "daemon-token").await.id;
+    let join = mint(storage, owner, "join", 3600).await.id;
+    let setup = all_events(storage).await.len();
     let actors = [
         AuditActor::User(owner),
         AuditActor::Rule {
@@ -172,11 +178,14 @@ pub async fn every_action_and_subject_kind_is_stored(storage: &dyn Storage) {
             owner,
         },
         AuditActor::Coordinator,
+        AuditActor::Daemon(daemon),
     ];
     let subjects = [
         approval("thread-1", "item-1"),
         AuditSubject::SigningRequest("signing-1".to_owned()),
         task("task-1"),
+        AuditSubject::Daemon(daemon),
+        AuditSubject::JoinToken(join),
     ];
 
     let mut appended = Vec::new();
@@ -192,7 +201,7 @@ pub async fn every_action_and_subject_kind_is_stored(storage: &dyn Storage) {
             }
         }
     }
-    assert_eq!(all_events(storage).await, appended);
+    assert_eq!(all_events(storage).await[setup..], appended);
 }
 
 pub async fn events_are_read_in_append_order(storage: &dyn Storage) {
@@ -391,6 +400,108 @@ pub async fn empty_ids_are_rejected(storage: &dyn Storage) {
         );
     }
     assert_eq!(all_events(storage).await, Vec::new());
+}
+
+pub async fn daemon_events_name_their_daemon(storage: &dyn Storage) {
+    let owner = user(storage, "owner").await;
+    let first = enrolled(storage, owner, "first").await.id;
+    let second = enrolled(storage, owner, "second").await.id;
+    let enrollments = storage.audit_events_for_daemon(first).await.unwrap();
+
+    let by_daemon = storage
+        .append_audit_event(&AuditActor::Daemon(first), AuditAction::Landed, &task("t"))
+        .await
+        .unwrap();
+    let on_daemon = storage
+        .append_audit_event(
+            &AuditActor::User(owner),
+            AuditAction::DaemonRevoked,
+            &AuditSubject::Daemon(first),
+        )
+        .await
+        .unwrap();
+    let elsewhere = storage
+        .append_audit_event(&AuditActor::User(owner), AuditAction::Landed, &task("t"))
+        .await
+        .unwrap();
+    assert_eq!(by_daemon.daemon, Some(first));
+    assert_eq!(on_daemon.daemon, Some(first));
+    assert_eq!(elsewhere.daemon, None);
+
+    let mut expected = enrollments;
+    expected.extend([by_daemon.clone(), on_daemon.clone()]);
+    assert_eq!(
+        storage.audit_events_for_daemon(first).await.unwrap(),
+        expected
+    );
+    assert_eq!(
+        storage.audit_events_for_daemon(second).await.unwrap().len(),
+        1,
+        "only its enrollment"
+    );
+    // A daemon actor matches only its own daemon, and a user acting on a
+    // daemon is still that user.
+    let first_acted = storage
+        .audit_events_by_actor(&AuditActor::Daemon(first))
+        .await
+        .unwrap();
+    assert_eq!(first_acted.last(), Some(&by_daemon));
+    assert!(
+        storage
+            .audit_events_by_actor(&AuditActor::Daemon(second))
+            .await
+            .unwrap()
+            .iter()
+            .all(|event| event.daemon == Some(second))
+    );
+    assert_eq!(
+        storage
+            .audit_events_by_actor(&AuditActor::User(owner))
+            .await
+            .unwrap()
+            .into_iter()
+            .filter(|event| event.action != AuditAction::JoinTokenCreated)
+            .collect::<Vec<_>>(),
+        vec![on_daemon, elsewhere]
+    );
+}
+
+pub async fn daemon_actor_and_subject_name_one_known_daemon(storage: &dyn Storage) {
+    let owner = user(storage, "owner").await;
+    let first = enrolled(storage, owner, "first").await.id;
+    let second = enrolled(storage, owner, "second").await.id;
+    let before = all_events(storage).await;
+
+    let error = storage
+        .append_audit_event(
+            &AuditActor::Daemon(first),
+            AuditAction::DaemonTokenRotated,
+            &AuditSubject::Daemon(second),
+        )
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(&error, StorageError::Query(query)
+            if query.as_database_error().is_some_and(|db| db.is_check_violation())),
+        "{error}"
+    );
+
+    let stranger = DaemonId::generate();
+    for (actor, subject) in [
+        (AuditActor::Daemon(stranger), task("t")),
+        (AuditActor::Coordinator, AuditSubject::Daemon(stranger)),
+    ] {
+        let error = storage
+            .append_audit_event(&actor, AuditAction::DaemonEnrolled, &subject)
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(&error, StorageError::Query(query)
+                if query.as_database_error().is_some_and(|db| db.is_foreign_key_violation())),
+            "{actor:?} {subject:?}: {error}"
+        );
+    }
+    assert_eq!(all_events(storage).await, before);
 }
 
 pub async fn database_rejects_update_and_delete_of_audit_rows(

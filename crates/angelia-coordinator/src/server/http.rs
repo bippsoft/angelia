@@ -22,7 +22,7 @@ use serde::{Deserialize, Serialize};
 use tokio::sync::OwnedSemaphorePermit;
 
 use super::limits::Refusal;
-use super::{Server, account_session, ws};
+use super::{Server, account_session, daemon, ws};
 use crate::auth::{AuthError, DEFAULT_OWNER_SUBJECT, IssuedSession};
 use crate::storage::TokenHash;
 use crate::tenant;
@@ -55,6 +55,7 @@ pub(super) async fn route(
         (&Method::POST, LOGIN_PATH) => login(server, request, peer).await,
         (&Method::POST, LOGOUT_PATH) => logout(server, request).await,
         (&Method::GET, WEBSOCKET_PATH) => ws::upgrade(server, request, permit).await,
+        (_, path) if daemon::handles(path) => daemon::route(server, request, permit).await,
         (_, STATUS_PATH | WEBSOCKET_PATH) => method_not_allowed("GET"),
         (_, BOOTSTRAP_PATH | LOGIN_PATH | LOGOUT_PATH) => method_not_allowed("POST"),
         _ => error(StatusCode::NOT_FOUND, "not_found", "no such endpoint"),
@@ -313,7 +314,9 @@ pub(super) fn same_origin(headers: &HeaderMap) -> bool {
 }
 
 /// Reads a JSON body of at most [`MAX_BODY_BYTES`].
-async fn read_json<T: DeserializeOwned>(request: Request<Incoming>) -> Result<T, Response<Body>> {
+pub(super) async fn read_json<T: DeserializeOwned>(
+    request: Request<Incoming>,
+) -> Result<T, Response<Body>> {
     let is_json = request
         .headers()
         .get(CONTENT_TYPE)
@@ -400,7 +403,7 @@ pub(super) fn cross_origin() -> Response<Body> {
     )
 }
 
-fn method_not_allowed(allow: &'static str) -> Response<Body> {
+pub(super) fn method_not_allowed(allow: &'static str) -> Response<Body> {
     let mut response = error(
         StatusCode::METHOD_NOT_ALLOWED,
         "method_not_allowed",
@@ -437,7 +440,7 @@ pub(super) fn error(status: StatusCode, code: &str, message: impl Display) -> Re
     )
 }
 
-fn json<T: Serialize>(status: StatusCode, body: &T) -> Response<Body> {
+pub(super) fn json<T: Serialize>(status: StatusCode, body: &T) -> Response<Body> {
     let bytes = serde_json::to_vec(body).unwrap_or_default();
     let mut response = Response::new(Full::new(Bytes::from(bytes)));
     *response.status_mut() = status;

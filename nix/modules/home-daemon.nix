@@ -2,7 +2,10 @@
 # daemon. It runs the daemon as a launchd agent on macOS and as a systemd
 # user unit on Linux, per ADR 0041, so agents run as the user in the user's
 # home with the user's own `claude` and `codex` logins. The NixOS options
-# `user`, `group` and `stateDir` have no counterpart here.
+# `user`, `group` and `stateDir` have no counterpart here. With
+# `coordinatorUrl` set, the service runs `angelia-daemon enroll` under ADR
+# 0045 with its token in `~/Library/Application Support/angelia-daemon` on
+# macOS and in `$XDG_STATE_HOME/angelia-daemon` on Linux.
 #
 # `nix/user-modules.nix` sets the default `package` and `toolsPackage` from
 # this flake.
@@ -17,14 +20,28 @@ let
 
   cfg = config.services.angelia-daemon;
 
+  inherit (pkgs.stdenv.hostPlatform) isDarwin;
+
   launcher = lib.getExe (user.daemonLauncher pkgs cfg);
+
+  enrollArgs = user.daemonEnrollArgs {
+    inherit cfg launcher;
+    stateDir = user.daemonStateDir {
+      inherit isDarwin;
+      home = config.home.homeDirectory;
+      inherit (config.xdg) stateHome;
+    };
+    readJoinTokenFile = isDarwin;
+  };
+
+  enrolls = cfg.coordinatorUrl != null;
 in
 {
   imports = [ ./daemon-options.nix ];
 
   config = lib.mkIf cfg.enable (
     lib.mkMerge [
-      (lib.mkIf pkgs.stdenv.hostPlatform.isDarwin {
+      (lib.mkIf isDarwin {
         launchd.agents.angelia-daemon = {
           enable = true;
           config =
@@ -33,22 +50,29 @@ in
               home = config.home.homeDirectory;
             }
             // {
-              ProgramArguments = [ launcher ];
+              ProgramArguments = [
+                (if enrolls then lib.getExe (user.launchdEnroll pkgs enrollArgs) else launcher)
+              ];
               WorkingDirectory = config.home.homeDirectory;
             };
         };
       })
 
-      (lib.mkIf (!pkgs.stdenv.hostPlatform.isDarwin) {
+      (lib.mkIf (!isDarwin) {
         systemd.user.services.angelia-daemon = {
           Unit.Description = "Angelia daemon";
 
           # A user unit starts in the user's home and inherits the user's umask.
           Service = {
             Type = "exec";
-            ExecStart = launcher;
+            ExecStart = if enrolls then lib.escapeShellArgs enrollArgs else launcher;
             Restart = "on-failure";
             RestartSec = "5s";
+            # A refused join or daemon token needs the user, so the unit stops.
+            RestartPreventExitStatus = user.daemonRefusedStatus;
+          }
+          // lib.optionalAttrs (cfg.joinTokenFile != null) {
+            LoadCredential = "joinToken:${cfg.joinTokenFile}";
           };
 
           Install.WantedBy = [ "default.target" ];

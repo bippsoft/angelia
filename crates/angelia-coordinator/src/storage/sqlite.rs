@@ -22,6 +22,8 @@ use super::{
 mod audit;
 // `AuthStorage` for this backend, under ADR 0039.
 mod auth;
+// `DaemonStorage` for this backend, under ADR 0045.
+mod daemon;
 
 /// The SQLite migrations, embedded at compile time from `migrations/sqlite/`.
 static MIGRATOR: Migrator = sqlx::migrate!("./migrations/sqlite");

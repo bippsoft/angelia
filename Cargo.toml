@@ -64,6 +64,11 @@ hyper-util = { version = "0.1.22", default-features = false, features = ["tokio"
 tokio-rustls = { version = "0.26.6", default-features = false }
 tokio-tungstenite = { version = "0.30.0", default-features = false, features = ["handshake"] }
 
+# The daemon's client under ADR 0045 dials the coordinator over hyper and
+# tokio-tungstenite, through tokio-rustls when the URL is `https`, and checks
+# the certificate with the platform verifier the OTLP exporter already uses.
+rustls-platform-verifier = { version = "0.7.1", default-features = false }
+
 # Tests of the TLS listener generate a self-signed certificate at run time,
 # on the same aws-lc-rs provider, so no private key sits in the repository.
 rcgen = { version = "0.14.12", default-features = false, features = ["aws_lc_rs", "crypto", "pem"] }

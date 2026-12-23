@@ -1,9 +1,12 @@
 # `services.angelia-daemon`, the NixOS module of ADR 0027 for the daemon. The
 # daemon reads no configuration file yet, so this module sets its package, its
-# user, its state directory and the tools of ADR 0032 on its `PATH`. The issue
-# that adds a daemon configuration adds `settings` and `*File` secrets in the
-# shape `coordinator-options.nix` uses. `daemon-options.nix` holds the
-# options this module shares with the nix-darwin and Home Manager modules.
+# user, its state directory and the tools of ADR 0032 on its `PATH`. With
+# `coordinatorUrl` set, the unit runs `angelia-daemon enroll` under ADR 0045,
+# which enrolls with the join token from `joinTokenFile` on the first start
+# and rotates the stored daemon token on each later one. The issue that adds a
+# daemon configuration adds `settings` and `*File` secrets in the shape
+# `coordinator-options.nix` uses. `daemon-options.nix` holds the options this
+# module shares with the nix-darwin and Home Manager modules.
 #
 # `nix/nixos.nix` sets the default `package` and `toolsPackage` from this flake.
 { config, lib, ... }:
@@ -13,6 +16,20 @@ let
   cfg = config.services.angelia-daemon;
 
   defaultName = "angelia-daemon";
+
+  # Refused tokens exit with this status, and retrying cannot help.
+  refusedStatus = 2;
+
+  enroll = [
+    (lib.getExe cfg.package)
+    "enroll"
+    "--coordinator"
+    cfg.coordinatorUrl
+  ]
+  ++ lib.optionals (cfg.name != null) [
+    "--name"
+    cfg.name
+  ];
 in
 {
   imports = [ ./daemon-options.nix ];
@@ -52,6 +69,8 @@ in
       }
     ];
 
+    services.angelia-daemon.name = lib.mkDefault config.networking.hostName;
+
     users.users = lib.optionalAttrs (cfg.user == defaultName) {
       ${defaultName} = {
         isSystemUser = true;
@@ -76,9 +95,13 @@ in
 
       serviceConfig = {
         Type = "exec";
-        ExecStart = lib.getExe cfg.package;
+        ExecStart =
+          if cfg.coordinatorUrl == null then lib.getExe cfg.package else lib.escapeShellArgs enroll;
         Restart = "on-failure";
         RestartSec = "5s";
+        # A refused join or daemon token needs the operator, so the unit stops.
+        RestartPreventExitStatus = refusedStatus;
+        LoadCredential = lib.optional (cfg.joinTokenFile != null) "joinToken:${cfg.joinTokenFile}";
 
         User = cfg.user;
         Group = cfg.group;

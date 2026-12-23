@@ -1,7 +1,14 @@
 # What the nix-darwin and Home Manager modules share when they run the
 # coordinator and the daemon as the user's own services, per ADR 0041.
 { lib }:
+let
+  # The status `angelia-daemon` exits with when the coordinator refuses its
+  # join token or daemon token, as in `daemon.nix`. Retrying cannot help.
+  daemonRefusedStatus = 2;
+in
 {
+  inherit daemonRefusedStatus;
+
   # The home of nix-darwin's `system.primaryUser`, with the fallback nix-darwin
   # uses. Without a primary user, nix-darwin's assertion on
   # `launchd.user.agents` reports the problem.
@@ -54,6 +61,65 @@
       name = "angelia-coordinator-owner-bootstrap";
       text = ''
         exec ${lib.getExe cfg.package} --config ${cfg.configFile} owner bootstrap "$@"
+      '';
+    };
+
+  # Where the user's own daemon keeps its token under ADR 0045. The daemon
+  # creates the directory with mode `0700` when it is missing.
+  daemonStateDir =
+    {
+      home,
+      isDarwin,
+      stateHome ? null,
+    }:
+    if isDarwin then
+      "${home}/Library/Application Support/angelia-daemon"
+    else
+      "${stateHome}/angelia-daemon";
+
+  # `angelia-daemon enroll` as an argument list, with `launcher` as the
+  # program. Under launchd no credential reaches the daemon, so
+  # `readJoinTokenFile` passes `joinTokenFile` as `--join-token-file`. Under
+  # systemd the unit loads it as the credential `joinToken`.
+  daemonEnrollArgs =
+    {
+      cfg,
+      launcher,
+      stateDir,
+      readJoinTokenFile,
+    }:
+    [
+      launcher
+      "enroll"
+      "--coordinator"
+      cfg.coordinatorUrl
+      "--state-dir"
+      stateDir
+    ]
+    ++ lib.optionals (cfg.name != null) [
+      "--name"
+      cfg.name
+    ]
+    ++ lib.optionals (readJoinTokenFile && cfg.joinTokenFile != null) [
+      "--join-token-file"
+      cfg.joinTokenFile
+    ];
+
+  # A launchd program running `args`. `KeepAlive.SuccessfulExit` false starts
+  # the job again after any failed exit, and launchd has no counterpart of
+  # `RestartPreventExitStatus`, so the script ends a refusal with status 0
+  # and the job stays stopped. The refusal stays in the log.
+  launchdEnroll =
+    pkgs: args:
+    pkgs.writeShellApplication {
+      name = "angelia-daemon-enroll";
+      text = ''
+        status=0
+        ${lib.escapeShellArgs args} || status=$?
+        if [ "$status" -eq ${toString daemonRefusedStatus} ]; then
+          exit 0
+        fi
+        exit "$status"
       '';
     };
 

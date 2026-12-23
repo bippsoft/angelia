@@ -1,0 +1,460 @@
+//! Drives daemon enrollment under ADR 0045 through the server in process,
+//! over plain HTTP with an HTTP/1.1 client written out here and
+//! tokio-tungstenite.
+
+use std::net::SocketAddr;
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::{Duration, SystemTime};
+
+use angelia_coordinator::auth::{Accounts, StartBootstrap};
+use angelia_coordinator::daemons::{Enrollment, JOIN_TOKEN_LIFETIME};
+use angelia_coordinator::server::client_address::TrustedProxies;
+use angelia_coordinator::server::daemon::{
+    CLOSE_DAEMON_REVOKED, DAEMON_TOKEN_PATH, DAEMON_WEBSOCKET_PATH, DAEMONS_PATH, ENROLL_PATH,
+    JOIN_TOKENS_PATH,
+};
+use angelia_coordinator::server::{self, Server};
+use angelia_coordinator::storage::{AuditAction, DaemonId, SqliteStorage, Storage};
+use futures_util::{SinkExt as _, StreamExt as _};
+use secrecy::{ExposeSecret as _, SecretString};
+use serde_json::{Value, json};
+use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+use tokio::net::{TcpListener, TcpStream};
+use tokio::sync::oneshot;
+use tokio::task::JoinHandle;
+use tokio_tungstenite::tungstenite::client::IntoClientRequest as _;
+use tokio_tungstenite::tungstenite::{self, Message};
+use tokio_tungstenite::{WebSocketStream, client_async};
+
+const PASSWORD: &str = "correct horse battery staple";
+
+/// A directory under the system temporary directory, removed on drop.
+struct TempDir(PathBuf);
+
+impl TempDir {
+    fn new() -> Self {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
+        let path = std::env::temp_dir().join(format!(
+            "angelia-coordinator-daemon-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
+        let _ = std::fs::remove_dir_all(&path);
+        std::fs::create_dir_all(&path).unwrap();
+        Self(path)
+    }
+}
+
+impl Drop for TempDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+struct Running {
+    address: SocketAddr,
+    storage: Arc<dyn Storage>,
+    session: String,
+    stop: Option<oneshot::Sender<()>>,
+    task: JoinHandle<()>,
+    _dir: TempDir,
+}
+
+struct Answer {
+    status: u16,
+    body: String,
+}
+
+impl Answer {
+    fn json(&self) -> Value {
+        serde_json::from_str(&self.body).unwrap()
+    }
+}
+
+/// A server with an owner, and a session of that owner.
+async fn start() -> Running {
+    let dir = TempDir::new();
+    let storage: Arc<dyn Storage> = Arc::new(
+        SqliteStorage::open(&dir.0.join("coordinator.db"))
+            .await
+            .unwrap(),
+    );
+    let accounts = || {
+        Accounts::with_password_params(
+            Arc::clone(&storage),
+            argon2::Params::new(8, 1, 1, Some(32)).unwrap(),
+        )
+    };
+    let now = SystemTime::now();
+    let StartBootstrap::Generated { token, .. } =
+        accounts().start_bootstrap(None, now).await.unwrap()
+    else {
+        panic!("a fresh database has no owner");
+    };
+    let password = SecretString::from(PASSWORD);
+    accounts()
+        .bootstrap_owner(&token, "owner", None, &password, now)
+        .await
+        .unwrap();
+    let session = accounts().login("owner", &password, now).await.unwrap();
+
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let (stop, stopped) = oneshot::channel();
+    let server = Server::new(
+        Arc::clone(&storage),
+        accounts(),
+        None,
+        TrustedProxies::default(),
+    );
+    let task = tokio::spawn(server.serve(listener, async {
+        let _ = stopped.await;
+    }));
+    Running {
+        address,
+        storage,
+        session: session.token.expose_secret().to_owned(),
+        stop: Some(stop),
+        task,
+        _dir: dir,
+    }
+}
+
+impl Running {
+    async fn http(
+        &self,
+        method: &str,
+        path: &str,
+        bearer: Option<&str>,
+        body: Option<Value>,
+    ) -> Answer {
+        let mut request = format!(
+            "{method} {path} HTTP/1.1\r\nhost: localhost:{}\r\nconnection: close\r\n",
+            self.address.port()
+        );
+        if let Some(token) = bearer {
+            request.push_str(&format!("authorization: Bearer {token}\r\n"));
+        }
+        match body {
+            Some(body) => {
+                let body = body.to_string();
+                request.push_str(&format!(
+                    "content-type: application/json\r\ncontent-length: {}\r\n\r\n{body}",
+                    body.len()
+                ));
+            }
+            None => request.push_str("content-length: 0\r\n\r\n"),
+        }
+        let mut stream = TcpStream::connect(self.address).await.unwrap();
+        stream.write_all(request.as_bytes()).await.unwrap();
+        let mut raw = Vec::new();
+        stream.read_to_end(&mut raw).await.unwrap();
+        let raw = String::from_utf8(raw).unwrap();
+        let (head, body) = raw.split_once("\r\n\r\n").unwrap();
+        Answer {
+            status: head.split(' ').nth(1).unwrap().parse().unwrap(),
+            body: body.to_owned(),
+        }
+    }
+
+    /// Mints a join token as the owner and returns its text.
+    async fn mint(&self) -> String {
+        let answer = self
+            .http("POST", JOIN_TOKENS_PATH, Some(&self.session), None)
+            .await;
+        assert_eq!(answer.status, 201, "{}", answer.body);
+        answer.json()["token"].as_str().unwrap().to_owned()
+    }
+
+    async fn enroll(&self, join: &str) -> Answer {
+        self.http(
+            "POST",
+            ENROLL_PATH,
+            None,
+            Some(json!({"join_token": join, "name": "devbox"})),
+        )
+        .await
+    }
+
+    /// Enrolls a daemon and returns its id and token.
+    async fn enrolled(&self) -> (DaemonId, String) {
+        let join = self.mint().await;
+        let answer = self.enroll(&join).await;
+        assert_eq!(answer.status, 200, "{}", answer.body);
+        let body = answer.json();
+        assert_eq!(body["tenant"], "default");
+        (
+            DaemonId::parse(body["daemon_id"].as_str().unwrap()).unwrap(),
+            body["token"].as_str().unwrap().to_owned(),
+        )
+    }
+
+    async fn connect(
+        &self,
+        path: &str,
+        token: &str,
+    ) -> Result<WebSocketStream<TcpStream>, tungstenite::Error> {
+        let mut request = format!("ws://localhost:{}{path}", self.address.port())
+            .into_client_request()
+            .unwrap();
+        request
+            .headers_mut()
+            .insert("authorization", format!("Bearer {token}").parse().unwrap());
+        let stream = TcpStream::connect(self.address).await.unwrap();
+        client_async(request, stream)
+            .await
+            .map(|(socket, _)| socket)
+    }
+
+    async fn stop(mut self) {
+        self.stop.take().unwrap().send(()).unwrap();
+        tokio::time::timeout(Duration::from_secs(10), &mut self.task)
+            .await
+            .expect("the server stops")
+            .unwrap();
+    }
+}
+
+fn refused_with<T>(result: Result<T, tungstenite::Error>, status: u16) {
+    match result {
+        Err(tungstenite::Error::Http(response)) => assert_eq!(response.status().as_u16(), status),
+        Err(other) => panic!("expected HTTP {status}, got {other}"),
+        Ok(_) => panic!("expected HTTP {status}, got an upgrade"),
+    }
+}
+
+/// Sends a ping and waits for its pong.
+async fn ping(socket: &mut WebSocketStream<TcpStream>) {
+    socket
+        .send(Message::Ping(b"angelia".to_vec().into()))
+        .await
+        .unwrap();
+    let pong = tokio::time::timeout(Duration::from_secs(10), socket.next())
+        .await
+        .expect("the coordinator answers the ping");
+    let Some(Ok(Message::Pong(pong))) = pong else {
+        panic!("expected a pong, got {pong:?}");
+    };
+    assert_eq!(&pong[..], b"angelia");
+}
+
+async fn close_code(socket: &mut WebSocketStream<TcpStream>) -> u16 {
+    let read = async {
+        loop {
+            match socket.next().await {
+                Some(Ok(Message::Close(Some(frame)))) => return u16::from(frame.code),
+                Some(Ok(_)) => {}
+                other => panic!("the connection ended without a close frame: {other:?}"),
+            }
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(10), read)
+        .await
+        .expect("the coordinator closes the connection")
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_join_token_enrolls_one_daemon_that_connects_and_pings() {
+    let server = start().await;
+    let minted = server
+        .http("POST", JOIN_TOKENS_PATH, Some(&server.session), None)
+        .await;
+    assert_eq!(minted.status, 201, "{}", minted.body);
+    let minted = minted.json();
+    let join = minted["token"].as_str().unwrap().to_owned();
+    assert!(join.starts_with("agj_"), "{join}");
+
+    let enrolled = server.enroll(&join).await;
+    assert_eq!(enrolled.status, 200, "{}", enrolled.body);
+    let body = enrolled.json();
+    let token = body["token"].as_str().unwrap().to_owned();
+    assert!(token.starts_with("agd_"), "{token}");
+
+    // A second use of the join token is refused.
+    let again = server.enroll(&join).await;
+    assert_eq!(again.status, 403, "{}", again.body);
+    assert_eq!(again.json()["error"], "invalid_join_token");
+
+    let listed = server
+        .http("GET", DAEMONS_PATH, Some(&server.session), None)
+        .await;
+    assert_eq!(listed.status, 200, "{}", listed.body);
+    let daemons = listed.json()["daemons"].clone();
+    assert_eq!(daemons.as_array().unwrap().len(), 1, "{daemons}");
+    assert_eq!(daemons[0]["id"], body["daemon_id"]);
+    assert_eq!(daemons[0]["tenant"], "default");
+    assert_eq!(daemons[0]["name"], "devbox");
+    assert_eq!(daemons[0]["revoked_at"], Value::Null);
+
+    let mut socket = server.connect(DAEMON_WEBSOCKET_PATH, &token).await.unwrap();
+    ping(&mut socket).await;
+    // A message is ignored until #27 routes it, and the connection stays open.
+    socket.send(Message::text("{}")).await.unwrap();
+    ping(&mut socket).await;
+
+    // Neither token opens the other's path.
+    refused_with(
+        server.connect(DAEMON_WEBSOCKET_PATH, &server.session).await,
+        401,
+    );
+    refused_with(server.connect(server::WEBSOCKET_PATH, &token).await, 401);
+    server.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn owner_endpoints_need_a_session_and_daemon_endpoints_a_daemon_token() {
+    let server = start().await;
+    let (_, token) = server.enrolled().await;
+    for (method, path) in [("POST", JOIN_TOKENS_PATH), ("GET", DAEMONS_PATH)] {
+        for bearer in [None, Some(token.as_str())] {
+            let answer = server.http(method, path, bearer, None).await;
+            assert_eq!(answer.status, 401, "{method} {path}: {}", answer.body);
+        }
+    }
+    for bearer in [None, Some(server.session.as_str())] {
+        let answer = server.http("POST", DAEMON_TOKEN_PATH, bearer, None).await;
+        assert_eq!(answer.status, 401, "{}", answer.body);
+    }
+    refused_with(
+        server.connect(DAEMON_WEBSOCKET_PATH, "agd_unknown").await,
+        401,
+    );
+    let answer = server
+        .http(
+            "POST",
+            ENROLL_PATH,
+            None,
+            Some(json!({"join_token": "agj_wrong"})),
+        )
+        .await;
+    assert_eq!(answer.status, 403);
+    assert_eq!(answer.json()["error"], "invalid_join_token");
+    let answer = server.http("GET", ENROLL_PATH, None, None).await;
+    assert_eq!(answer.status, 405);
+    server.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_expired_join_token_is_refused() {
+    let server = start().await;
+    let owner = server.storage.users().await.unwrap().remove(0);
+    let issued = Enrollment::new(Arc::clone(&server.storage))
+        .mint_join_token(&owner, SystemTime::now() - JOIN_TOKEN_LIFETIME)
+        .await
+        .unwrap();
+    let answer = server.enroll(issued.token.expose_secret()).await;
+    assert_eq!(answer.status, 403, "{}", answer.body);
+    assert_eq!(answer.json()["error"], "join_token_expired");
+    server.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_rotated_token_replaces_the_old_one_on_first_use() {
+    let server = start().await;
+    let (id, old) = server.enrolled().await;
+
+    let rotated = server
+        .http("POST", DAEMON_TOKEN_PATH, Some(&old), None)
+        .await;
+    assert_eq!(rotated.status, 200, "{}", rotated.body);
+    let new = rotated.json()["token"].as_str().unwrap().to_owned();
+    assert_ne!(new, old);
+
+    // Until the daemon presents the new token, the old one still works.
+    server.connect(DAEMON_WEBSOCKET_PATH, &old).await.unwrap();
+    let mut socket = server.connect(DAEMON_WEBSOCKET_PATH, &new).await.unwrap();
+    ping(&mut socket).await;
+    refused_with(server.connect(DAEMON_WEBSOCKET_PATH, &old).await, 401);
+    let answer = server
+        .http("POST", DAEMON_TOKEN_PATH, Some(&old), None)
+        .await;
+    assert_eq!(answer.status, 401);
+
+    let actions: Vec<_> = server
+        .storage
+        .audit_events_for_daemon(id)
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|event| event.action)
+        .collect();
+    assert_eq!(
+        actions,
+        [AuditAction::DaemonEnrolled, AuditAction::DaemonTokenRotated]
+    );
+    server.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn revoking_closes_the_connection_and_refuses_the_token() {
+    let server = start().await;
+    let (id, token) = server.enrolled().await;
+    let (_, other) = server.enrolled().await;
+    let mut socket = server.connect(DAEMON_WEBSOCKET_PATH, &token).await.unwrap();
+    let mut kept = server.connect(DAEMON_WEBSOCKET_PATH, &other).await.unwrap();
+    ping(&mut socket).await;
+
+    let path = format!("{DAEMONS_PATH}/{id}/revoke");
+    let answer = server.http("POST", &path, None, None).await;
+    assert_eq!(answer.status, 401);
+    let answer = server
+        .http("POST", &path, Some(&server.session), None)
+        .await;
+    assert_eq!(answer.status, 204, "{}", answer.body);
+    assert_eq!(close_code(&mut socket).await, CLOSE_DAEMON_REVOKED);
+
+    refused_with(server.connect(DAEMON_WEBSOCKET_PATH, &token).await, 401);
+    let answer = server
+        .http("POST", DAEMON_TOKEN_PATH, Some(&token), None)
+        .await;
+    assert_eq!(answer.status, 401);
+    // The other daemon keeps its connection.
+    ping(&mut kept).await;
+
+    let again = server
+        .http("POST", &path, Some(&server.session), None)
+        .await;
+    assert_eq!(again.status, 204);
+    let unknown = format!("{DAEMONS_PATH}/{}/revoke", DaemonId::generate());
+    for path in [unknown.as_str(), "/api/v1/daemons/not-an-id/revoke"] {
+        let answer = server.http("POST", path, Some(&server.session), None).await;
+        assert_eq!(answer.status, 404, "{path}");
+    }
+
+    let listed = server
+        .http("GET", DAEMONS_PATH, Some(&server.session), None)
+        .await
+        .json();
+    assert!(listed["daemons"][0]["revoked_at"].is_u64(), "{listed}");
+    let actions: Vec<_> = server
+        .storage
+        .audit_events_for_daemon(id)
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|event| event.action)
+        .collect();
+    assert_eq!(
+        actions,
+        [AuditAction::DaemonEnrolled, AuditAction::DaemonRevoked]
+    );
+    server.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn shutdown_closes_daemon_connections_as_going_away() {
+    let server = start().await;
+    let (_, token) = server.enrolled().await;
+    let mut socket = server.connect(DAEMON_WEBSOCKET_PATH, &token).await.unwrap();
+    ping(&mut socket).await;
+    let mut server = server;
+    server.stop.take().unwrap().send(()).unwrap();
+    assert_eq!(close_code(&mut socket).await, 1001);
+    drop(socket);
+    tokio::time::timeout(Duration::from_secs(10), &mut server.task)
+        .await
+        .expect("the server stops")
+        .unwrap();
+}

@@ -199,7 +199,7 @@ impl Accounts {
                 )
             }
             None => {
-                let token = generate_token(BOOTSTRAP_TOKEN_PREFIX)?;
+                let token = generate_token(BOOTSTRAP_TOKEN_PREFIX).map_err(AuthError::Random)?;
                 (
                     TokenHash::of(token.expose_secret()),
                     StartBootstrap::Generated { token, expires_at },
@@ -296,7 +296,7 @@ impl Accounts {
         }
 
         self.storage.delete_expired_sessions(now).await?;
-        let token = generate_token(SESSION_TOKEN_PREFIX)?;
+        let token = generate_token(SESSION_TOKEN_PREFIX).map_err(AuthError::Random)?;
         let now = stored_time(now);
         let expires_at = now + SESSION_LIFETIME;
         self.storage
@@ -357,7 +357,7 @@ impl Accounts {
         if let Some(decoy) = self.decoy.get() {
             return Ok(decoy.clone());
         }
-        let random = generate_token("")?;
+        let random = generate_token("").map_err(AuthError::Random)?;
         let decoy = self.hash_password(&random).await?;
         Ok(self.decoy.get_or_init(|| decoy).clone())
     }
@@ -391,9 +391,9 @@ fn check_password(password: &SecretString) -> Result<(), AuthError> {
 
 /// `prefix` followed by [`TOKEN_BYTES`] bytes from the system random number
 /// generator as unpadded base64url.
-fn generate_token(prefix: &str) -> Result<SecretString, AuthError> {
+pub(crate) fn generate_token(prefix: &str) -> Result<SecretString, getrandom::Error> {
     let mut bytes = [0u8; TOKEN_BYTES];
-    getrandom::fill(&mut bytes).map_err(AuthError::Random)?;
+    getrandom::fill(&mut bytes)?;
     let mut token = String::with_capacity(prefix.len() + TOKEN_TEXT_LEN);
     token.push_str(prefix);
     token.push_str(&Base64UrlUnpadded::encode_string(&bytes));
@@ -401,14 +401,18 @@ fn generate_token(prefix: &str) -> Result<SecretString, AuthError> {
 }
 
 fn is_session_token(token: &str) -> bool {
-    token
-        .strip_prefix(SESSION_TOKEN_PREFIX)
-        .is_some_and(|rest| {
-            rest.len() == TOKEN_TEXT_LEN
-                && rest
-                    .bytes()
-                    .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_')
-        })
+    has_token_shape(token, SESSION_TOKEN_PREFIX)
+}
+
+/// Whether `token` is `prefix` followed by the text [`generate_token`]
+/// writes, so a token of the wrong shape needs no query.
+pub(crate) fn has_token_shape(token: &str, prefix: &str) -> bool {
+    token.strip_prefix(prefix).is_some_and(|rest| {
+        rest.len() == TOKEN_TEXT_LEN
+            && rest
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_')
+    })
 }
 
 #[cfg(test)]

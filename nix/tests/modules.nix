@@ -3,8 +3,17 @@
 # The coordinator serves clients on 127.0.0.1:8470 under ADR 0043, so the test
 # waits for an active unit and an open port. A client logs in with `curl`,
 # upgrades with `websocat` and calls `account/session`, and an upgrade
-# without a session is refused. The daemon still exits 0 once it has
-# started, so the test waits for that unit to exit and checks its result.
+# without a session is refused.
+#
+# Under ADR 0045 the owner then mints a join token, the test places it where
+# `joinTokenFile` points, and the daemon unit enrolls with it through the
+# `joinToken` credential and connects once. A second use of the join token is
+# refused, a restart rotates the daemon token, and once the owner revokes the
+# daemon its token is refused and the unit stops with status 2. The daemon
+# exits after connecting until #29, so the test starts the unit with
+# `systemctl start --wait`, which fails unless the unit exited with status 0.
+# Nothing wants the unit, so systemd unloads it after a clean exit and its
+# runtime properties read as unset. A failed unit stays loaded.
 #
 # The coordinator's first start arms the bootstrap token from its credential,
 # and `angelia-coordinator-owner-bootstrap` then sets the owner password with
@@ -19,6 +28,8 @@
 }:
 let
   tokenFile = "/run/angelia-test/bootstrap-token";
+  joinTokenFile = "/run/angelia-test/join-token";
+  daemonState = "/var/lib/angelia-daemon";
   # At least the 32 bytes the coordinator requires of a configured token.
   token = "angelia-test-bootstrap-token-0123456789";
   password = "correct horse battery staple";
@@ -44,7 +55,7 @@ pkgs.testers.runNixOSTest {
   # The node's own `pkgs` builds for the guest, which differs from the
   # driver's `pkgs` when the test runs from a macOS host.
   nodes.machine =
-    { pkgs, ... }:
+    { lib, pkgs, ... }:
     {
       imports = modules;
 
@@ -69,10 +80,16 @@ pkgs.testers.runNixOSTest {
       services.angelia-daemon = {
         enable = true;
         toolsPackage = testTools;
+        coordinatorUrl = base;
+        inherit joinTokenFile;
       };
+      # The join token exists only once the owner mints it, so the test
+      # starts the daemon itself.
+      systemd.services.angelia-daemon.wantedBy = lib.mkForce [ ];
 
       environment.systemPackages = [
         pkgs.curl
+        pkgs.sqlite
         pkgs.websocat
       ];
     };
@@ -99,15 +116,6 @@ pkgs.testers.runNixOSTest {
               except ValueError:
                   continue
           return found
-
-
-      def wait_for_exit(unit):
-          machine.wait_until_succeeds(
-              f"test \"$(systemctl show --value -p ExecMainExitTimestampMonotonic {unit})\" != 0"
-          )
-          assert show(unit, "Result") == "success", show(unit, "Result")
-          assert show(unit, "ExecMainStatus") == "0", show(unit, "ExecMainStatus")
-          assert show(unit, "NRestarts") == "0", show(unit, "NRestarts")
 
 
       machine.wait_for_unit("multi-user.target")
@@ -241,14 +249,116 @@ pkgs.testers.runNixOSTest {
 
           assert token not in machine.succeed("journalctl -b -o cat")
 
+      def request(method, path, bearer=None, body=None):
+          """Sends one request with `curl` and returns the status and the JSON body."""
+          options = f"-H 'Authorization: Bearer {bearer}'" if bearer else ""
+          if body is not None:
+              options += f" -H 'Content-Type: application/json' --data-binary '{json.dumps(body)}'"
+          answer = machine.succeed(f"curl -sS -X {method} {options} -w '\n%{{http_code}}' ${base}{path}")
+          text, status = answer.rsplit("\n", 1)
+          return int(status), json.loads(text) if text.strip() else None
+
+      def daemon_upgrade(daemon_token):
+          return status_of(f"{upgrade} -H 'Authorization: Bearer {daemon_token}' ${base}/api/v1/daemon")
+
+      def daemon_connects(daemon_token):
+          return machine.execute(
+              "websocat -E ws://127.0.0.1:${toString port}/api/v1/daemon"
+              f" -H 'Authorization: Bearer {daemon_token}' < /dev/null"
+          )[0] == 0
+
+      session = login["token"]
+      daemon_unit = "angelia-daemon.service"
+
+      with subtest("the owner mints a join token and the daemon unit enrolls with it"):
+          status, minted = request("POST", "/api/v1/daemons/join-tokens", session)
+          assert status == 201, minted
+          join = minted["token"]
+          assert join.startswith("agj_"), minted
+          assert request("POST", "/api/v1/daemons/join-tokens")[0] == 401
+
+          # A host places the token with sops-nix or agenix, readable by root only.
+          machine.succeed(f"printf '%s' '{join}' | install -m 0400 /dev/stdin ${joinTokenFile}")
+          machine.succeed(f"systemctl start --wait {daemon_unit}")
+          journal = machine.succeed(f"journalctl -b -o cat -u {daemon_unit}")
+          print(journal)
+          assert "Enrolled daemon" in journal, journal
+
+          enrollment = json.loads(machine.succeed("cat ${daemonState}/enrollment.json"))
+          daemon_id = enrollment["daemon_id"]
+          assert enrollment["tenant"] == "default", enrollment
+          for name in ["daemon-token", "enrollment.json"]:
+              machine.succeed(f"test \"$(stat -c '%U %a' ${daemonState}/{name})\" = 'angelia-daemon 600'")
+          first = machine.succeed("cat ${daemonState}/daemon-token").strip()
+          assert first.startswith("agd_"), "the daemon token has the wrong shape"
+
+          status, listed = request("GET", "/api/v1/daemons", session)
+          assert status == 200, listed
+          assert [d["id"] for d in listed["daemons"]] == [daemon_id], listed
+          assert listed["daemons"][0]["name"] == "machine", listed
+          assert listed["daemons"][0]["tenant"] == "default", listed
+          assert listed["daemons"][0]["revoked_at"] is None, listed
+
+      with subtest("a second use of the join token is refused"):
+          status, refused = request("POST", "/api/v1/daemon/enroll", body={"join_token": join})
+          assert status == 403, refused
+          assert refused["error"] == "invalid_join_token", refused
+
       with subtest("daemon runs as its own user with the tools on PATH"):
-          wait_for_exit("angelia-daemon.service")
           assert show("angelia-daemon.service", "User") == "angelia-daemon"
           machine.succeed("test \"$(stat -c '%U %a' /var/lib/angelia-daemon)\" = 'angelia-daemon 700'")
           environment = show("angelia-daemon.service", "Environment").split()
           assert "HOME=/var/lib/angelia-daemon" in environment, environment
           path = next(e for e in environment if e.startswith("PATH=")).removeprefix("PATH=").split(":")
           assert "${testTools}/bin" in path, path
+
+      with subtest("a restart rotates the daemon token and the old one is refused"):
+          machine.succeed(f"systemctl start --wait {daemon_unit}")
+          assert "Rotated the token of daemon" in machine.succeed(f"journalctl -b -o cat -u {daemon_unit}")
+          second = machine.succeed("cat ${daemonState}/daemon-token").strip()
+          assert second != first, "the token did not change"
+          assert daemon_upgrade(first) == "401"
+          assert daemon_upgrade("agd_" + "A" * 43) == "401"
+          assert daemon_connects(second), "the new token does not connect"
+
+      with subtest("a revoked daemon token is refused"):
+          status, _ = request("POST", f"/api/v1/daemons/{daemon_id}/revoke", session)
+          assert status == 204, status
+          assert daemon_upgrade(second) == "401"
+          assert not daemon_connects(second)
+          status, listed = request("GET", "/api/v1/daemons", session)
+          assert isinstance(listed["daemons"][0]["revoked_at"], int), listed
+
+          machine.fail(f"systemctl start --wait {daemon_unit}")
+          assert show(daemon_unit, "Result") == "exit-code", show(daemon_unit, "Result")
+          assert show(daemon_unit, "ExecMainStatus") == "2", show(daemon_unit, "ExecMainStatus")
+          assert show(daemon_unit, "NRestarts") == "0", show(daemon_unit, "NRestarts")
+          assert "so the daemon was revoked" in machine.succeed(f"journalctl -b -o cat -u {daemon_unit}")
+
+      with subtest("enrollment, rotation and revocation are in the audit log"):
+          # The bootstrap and the login wrote events of their own before these.
+          rows = machine.succeed(
+              "sqlite3 -readonly /var/lib/private/angelia-coordinator/coordinator.db"
+              " \"SELECT action, actor_kind, subject_kind, daemon_id FROM audit_events"
+              " WHERE action LIKE 'daemon%' OR action = 'join_token_created' ORDER BY id\""
+          )
+          print(rows)
+          owner_id = login["session"]["user_id"]
+          assert [row.split("|") for row in rows.split()] == [
+              ["join_token_created", "user", "join_token", ""],
+              ["daemon_enrolled", "daemon", "join_token", daemon_id],
+              ["daemon_token_rotated", "daemon", "daemon", daemon_id],
+              ["daemon_revoked", "user", "daemon", daemon_id],
+          ], rows
+          revoked_by = machine.succeed(
+              "sqlite3 -readonly /var/lib/private/angelia-coordinator/coordinator.db"
+              " \"SELECT actor_user_id FROM audit_events WHERE action = 'daemon_revoked'\""
+          ).strip()
+          assert revoked_by == owner_id, revoked_by
+
+          everything = machine.succeed("journalctl -b -o cat")
+          for secret in [join, first, second]:
+              assert secret not in everything
 
       # `--threshold` counts in tenths of the printed exposure level, so 20
       # and 50 sit above the 1.1 and 4.2 the units score and a dropped setting

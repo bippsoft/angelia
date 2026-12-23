@@ -38,9 +38,9 @@ pub const CLOSE_LOGGED_OUT: u16 = 4002;
 pub const MAX_MESSAGE_BYTES: usize = 16 * 1024 * 1024;
 
 /// How long a close waits for the client to answer it.
-const CLOSE_TIMEOUT: Duration = Duration::from_secs(5);
+pub(super) const CLOSE_TIMEOUT: Duration = Duration::from_secs(5);
 
-type Socket = WebSocketStream<TokioIo<Upgraded>>;
+pub(super) type Socket = WebSocketStream<TokioIo<Upgraded>>;
 
 /// `GET /api/v1/ws`. A request without a valid session is refused with 401
 /// before the handshake is looked at, so nothing about the upgrade is
@@ -126,7 +126,7 @@ pub(super) async fn upgrade(
 }
 
 /// Whether a comma-separated header names `token`, ignoring case.
-fn has_token(headers: &HeaderMap, name: &HeaderName, token: &str) -> bool {
+pub(super) fn has_token(headers: &HeaderMap, name: &HeaderName, token: &str) -> bool {
     headers
         .get_all(name)
         .iter()

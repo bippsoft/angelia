@@ -1,0 +1,34 @@
+# Fast local loops for the pnpm workspace that holds `apps/` and `packages/`.
+# The workspace root is the parent directory, and `pnpm -w` runs the root
+# scripts that the flake checks also run.
+
+# List the recipes in this justfile.
+default:
+    @{{ just_executable() }} --justfile {{ justfile() }} --list
+
+# Install the workspace dependencies from the committed lockfile.
+install:
+    pnpm install --frozen-lockfile
+
+# Typecheck and lint the workspace, as the flake checks do.
+check: typecheck lint
+
+# Typecheck every workspace package.
+typecheck: install
+    pnpm -w run typecheck
+
+# Lint the workspace with ESLint.
+lint: install
+    pnpm -w run lint
+
+# Build every workspace package that has a build script.
+build: install
+    pnpm -w run build
+
+# Format the JavaScript and TypeScript sources with treefmt.
+fmt:
+    treefmt ../apps ../packages
+
+# Start the Vite dev server for the web client.
+dev: install
+    pnpm --dir web run dev

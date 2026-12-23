@@ -84,6 +84,7 @@
 
             packages = [
               pkgs.rust-analyzer
+              pkgs.cargo-nextest
               pkgs.nodejs_24
               pkgs.pnpm
               pkgs.just

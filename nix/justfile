@@ -1,0 +1,17 @@
+# Recipes for the flake in the parent directory.
+
+# List the recipes in this justfile.
+default:
+    @{{ just_executable() }} --justfile {{ justfile() }} --list
+
+# Run every flake check, which is what CI runs.
+check:
+    nix flake check -L ..
+
+# Format the whole tree with the treefmt configuration from the flake.
+fmt:
+    treefmt
+
+# Build every package the flake exports.
+build:
+    nix build --no-link -L ../#angelia ../#angelia-daemon ../#angelia-coordinator ../#web

@@ -1,0 +1,29 @@
+# Fast local loops for the Cargo workspace. Cargo finds the workspace root in
+# the parent directory, so these recipes act on every crate.
+
+# List the recipes in this justfile.
+default:
+    @{{ just_executable() }} --justfile {{ justfile() }} --list
+
+# Run clippy and the tests, as the flake checks do.
+check: clippy test
+
+# Run the workspace tests with nextest.
+test *args:
+    cargo nextest run --workspace {{ args }}
+
+# Lint every crate and target with clippy, denying warnings.
+clippy:
+    cargo clippy --workspace --all-targets -- --deny warnings
+
+# Build every crate in the workspace.
+build:
+    cargo build --workspace
+
+# Format the Rust sources with rustfmt.
+fmt:
+    cargo fmt --all
+
+# Regenerate the protocol code, a placeholder until #18.
+codegen:
+    @echo "Protocol code generation arrives with #18, so there is nothing to generate yet."

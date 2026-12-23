@@ -1,0 +1,172 @@
+# The agent and version control binaries the daemon runs, per ADRs 0015, 0016,
+# 0017 and 0032. `claude` and `codex` come from the `llm-agents` input and
+# `jj` and `git` from `nixpkgs`, so a bump is a `flake.lock` change to one of
+# those two inputs.
+#
+# `packages.daemon-tools` joins the four into one `bin/` for the daemon package
+# and the NixOS module. Its `tools` and `versions` attributes give each package
+# and its version by name, and `devShell` gives the jj and full git the
+# devShell uses under the same floors. `checks.daemon-tools` runs each binary's
+# `--version` in the sandbox, and on Linux it also hashes the `claude` binary.
+#
+# `llm-agents` licenses `claude-code` as nixpkgs' `unfree` with `free = true`,
+# so it evaluates without `allowUnfree`. Its `meta.license.shortName` stays
+# `unfree`. `codex` is Apache-2.0.
+{ inputs, lib, ... }:
+{
+  perSystem =
+    {
+      config,
+      pkgs,
+      system,
+      ...
+    }:
+    let
+      llmAgents = inputs.llm-agents.packages.${system};
+
+      inherit (pkgs.stdenv.hostPlatform) isLinux;
+
+      # On darwin the `llm-agents` package installs Anthropic's release
+      # unchanged. On Linux it patches the ELF, so `claude` here takes the
+      # release file that package fetches, which its updater pins to the
+      # checksum in Anthropic's manifest, and copies it unpatched. A
+      # `buildFHSEnv` wrapper provides the glibc loader at the path it expects.
+      upstreamClaude = llmAgents.claude-code;
+
+      claudeRelease = pkgs.runCommandLocal "claude-code-release-${upstreamClaude.version}" { } ''
+        install -D -m 0555 ${upstreamClaude.src} $out/bin/claude
+      '';
+
+      # The same environment the `llm-agents` wrapper sets on Linux, so the
+      # binary is the only difference between the two.
+      claudeLauncher = pkgs.writeShellScript "claude-launcher" ''
+        export DISABLE_AUTOUPDATER=1
+        export DISABLE_INSTALLATION_CHECKS=1
+        export FORCE_AUTOUPDATE_PLUGINS=''${FORCE_AUTOUPDATE_PLUGINS-1}
+        export DISABLE_NON_ESSENTIAL_MODEL_CALLS=''${DISABLE_NON_ESSENTIAL_MODEL_CALLS-1}
+        export CLAUDE_CODE_CERT_STORE=''${CLAUDE_CODE_CERT_STORE-system}
+        export PATH=${
+          lib.makeBinPath [
+            pkgs.bubblewrap
+            pkgs.socat
+          ]
+        }''${PATH:+:$PATH}
+        exec -a claude ${claudeRelease}/bin/claude "$@"
+      '';
+
+      # The environment's `/etc/profile` prepends `/usr/bin` to PATH and sets
+      # compiler flags, which would leak into the task environment of ADR
+      # 0018. The caller's environment is saved before bubblewrap starts and
+      # restored in full before the launcher runs.
+      claudeFHS = pkgs.buildFHSEnv {
+        pname = "claude-code";
+        inherit (upstreamClaude) version;
+        executableName = "claude";
+        extraPreBwrapCmds = ''
+          ANGELIA_CALLER_ENV=$(${pkgs.coreutils}/bin/env -0 | ${pkgs.coreutils}/bin/base64 -w 0)
+          export ANGELIA_CALLER_ENV
+        '';
+        runScript = pkgs.writeShellScript "claude-fhs-run" ''
+          mapfile -d "" -t caller_env < <(${pkgs.coreutils}/bin/base64 -d <<< "$ANGELIA_CALLER_ENV")
+          exec ${pkgs.coreutils}/bin/env -i "''${caller_env[@]}" ${claudeLauncher} "$@"
+        '';
+        passthru = {
+          release = claudeRelease;
+          inherit (upstreamClaude) src;
+          inherit (upstreamClaude.src) outputHash;
+        };
+        inherit (upstreamClaude) meta;
+      };
+
+      # ADR 0017 sets the jj and git floors. The claude and codex floors are
+      # the versions first locked, so a lock change cannot move them backwards.
+      floors = {
+        claude = "2.1.356";
+        codex = "0.179.0";
+        jj = "0.47";
+        git = "2.42";
+      };
+
+      # The daemon takes `gitMinimal` for a smaller closure, and the devShell
+      # keeps full `git`. Both come from the same source and version.
+      packages = {
+        claude = if isLinux then claudeFHS else upstreamClaude;
+        codex = llmAgents.codex;
+        jj = pkgs.jujutsu;
+        git = pkgs.gitMinimal;
+      };
+
+      pin =
+        name: package:
+        let
+          floor = floors.${name};
+        in
+        assert lib.assertMsg (lib.versionAtLeast package.version floor)
+          "${name} must be ${floor} or later, the lock has ${package.version}";
+        package;
+
+      tools = lib.mapAttrs pin packages;
+
+      daemon-tools = config.packages.daemon-tools;
+    in
+    {
+      packages.daemon-tools = pkgs.buildEnv {
+        name = "angelia-daemon-tools";
+        paths = lib.attrValues tools;
+        pathsToLink = [ "/bin" ];
+        passthru = {
+          inherit tools floors;
+          versions = lib.mapAttrs (_: package: package.version) tools;
+          devShell = {
+            inherit (tools) jj;
+            git = pin "git" pkgs.git;
+          };
+        };
+      };
+
+      # Each binary must print the version its package declares, and that
+      # version must meet its floor. HOME points at the build directory since
+      # `claude` writes its configuration there. Only stdout is parsed, since
+      # `codex` warns on stderr when CODEX_HOME sits under a temporary directory.
+      checks.daemon-tools = pkgs.runCommand "angelia-daemon-tools-versions" { } ''
+        export HOME=$TMPDIR
+
+        check() {
+          local name=$1 expected=$2 floor=$3 output reported
+          if ! output=$(${daemon-tools}/bin/$name --version 2> stderr); then
+            echo "$name --version failed: $output $(< stderr)"
+            exit 1
+          fi
+          reported=$(grep -oE '[0-9]+\.[0-9]+(\.[0-9]+)?' <<< "$output" | head -n 1)
+          if [ "$reported" != "$expected" ]; then
+            echo "$name reports '$output', the package declares $expected"
+            exit 1
+          fi
+          if ! printf '%s\n%s\n' "$floor" "$reported" | sort --version-sort --check=quiet; then
+            echo "$name $reported is below its floor $floor"
+            exit 1
+          fi
+          echo "$name $reported, floor $floor"
+        }
+
+        ${lib.concatMapStrings (name: ''
+          check ${name} ${tools.${name}.version} ${floors.${name}}
+        '') (lib.attrNames tools)}
+
+        ${lib.optionalString isLinux ''
+          # The binary the wrapper runs must hash to the checksum `llm-agents`
+          # pins from Anthropic's manifest. Lix has no `builtins.convertHash`,
+          # so the hex digest is turned into the SRI form here.
+          expected=${tools.claude.outputHash}
+          digest=$(sha256sum ${tools.claude.release}/bin/claude | cut -d ' ' -f 1)
+          actual=sha256-$(tr a-f A-F <<< "$digest" | basenc --base16 --decode | base64 --wrap 0)
+          if [ "$actual" != "$expected" ]; then
+            echo "claude binary hashes to $actual, the manifest checksum is $expected"
+            exit 1
+          fi
+          echo "claude binary matches the manifest checksum $digest"
+        ''}
+        touch $out
+      '';
+    };
+}

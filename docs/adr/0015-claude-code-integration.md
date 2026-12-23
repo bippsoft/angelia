@@ -13,7 +13,7 @@ Two structured paths exist. The `claude` binary accepts `-p --input-format strea
 
 The daemon supports both paths and keeps them isolated.
 
-Subscription users get the unmodified `claude` binary in stream-json mode, running on their own daemon. The daemon hosts an MCP tool that receives permission prompts and turns them into approval requests, per [ADR 0019](0019-agent-permissions-and-approval-rules.md). The binary is pinned through Nix.
+Subscription users get the unmodified `claude` binary in stream-json mode, running on their own daemon. The daemon hosts an MCP tool that receives permission prompts and turns them into approval requests, per [ADR 0019](0019-agent-permissions-and-approval-rules.md). The binary is pinned through Nix. On Linux the unmodified binary runs inside a `buildFHSEnv` wrapper, which provides the loader it expects without patching it, per [ADR 0032](0032-agent-binaries-from-llm-agents-nix.md).
 
 API-key users, and enterprise gateway users, get `claude-agent-acp` through the generic ACP adapter that arrives in M2. The daemon refuses to start this path unless the session has an API key or gateway credential, and it never passes `claude` login state to it.
 

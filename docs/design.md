@@ -137,3 +137,4 @@ Angelia is in prerelease. No version numbers are cut until these milestones are 
 | [0029](adr/0029-issue-tracking-and-pull-requests.md) | Issue tracking and pull requests |
 | [0030](adr/0030-prerelease-without-versioning.md) | Prerelease without versioning |
 | [0031](adr/0031-coordinator-package-and-oci-image.md) | Coordinator package and OCI image |
+| [0032](adr/0032-agent-binaries-from-llm-agents-nix.md) | Agent binaries from llm-agents.nix |

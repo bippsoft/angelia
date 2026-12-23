@@ -40,14 +40,23 @@ jobs:
         with:
           persist-credentials: false
 
+      # The numtide cache holds the `llm-agents` builds of `claude` and `codex`, per ADR 0032.
+      # Without it every runner compiles `codex` from source.
       - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
+        with:
+          extra_nix_config: |
+            extra-substituters = https://cache.numtide.com
+            extra-trusted-public-keys = niks3.numtide.com-1:DTx8wZduET09hRmMtKdQDxNNthLQETkc/yaX7M4qK0g=
 
       # Without the token, as on pull requests from forks, the action pulls from the cache and skips pushing.
+      # The filter keeps the unfree `claude` binary out of the cache, along with every path whose closure holds it.
+      # Those paths are named `claude*` or `angelia-daemon-tools`.
       - if: vars.CACHIX_CACHE != ''
         uses: cachix/cachix-action@982fc1dcbd6f7b2fc2fffb14df5755bd482f4a1d # v18.0.0
         with:
           name: ${{ vars.CACHIX_CACHE }}
           authToken: ${{ secrets.CACHIX_AUTH_TOKEN }}
+          pushFilter: "(-claude|-angelia-daemon-tools$)"
 
       - if: vars.CACHIX_CACHE == ''
         run: echo "::notice::CACHIX_CACHE is not set, so this run uses no binary cache."
@@ -61,6 +70,11 @@ jobs:
             echo "::error::Runner reports $system, expected $EXPECTED_SYSTEM."
             exit 1
           fi
+
+      # Ubuntu 24.04 restricts unprivileged user namespaces through AppArmor, and the
+      # `claude` wrapper from ADR 0032 starts bubblewrap inside the build sandbox.
+      - if: runner.os == 'Linux'
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
 
       - run: nix flake check -L
 

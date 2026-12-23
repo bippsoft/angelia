@@ -20,6 +20,10 @@
       url = "github:cachix/git-hooks.nix";
       inputs.nixpkgs.follows = "nixpkgs";
     };
+
+    # Pins `claude` and `codex`. It keeps its own nixpkgs so that its packages
+    # match what `cache.numtide.com` holds, see `nix/agents.nix`.
+    llm-agents.url = "github:numtide/llm-agents.nix";
   };
 
   outputs =
@@ -32,6 +36,7 @@
         ./nix/web.nix
         ./nix/packages.nix
         ./nix/licenses.nix
+        ./nix/agents.nix
       ];
 
       systems = [
@@ -43,17 +48,10 @@
       perSystem =
         { config, pkgs, ... }:
         let
-          inherit (pkgs) lib;
-
           craneLib = inputs.crane.mkLib pkgs;
 
-          # ADR 0017 pins jj 0.47 or later and git 2.42 or later.
-          jujutsu =
-            assert lib.assertMsg (lib.versionAtLeast pkgs.jujutsu.version "0.47") "jj must be 0.47 or later";
-            pkgs.jujutsu;
-          git =
-            assert lib.assertMsg (lib.versionAtLeast pkgs.git.version "2.42") "git must be 2.42 or later";
-            pkgs.git;
+          # The jj the daemon runs and full git, under the floors in `nix/agents.nix`.
+          inherit (config.packages.daemon-tools.devShell) jj git;
         in
         {
           treefmt = {
@@ -91,7 +89,7 @@
               pkgs.nodejs_24
               pkgs.pnpm
               pkgs.just
-              jujutsu
+              jj
               git
             ]
             ++ config.pre-commit.settings.enabledPackages;

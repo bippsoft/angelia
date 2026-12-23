@@ -33,4 +33,41 @@ export default defineConfig([
       globals: globals.browser,
     },
   },
+  {
+    // TanStack Router stops a load by throwing the `Redirect` that
+    // `redirect()` returns, which is a `Response` and not an `Error`.
+    files: ["apps/web/src/**/*.{ts,tsx}"],
+    rules: {
+      "@typescript-eslint/only-throw-error": [
+        "error",
+        {
+          allow: [
+            {
+              from: "package",
+              package: "@tanstack/router-core",
+              name: "Redirect",
+            },
+          ],
+        },
+      ],
+    },
+  },
+  {
+    // `node:test` tracks the promises `describe` and `test` return itself.
+    files: ["**/*.test.ts"],
+    rules: {
+      "@typescript-eslint/no-floating-promises": [
+        "error",
+        {
+          allowForKnownSafeCalls: [
+            {
+              from: "package",
+              package: "node:test",
+              name: ["describe", "test"],
+            },
+          ],
+        },
+      ],
+    },
+  },
 ]);

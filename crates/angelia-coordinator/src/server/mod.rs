@@ -14,6 +14,7 @@
 //! | `POST` | `/api/v1/login` | Logs in with a username and password |
 //! | `POST` | `/api/v1/logout` | Ends the presented session |
 //! | `GET` | `/api/v1/ws` | Upgrades to WebSocket for a valid session |
+//! | `GET`, `HEAD` | any path outside `/api/` | The web client from `ANGELIA_WEB_DIR`, in [`web`] |
 
 use std::convert::Infallible;
 use std::future::Future;
@@ -40,6 +41,7 @@ mod http;
 pub mod limits;
 pub mod rpc;
 pub mod tls;
+pub mod web;
 mod ws;
 
 pub use http::{
@@ -75,6 +77,8 @@ pub struct Server {
     stopping: watch::Sender<bool>,
     /// One permit per open connection.
     connections: Arc<Semaphore>,
+    /// The web build, set once by [`Server::serve_web`].
+    web: std::sync::OnceLock<web::WebDir>,
 }
 
 impl Server {
@@ -98,6 +102,7 @@ impl Server {
             revoked_daemons: broadcast::channel(64).0,
             stopping: watch::Sender::new(false),
             connections: Arc::new(Semaphore::new(MAX_CONNECTIONS)),
+            web: std::sync::OnceLock::new(),
         })
     }
 

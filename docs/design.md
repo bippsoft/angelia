@@ -64,11 +64,11 @@ justfile      root recipes, delegating to justfiles in sub-trees
 flake.nix     flake-parts, crane, treefmt-nix, git-hooks.nix
 ```
 
-`nix flake check` runs clippy, `cargo nextest`, `cargo-deny`, the web typecheck and lint, the codegen drift check, both storage backends, the NixOS VM tests and the nix-darwin and Home Manager module checks ([ADR 0041](adr/0041-nix-darwin-and-home-manager-modules.md)). CI runs the VM tests on `x86_64-linux` only, since the arm64 runners have no KVM ([ADR 0036](adr/0036-nixos-modules.md)). The `cargo-deny` advisories check needs the network, so CI runs it as a separate job on every pull request, every push to `main` and once a day. The coordinator crate is AGPL-3.0, and the daemon, client and protocol crates are Apache-2.0 ([ADR 0002](adr/0002-license-split.md)).
+`nix flake check` runs clippy, `cargo nextest`, `cargo-deny`, the web typecheck, lint and unit tests, the Playwright browser tests, the codegen drift check, both storage backends, the NixOS VM tests and the nix-darwin and Home Manager module checks ([ADR 0041](adr/0041-nix-darwin-and-home-manager-modules.md)). CI runs the VM tests on `x86_64-linux` only, since the arm64 runners have no KVM ([ADR 0036](adr/0036-nixos-modules.md)). The `cargo-deny` advisories check needs the network, so CI runs it as a separate job on every pull request, every push to `main` and once a day. The coordinator crate is AGPL-3.0, and the daemon, client and protocol crates are Apache-2.0 ([ADR 0002](adr/0002-license-split.md)).
 
 ## Clients
 
-The web client covers the session sidebar, agent chat, diff review, terminal and browser preview, and it can review but cannot sign. The desktop app wraps the same React code in Tauri 2 and adds signing, local terminals and native notifications. The mobile app is Tauri 2 with a custom NFC plugin for YubiKey APDUs, and it is a review and signing surface first ([ADR 0024](adr/0024-mobile-stack.md)).
+The web client covers the session sidebar, agent chat, diff review, terminal and browser preview, and it can review but cannot sign. The coordinator serves it from its own origin, so the session cookie authenticates its WebSocket, and its protocol client reconnects with backoff and replays its subscriptions ([ADR 0046](adr/0046-web-shell-protocol-client-and-browser-tests.md)). The desktop app wraps the same React code in Tauri 2 and adds signing, local terminals and native notifications. The mobile app is Tauri 2 with a custom NFC plugin for YubiKey APDUs, and it is a review and signing surface first ([ADR 0024](adr/0024-mobile-stack.md)).
 
 The chat surface has a terminal look built from DOM elements, with monospace type, token themes, one-line tool cards, a status line and keyboard-first control ([ADR 0026](adr/0026-chat-surface.md)). Every action is registered in a central command registry that binds it to a shortcut ([ADR 0025](adr/0025-frontend-stack.md)).
 
@@ -151,3 +151,4 @@ Angelia is in prerelease. No version numbers are cut until these milestones are 
 | [0043](adr/0043-client-server-and-websocket-transport.md) | Client server, login and WebSocket transport |
 | [0044](adr/0044-codex-app-server-code-generation.md) | Codex App Server code generation |
 | [0045](adr/0045-daemon-enrollment-and-join-tokens.md) | Daemon enrollment with join tokens |
+| [0046](adr/0046-web-shell-protocol-client-and-browser-tests.md) | Web shell, protocol client and browser tests |

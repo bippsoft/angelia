@@ -60,6 +60,7 @@
         ./nix/nixos.nix
         ./nix/user-modules.nix
         ./nix/postgres.nix
+        ./nix/playwright.nix
       ];
 
       systems = [
@@ -127,6 +128,10 @@
             ++ config.pre-commit.settings.enabledPackages;
 
             RUST_SRC_PATH = "${pkgs.rustPlatform.rustLibSrc}";
+
+            # `just apps::e2e` runs Playwright on the browsers from nixpkgs, per ADR 0046.
+            PLAYWRIGHT_BROWSERS_PATH = "${config.playwright.browsers}";
+            PLAYWRIGHT_SKIP_VALIDATE_HOST_REQUIREMENTS = "true";
 
             shellHook = config.pre-commit.shellHook;
           };

@@ -12,6 +12,7 @@ use angelia_coordinator::auth::{
 };
 use angelia_coordinator::config::{Config, Environment};
 use angelia_coordinator::secret::{SecretLoader, SecretSpec};
+use angelia_coordinator::server::web::WebDir;
 use angelia_coordinator::server::{self, BOOTSTRAP_PATH, Server};
 use angelia_coordinator::storage::{self, Storage};
 use angelia_coordinator::telemetry::Telemetry;
@@ -196,6 +197,13 @@ async fn serve(config: &Config, storage: Arc<dyn Storage>, accounts: Accounts) -
             }
         },
     };
+    let web = match config.web_dir.as_deref().map(WebDir::open).transpose() {
+        Ok(web) => web,
+        Err(error) => {
+            tracing::error!(%error, "cannot serve the web client from `webDir` or `ANGELIA_WEB_DIR`");
+            return ExitCode::FAILURE;
+        }
+    };
     let listener = match tokio::net::TcpListener::bind(config.listen_address).await {
         Ok(listener) => listener,
         Err(error) => {
@@ -207,9 +215,12 @@ async fn serve(config: &Config, storage: Arc<dyn Storage>, accounts: Accounts) -
         .local_addr()
         .map_or_else(|_| config.listen_address.to_string(), |a| a.to_string());
     tracing::info!(address, tls = tls.is_some(), "listening");
-    Server::new(storage, accounts, tls, config.trusted_proxies.clone())
-        .serve(listener, shutdown_signal())
-        .await;
+    let server = Server::new(storage, accounts, tls, config.trusted_proxies.clone());
+    match web {
+        Some(web) => server.serve_web(web),
+        None => tracing::info!("no web build is configured, so only the API is served"),
+    }
+    server.serve(listener, shutdown_signal()).await;
     ExitCode::SUCCESS
 }
 

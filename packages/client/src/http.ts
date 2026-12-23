@@ -1,0 +1,203 @@
+// The HTTP endpoints of the coordinator's client server, per ADR 0043. Only
+// `AccountSession` is generated from `angelia-protocol`, so the other bodies
+// are declared here until they move into the schema.
+import type {
+  AccountSession,
+  ProtocolVersion,
+  TenantId,
+} from "@angelia/protocol";
+
+export const STATUS_PATH = "/api/v1/status";
+export const BOOTSTRAP_PATH = "/api/v1/bootstrap";
+export const LOGIN_PATH = "/api/v1/login";
+export const LOGOUT_PATH = "/api/v1/logout";
+export const WEBSOCKET_PATH = "/api/v1/ws";
+
+/** The answer of `GET /api/v1/status`. */
+export interface CoordinatorStatus {
+  protocol_version: number;
+  tenant: TenantId;
+  owner_exists: boolean;
+}
+
+/** The body of `POST /api/v1/login`. */
+export interface LoginBody {
+  username: string;
+  password: string;
+}
+
+/** The body of `POST /api/v1/bootstrap`. */
+export interface BootstrapBody {
+  token: string;
+  password: string;
+  username?: string;
+  display_name?: string;
+}
+
+/**
+ * The answer of a login or bootstrap. A browser authenticates with the
+ * `angelia_session` cookie the same answer sets, so the web client never
+ * keeps `token`.
+ */
+export interface LoggedIn {
+  token: string;
+  session: AccountSession;
+}
+
+/** The stable codes of the coordinator's error answers. */
+export type ApiErrorCode =
+  | "owner_exists"
+  | "no_bootstrap_token"
+  | "invalid_bootstrap_token"
+  | "bootstrap_token_expired"
+  | "invalid_password"
+  | "invalid_credentials"
+  | "rate_limited"
+  | "busy"
+  | "unauthenticated"
+  | "cross_origin"
+  | "invalid_request"
+  | "unsupported_media_type"
+  | "payload_too_large"
+  | "internal_error"
+  | "not_found"
+  | (string & {});
+
+/** An error answer, or a coordinator that could not be reached. */
+export class ApiError extends Error {
+  override readonly name = "ApiError";
+  /** The HTTP status, or 0 when no answer arrived. */
+  readonly status: number;
+  readonly code: ApiErrorCode;
+  /** Seconds from `Retry-After`, on 429 and 503. */
+  readonly retryAfter: number | undefined;
+
+  constructor(
+    status: number,
+    code: ApiErrorCode,
+    message: string,
+    retryAfter?: number,
+  ) {
+    super(message);
+    this.status = status;
+    this.code = code;
+    this.retryAfter = retryAfter;
+  }
+}
+
+/** The protocol version this client speaks. */
+export const PROTOCOL_VERSION: ProtocolVersion = 1;
+
+/** Calls the coordinator's HTTP API at one origin. */
+export class CoordinatorApi {
+  readonly #origin: string;
+  readonly #fetch: typeof fetch;
+
+  /**
+   * `origin` is such as `https://c.example:8470`, and the empty default
+   * means the page's own origin.
+   */
+  constructor(
+    origin = "",
+    fetcher: typeof fetch = (...args) => fetch(...args),
+  ) {
+    this.#origin = origin;
+    this.#fetch = fetcher;
+  }
+
+  status(): Promise<CoordinatorStatus> {
+    return this.call<CoordinatorStatus>("GET", STATUS_PATH);
+  }
+
+  login(body: LoginBody): Promise<LoggedIn> {
+    return this.call<LoggedIn>("POST", LOGIN_PATH, body);
+  }
+
+  bootstrap(body: BootstrapBody): Promise<LoggedIn> {
+    return this.call<LoggedIn>("POST", BOOTSTRAP_PATH, body);
+  }
+
+  async logout(): Promise<void> {
+    await this.call<undefined>("POST", LOGOUT_PATH);
+  }
+
+  /**
+   * Asks why a WebSocket upgrade failed, which a browser does not reveal.
+   * The coordinator checks the session before the upgrade headers, so a
+   * plain `GET` of the upgrade path answers 401 without a valid session, 403
+   * from another origin, and 426 when the session is valid.
+   */
+  async probeUpgrade(): Promise<ApiError | undefined> {
+    try {
+      await this.call<unknown>("GET", WEBSOCKET_PATH);
+      return undefined;
+    } catch (error) {
+      if (!(error instanceof ApiError)) throw error;
+      if (error.status === 401 || error.status === 403) return error;
+      return undefined;
+    }
+  }
+
+  /** The WebSocket URL for this origin. */
+  websocketUrl(base: { protocol: string; host: string }): string {
+    const origin =
+      this.#origin === "" ? `${base.protocol}//${base.host}` : this.#origin;
+    return origin.replace(/^http/, "ws") + WEBSOCKET_PATH;
+  }
+
+  private async call<T>(
+    method: "GET" | "POST",
+    path: string,
+    body?: unknown,
+  ): Promise<T> {
+    let response: Response;
+    try {
+      response = await this.#fetch(this.#origin + path, {
+        method,
+        credentials: "same-origin",
+        headers:
+          body === undefined ? {} : { "content-type": "application/json" },
+        body: body === undefined ? undefined : JSON.stringify(body),
+      });
+    } catch (error) {
+      throw new ApiError(
+        0,
+        "unreachable",
+        `the coordinator cannot be reached: ${error instanceof Error ? error.message : String(error)}`,
+      );
+    }
+    if (response.status === 204) return undefined as T;
+    const text = await response.text();
+    let parsed: unknown;
+    try {
+      parsed = text === "" ? undefined : JSON.parse(text);
+    } catch {
+      parsed = undefined;
+    }
+    if (response.ok) return parsed as T;
+    const failure = isErrorBody(parsed)
+      ? parsed
+      : {
+          error: "http_error",
+          message: `the coordinator answered ${response.status}`,
+        };
+    const retryAfter = Number(response.headers.get("retry-after") ?? NaN);
+    throw new ApiError(
+      response.status,
+      failure.error,
+      failure.message,
+      Number.isFinite(retryAfter) ? retryAfter : undefined,
+    );
+  }
+}
+
+function isErrorBody(
+  value: unknown,
+): value is { error: string; message: string } {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    typeof (value as { error?: unknown }).error === "string" &&
+    typeof (value as { message?: unknown }).message === "string"
+  );
+}

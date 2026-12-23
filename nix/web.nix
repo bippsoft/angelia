@@ -1,6 +1,6 @@
 # The pnpm workspace under `apps/` and `packages/`, built from the committed
-# `pnpm-lock.yaml` with a pinned dependency hash. The web build, typecheck and
-# lint are flake checks, per ADR 0004.
+# `pnpm-lock.yaml` with a pinned dependency hash. The web build, typecheck,
+# lint and unit tests are flake checks, per ADR 0004.
 { lib, ... }:
 {
   perSystem =
@@ -36,7 +36,7 @@
         pname = "angelia-pnpm-workspace";
         inherit version src pnpm;
         fetcherVersion = 5;
-        hash = "sha256-s7xYaOni8ShVfqdAQJgbvtw/9i+RlOxMSj50N4dnDFU=";
+        hash = "sha256-bsANCWN9GrirIJMqOuqfcG7EhCX8S8oqp4I/icK1CTU=";
       };
 
       # Every derivation installs the same workspace offline from `pnpmDeps`
@@ -92,6 +92,12 @@
         web-lint = mkWorkspaceDerivation {
           pname = "angelia-web-lint";
           script = "lint";
+        };
+
+        # The unit tests of `@angelia/client`, on Node's own test runner.
+        web-test = mkWorkspaceDerivation {
+          pname = "angelia-web-test";
+          script = "test";
         };
       };
     };

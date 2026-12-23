@@ -1,0 +1,22 @@
+{
+  "name": "@angelia/client",
+  "version": "0.0.0",
+  "private": true,
+  "license": "Apache-2.0",
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc",
+    "test": "node --test --test-reporter=spec \"src/**/*.test.ts\""
+  },
+  "dependencies": {
+    "@angelia/protocol": "workspace:*"
+  },
+  "devDependencies": {
+    "@types/node": "^24.19.5",
+    "typescript": "catalog:"
+  }
+}

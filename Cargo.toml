@@ -63,6 +63,9 @@ hyper = { version = "1.13.1", default-features = false, features = ["http1", "se
 hyper-util = { version = "0.1.22", default-features = false, features = ["tokio"] }
 tokio-rustls = { version = "0.26.6", default-features = false }
 tokio-tungstenite = { version = "0.30.0", default-features = false, features = ["handshake"] }
+# The web client of ADR 0046 is served from `ANGELIA_WEB_DIR`, and request
+# paths are percent-decoded before they are looked up there.
+percent-encoding = "2.3.2"
 
 # The daemon's client under ADR 0045 dials the coordinator over hyper and
 # tokio-tungstenite, through tokio-rustls when the URL is `https`, and checks

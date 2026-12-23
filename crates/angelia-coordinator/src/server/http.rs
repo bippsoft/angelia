@@ -22,7 +22,7 @@ use serde::{Deserialize, Serialize};
 use tokio::sync::OwnedSemaphorePermit;
 
 use super::limits::Refusal;
-use super::{Server, account_session, daemon, ws};
+use super::{Server, account_session, daemon, web, ws};
 use crate::auth::{AuthError, DEFAULT_OWNER_SUBJECT, IssuedSession};
 use crate::storage::TokenHash;
 use crate::tenant;
@@ -58,6 +58,9 @@ pub(super) async fn route(
         (_, path) if daemon::handles(path) => daemon::route(server, request, permit).await,
         (_, STATUS_PATH | WEBSOCKET_PATH) => method_not_allowed("GET"),
         (_, BOOTSTRAP_PATH | LOGIN_PATH | LOGOUT_PATH) => method_not_allowed("POST"),
+        (&Method::GET | &Method::HEAD, _) if web::serves(path) => {
+            web::serve(server, &request).await
+        }
         _ => error(StatusCode::NOT_FOUND, "not_found", "no such endpoint"),
     }
 }

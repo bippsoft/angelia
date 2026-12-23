@@ -3,6 +3,7 @@
 - Status: Accepted
 - Date: 2026-12-23
 - Amended: 2026-12-23, client addresses from the trusted proxies in `trustedProxies`
+- Amended: 2026-12-23, the web build served from `ANGELIA_WEB_DIR` under ADR 0046
 
 ## Context
 
@@ -12,7 +13,7 @@ Until this change the coordinator opened its database, armed the bootstrap token
 
 ## Decision
 
-**Crates.** hyper 1 serves HTTP/1.1 with `hyper-util` for the tokio glue, `tokio-tungstenite` 0.30 speaks WebSocket on the upgraded connection, and `tokio-rustls` 0.26 terminates TLS. axum 0.8.9 was the other candidate. It pins `tokio-tungstenite` 0.29, whose `sha1` 0.10 brings a second copy of `digest`, `block-buffer`, `crypto-common` and `cpufeatures` beside the 0.11 line the workspace already uses, and `cargo deny` rejects each under `multiple-versions = "deny"`. `tokio-tungstenite` 0.30 uses `sha1` 0.11. Its `rand` 0.10 needs only a skip for `rand` 0.9 and `rand_core` 0.9, which `opentelemetry_sdk` 0.33 still uses. The server has five routes, so a router crate would add little. A later need such as serving the web build can revisit axum once it moves to `tokio-tungstenite` 0.30.
+**Crates.** hyper 1 serves HTTP/1.1 with `hyper-util` for the tokio glue, `tokio-tungstenite` 0.30 speaks WebSocket on the upgraded connection, and `tokio-rustls` 0.26 terminates TLS. axum 0.8.9 was the other candidate. It pins `tokio-tungstenite` 0.29, whose `sha1` 0.10 brings a second copy of `digest`, `block-buffer`, `crypto-common` and `cpufeatures` beside the 0.11 line the workspace already uses, and `cargo deny` rejects each under `multiple-versions = "deny"`. `tokio-tungstenite` 0.30 uses `sha1` 0.11. Its `rand` 0.10 needs only a skip for `rand` 0.9 and `rand_core` 0.9, which `opentelemetry_sdk` 0.33 still uses. The server has five API routes and the web build of ADR 0046, so a router crate would add little. A later need such as serving the web build can revisit axum once it moves to `tokio-tungstenite` 0.30.
 
 **Listener.** The coordinator listens on `listenAddress` and speaks HTTP/1.1 only, since browsers open WebSockets over HTTP/1.1. With `tls.certificate` and the `tls.key` secret set, every connection is TLS 1.2 or 1.3 on the process default provider, and ALPN offers `http/1.1`. Without them the listener speaks plain HTTP, which is meant for loopback or a reverse proxy that terminates TLS. A client has 10 seconds for the TLS handshake and 10 seconds for the headers of each request. At most 1024 connections are open at once, and a connection beyond that is closed on accept. SIGTERM or SIGINT stops accepting, closes each WebSocket with code 1001, waits up to 5 seconds for connections to end and exits 0, which is a clean stop under `Restart=on-failure`.
 
@@ -52,7 +53,7 @@ The daemon connection of #26 and #27 can add its own upgrade path and its own en
 
 The web client of #51 can call `GET /api/v1/status` to choose between setup and login, post the bootstrap token and password to `/api/v1/bootstrap` or the credentials to `/api/v1/login`, and then open `/api/v1/ws`, which the cookie authenticates. It reads its tenant and the session expiry from the answer and logs in again when it sees close code 4001. The HTTP bodies other than `AccountSession` are not in the generated TypeScript, so the web client declares them until they move into `angelia-protocol`.
 
-The coordinator does not serve the web build from `ANGELIA_WEB_DIR` yet. A web client served from another origin cannot authenticate the WebSocket with the cookie, since the origin check and `SameSite=Strict` refuse it, so the web build has to come from the coordinator or from a reverse proxy on the same origin.
+The coordinator serves the web build from `ANGELIA_WEB_DIR` on the same listener, under [ADR 0046](0046-web-shell-protocol-client-and-browser-tests.md). A web client served from another origin cannot authenticate the WebSocket with the cookie, since the origin check and `SameSite=Strict` refuse it, so the web build has to come from the coordinator or from a reverse proxy on the same origin.
 
 Clients behind one reverse proxy that `trustedProxies` does not name share one address bucket, and an attacker who exhausts it also locks out the owner for up to a minute. A session lasts seven days, so the owner rarely needs to log in during such an attack. Naming the proxy gives each client its own bucket. A proxy in the list must replace or append to the header it sets, since the walk believes every element a listed address wrote. A client that sends both headers through such a proxy lands in the proxy's bucket, which limits only requests that fall back to it, so the fallback cannot spread one client across many buckets. A client whose own address is in the list can name any other listed address as its origin, which is why a range belongs in the list only when every host in it is trusted.
 

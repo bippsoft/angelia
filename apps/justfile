@@ -10,8 +10,8 @@ default:
 install:
     pnpm install --frozen-lockfile
 
-# Typecheck and lint the workspace, as the flake checks do.
-check: typecheck lint
+# Typecheck, lint and unit test the workspace, as the flake checks do.
+check: typecheck lint test
 
 # Typecheck every workspace package.
 typecheck: install
@@ -20,6 +20,17 @@ typecheck: install
 # Lint the workspace with ESLint.
 lint: install
     pnpm -w run lint
+
+# Run the unit tests of every workspace package that has them.
+test: install
+    pnpm -w run test
+
+# Run the Playwright tests against a debug coordinator and a fresh web build,
+# on the browsers from nixpkgs that the devShell names.
+e2e *args: install
+    cargo build -p angelia-coordinator
+    pnpm -w run build
+    pnpm --dir web exec playwright test {{ args }}
 
 # Build every workspace package that has a build script.
 build: install

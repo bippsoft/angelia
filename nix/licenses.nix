@@ -41,6 +41,13 @@
           name = "caniuse-lite";
           allow = [ "CC-BY-4.0" ];
         }
+        # A dependency of `@tanstack/react-router` that only its server-side
+        # rendering entry imports. The web client renders in the browser, so
+        # the bundle never holds it, under ADR 0002 and ADR 0046.
+        {
+          name = "isbot";
+          allow = [ "Unlicense" ];
+        }
       ];
 
       jsPolicy = pkgs.writeText "js-license-policy.json" (

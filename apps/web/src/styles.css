@@ -1,0 +1,194 @@
+/*
+ * The shell's own styles until the token themes of #52 replace them. The
+ * values sit in custom properties, so a theme can override them in one place.
+ */
+:root {
+  --bg: #101214;
+  --panel: #171a1d;
+  --fg: #d8dee4;
+  --muted: #8a949e;
+  --accent: #7cc4fa;
+  --ok: #6cc644;
+  --warn: #e3b341;
+  --bad: #f47067;
+  --line: #2d333b;
+  --font: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace;
+
+  color-scheme: dark;
+  font-family: var(--font);
+  font-size: 14px;
+  line-height: 1.5;
+  background: var(--bg);
+  color: var(--fg);
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+}
+
+h1,
+h2 {
+  font-size: 1rem;
+  margin: 0 0 0.75rem;
+}
+
+a,
+.link {
+  color: var(--accent);
+}
+
+button {
+  font: inherit;
+  color: var(--bg);
+  background: var(--accent);
+  border: 0;
+  padding: 0.35rem 0.9rem;
+  cursor: pointer;
+}
+
+button:disabled {
+  opacity: 0.6;
+  cursor: progress;
+}
+
+button.link {
+  background: none;
+  padding: 0 0.25rem;
+  text-decoration: underline;
+}
+
+input {
+  font: inherit;
+  color: var(--fg);
+  background: var(--bg);
+  border: 1px solid var(--line);
+  padding: 0.35rem 0.5rem;
+  width: 100%;
+}
+
+input:focus,
+button:focus-visible {
+  outline: 1px solid var(--accent);
+  outline-offset: 1px;
+}
+
+label {
+  display: grid;
+  gap: 0.25rem;
+  color: var(--muted);
+}
+
+form {
+  display: grid;
+  gap: 0.75rem;
+}
+
+code {
+  color: var(--accent);
+}
+
+.brand {
+  color: var(--accent);
+  font-weight: bold;
+}
+
+.card {
+  max-width: 28rem;
+  margin: 10vh auto;
+  padding: 1.5rem;
+  background: var(--panel);
+  border: 1px solid var(--line);
+}
+
+.error {
+  color: var(--bad);
+  margin: 0;
+}
+
+.notice {
+  color: var(--warn);
+}
+
+.hint {
+  color: var(--muted);
+  margin: 0;
+}
+
+.banner {
+  padding: 0.4rem 1rem;
+  border-bottom: 1px solid var(--line);
+}
+
+.problems {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.shell {
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+}
+
+.shell-header {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+  padding: 0.4rem 1rem;
+  background: var(--panel);
+  border-bottom: 1px solid var(--line);
+}
+
+.shell-main {
+  flex: 1;
+  padding: 1rem;
+}
+
+.spacer {
+  flex: 1;
+}
+
+.user {
+  color: var(--muted);
+}
+
+.connection {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  color: var(--muted);
+}
+
+.connection .dot {
+  width: 0.55rem;
+  height: 0.55rem;
+  border-radius: 50%;
+  background: var(--warn);
+}
+
+.connection[data-state="open"] .dot {
+  background: var(--ok);
+}
+
+.connection[data-state="closed"] .dot {
+  background: var(--bad);
+}
+
+.home dl {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 0.25rem 1rem;
+}
+
+.home dt {
+  color: var(--muted);
+}
+
+.home dd {
+  margin: 0;
+}

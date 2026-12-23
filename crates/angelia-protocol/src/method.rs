@@ -1,0 +1,449 @@
+//! The JSON-RPC methods of a session.
+//!
+//! Each method is a marker type that names the method and its params and
+//! result types, so a sender and a receiver agree on both from one place.
+//! The method name is also `routing.kind` of the envelope under ADR 0008.
+//!
+//! | Method | Frame | Direction | Params | Result |
+//! | --- | --- | --- | --- | --- |
+//! | `thread/read` | request | client to daemon | [`ThreadReadParams`] | [`Thread`] |
+//! | `turn/start` | request | client to daemon | [`TurnStartParams`] | [`TurnStartResult`] |
+//! | `turn/interrupt` | request | client to daemon | [`TurnInterruptParams`] | `null` |
+//! | `turn/started` | notification | daemon to client | [`TurnNotification`] | |
+//! | `turn/completed` | notification | daemon to client | [`TurnNotification`] | |
+//! | `item/started` | notification | daemon to client | [`ItemNotification`] | |
+//! | `item/updated` | notification | daemon to client | [`ItemNotification`] | |
+//! | `item/delta` | notification | daemon to client | [`ItemDeltaParams`] | |
+//! | `approval/request` | request | daemon to client | [`ApprovalParams`] | [`ApprovalResponse`] |
+//! | `ask/request` | request | daemon to client | [`AskParams`] | [`AskResponse`] |
+
+use schemars::JsonSchema;
+use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
+
+use crate::approval::{ApprovalParams, ApprovalResponse};
+use crate::ask::{AskParams, AskResponse};
+use crate::session::{Item, ItemId, Thread, Turn, TurnId};
+use crate::{Id, Notification, Params, Request};
+
+/// A method called with a request, which expects a response.
+pub trait RequestMethod {
+    /// The method name, which is also the routing kind.
+    const NAME: &'static str;
+    /// The `params` member of the request.
+    type Params: Serialize + DeserializeOwned + JsonSchema;
+    /// The `result` member of a successful response.
+    type Result: Serialize + DeserializeOwned + JsonSchema;
+
+    /// Builds the request frame for this method.
+    fn request(id: impl Into<Id>, params: &Self::Params) -> Result<Request, serde_json::Error> {
+        Ok(Request::new(id, Self::NAME, Some(named(params)?)))
+    }
+}
+
+/// A method called with a notification, which expects no response.
+pub trait NotificationMethod {
+    /// The method name, which is also the routing kind.
+    const NAME: &'static str;
+    /// The `params` member of the notification.
+    type Params: Serialize + DeserializeOwned + JsonSchema;
+
+    /// Builds the notification frame for this method.
+    fn notification(params: &Self::Params) -> Result<Notification, serde_json::Error> {
+        Ok(Notification::new(Self::NAME, Some(named(params)?)))
+    }
+}
+
+/// Serializes params as the named params JSON-RPC 2.0 allows. Every params
+/// type in this module is a struct, so the error branch only fires for a
+/// type that serializes as something other than an object.
+fn named<P: Serialize>(params: &P) -> Result<Params, serde_json::Error> {
+    match serde_json::to_value(params)? {
+        serde_json::Value::Object(params) => Ok(Params::Object(params)),
+        _ => Err(serde::ser::Error::custom(
+            "params must serialize as an object",
+        )),
+    }
+}
+
+/// Declares a marker type for a method.
+macro_rules! method {
+    ($(#[$doc:meta])* $name:ident = $method:literal, request $params:ty => $result:ty) => {
+        $(#[$doc])*
+        #[derive(Clone, Copy, Debug)]
+        pub struct $name;
+
+        impl RequestMethod for $name {
+            const NAME: &'static str = $method;
+            type Params = $params;
+            type Result = $result;
+        }
+    };
+    ($(#[$doc:meta])* $name:ident = $method:literal, notification $params:ty) => {
+        $(#[$doc])*
+        #[derive(Clone, Copy, Debug)]
+        pub struct $name;
+
+        impl NotificationMethod for $name {
+            const NAME: &'static str = $method;
+            type Params = $params;
+        }
+    };
+}
+
+method! {
+    /// Reads the whole thread, as a client does when it joins or reconnects.
+    ThreadRead = "thread/read", request ThreadReadParams => Thread
+}
+
+method! {
+    /// Sends a prompt, which starts a turn.
+    TurnStart = "turn/start", request TurnStartParams => TurnStartResult
+}
+
+method! {
+    /// Asks the agent to stop the running turn. The result is `null` once
+    /// the daemon has passed the interrupt to the agent, and `turn/completed`
+    /// follows.
+    TurnInterrupt = "turn/interrupt", request TurnInterruptParams => ()
+}
+
+method! {
+    /// Reports that a turn started.
+    TurnStarted = "turn/started", notification TurnNotification
+}
+
+method! {
+    /// Reports that a turn ended, with its final status and usage.
+    TurnCompleted = "turn/completed", notification TurnNotification
+}
+
+method! {
+    /// Reports a new item.
+    ItemStarted = "item/started", notification ItemNotification
+}
+
+method! {
+    /// Replaces an item with its new state. A terminal status ends the item.
+    ItemUpdated = "item/updated", notification ItemNotification
+}
+
+method! {
+    /// Appends streamed text to an item.
+    ItemDelta = "item/delta", notification ItemDeltaParams
+}
+
+method! {
+    /// Asks the user to approve a tool call.
+    ApprovalRequest = "approval/request", request ApprovalParams => ApprovalResponse
+}
+
+method! {
+    /// Asks the user the agent's questions.
+    AskRequest = "ask/request", request AskParams => AskResponse
+}
+
+/// The params of `thread/read`. The thread is `routing.thread`.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct ThreadReadParams {}
+
+/// The params of `turn/start`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct TurnStartParams {
+    /// The prompt as Markdown.
+    pub text: String,
+}
+
+/// The result of `turn/start`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct TurnStartResult {
+    /// The turn the prompt started.
+    pub turn: TurnId,
+}
+
+/// The params of `turn/interrupt`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct TurnInterruptParams {
+    /// The turn to stop.
+    pub turn: TurnId,
+}
+
+/// The params of `turn/started` and `turn/completed`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct TurnNotification {
+    /// The turn, with `items` left empty.
+    pub turn: Turn,
+}
+
+/// The params of `item/started` and `item/updated`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct ItemNotification {
+    /// The turn the item belongs to.
+    pub turn: TurnId,
+    /// The item in full.
+    pub item: Item,
+}
+
+/// The params of `item/delta`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct ItemDeltaParams {
+    /// The turn the item belongs to.
+    pub turn: TurnId,
+    /// The item that grows.
+    pub item: ItemId,
+    /// Text to append. It extends `text` of a message or thinking item and
+    /// `output` of a tool call.
+    pub text: String,
+}
+
+#[cfg(test)]
+mod tests {
+    use schemars::SchemaGenerator;
+    use serde_json::{Map, Value, json};
+
+    use super::*;
+    use crate::{Envelope, Message, Routing};
+
+    fn routing(kind: &str) -> Routing {
+        Routing {
+            tenant: "acme".into(),
+            daemon: Some("devbox-1".into()),
+            thread: Some("th-01".into()),
+            kind: kind.into(),
+        }
+    }
+
+    /// Sends a request through an envelope whose kind is the method name, as
+    /// ADR 0008 requires, and decodes its params back.
+    fn request_round_trip<M: RequestMethod>(params: &M::Params) -> M::Params {
+        let frame = Message::Request(M::request(1, params).unwrap());
+        let text =
+            serde_json::to_string(&Envelope::new(routing(M::NAME), &frame).unwrap()).unwrap();
+        let Message::Request(request) = Envelope::from_json(&text).unwrap().frame().unwrap() else {
+            panic!("{} did not decode as a request", M::NAME);
+        };
+        assert_eq!(request.method, M::NAME);
+        serde_json::from_value(serde_json::to_value(request.params).unwrap()).unwrap()
+    }
+
+    fn notification_round_trip<M: NotificationMethod>(params: &M::Params) -> M::Params {
+        let frame = Message::Notification(M::notification(params).unwrap());
+        let text =
+            serde_json::to_string(&Envelope::new(routing(M::NAME), &frame).unwrap()).unwrap();
+        let Message::Notification(notification) =
+            Envelope::from_json(&text).unwrap().frame().unwrap()
+        else {
+            panic!("{} did not decode as a notification", M::NAME);
+        };
+        assert_eq!(notification.method, M::NAME);
+        serde_json::from_value(serde_json::to_value(notification.params).unwrap()).unwrap()
+    }
+
+    #[test]
+    fn method_names_are_stable() {
+        let names = [
+            ThreadRead::NAME,
+            TurnStart::NAME,
+            TurnInterrupt::NAME,
+            TurnStarted::NAME,
+            TurnCompleted::NAME,
+            ItemStarted::NAME,
+            ItemUpdated::NAME,
+            ItemDelta::NAME,
+            ApprovalRequest::NAME,
+            AskRequest::NAME,
+        ];
+        assert_eq!(
+            names,
+            [
+                "thread/read",
+                "turn/start",
+                "turn/interrupt",
+                "turn/started",
+                "turn/completed",
+                "item/started",
+                "item/updated",
+                "item/delta",
+                "approval/request",
+                "ask/request",
+            ]
+        );
+    }
+
+    #[test]
+    fn every_method_travels_under_its_own_kind() {
+        use crate::approval::{ApprovalPrompt, ApprovalScope};
+        use crate::session::{ItemContent, ItemStatus, TurnStatus};
+
+        let turn = TurnId::from("tu-1");
+        assert_eq!(
+            request_round_trip::<ThreadRead>(&ThreadReadParams {}),
+            ThreadReadParams {}
+        );
+        let start = TurnStartParams {
+            text: "fix the build".into(),
+        };
+        assert_eq!(request_round_trip::<TurnStart>(&start), start);
+        let interrupt = TurnInterruptParams { turn: turn.clone() };
+        assert_eq!(request_round_trip::<TurnInterrupt>(&interrupt), interrupt);
+        let approval = ApprovalParams {
+            turn: turn.clone(),
+            item: "it-2".into(),
+            prompt: ApprovalPrompt {
+                call: "it-1".into(),
+                tool: "Bash".into(),
+                title: "ls".into(),
+                reason: None,
+                options: Vec::new(),
+                scopes: vec![ApprovalScope::Once],
+            },
+        };
+        assert_eq!(request_round_trip::<ApprovalRequest>(&approval), approval);
+        let ask = AskParams {
+            turn: turn.clone(),
+            item: "it-3".into(),
+            questions: Vec::new(),
+        };
+        assert_eq!(request_round_trip::<AskRequest>(&ask), ask);
+
+        let started = TurnNotification {
+            turn: Turn {
+                id: turn.clone(),
+                status: TurnStatus::InProgress,
+                model: None,
+                usage: None,
+                error: None,
+                items: Vec::new(),
+            },
+        };
+        assert_eq!(notification_round_trip::<TurnStarted>(&started), started);
+        assert_eq!(notification_round_trip::<TurnCompleted>(&started), started);
+        let item = ItemNotification {
+            turn: turn.clone(),
+            item: Item {
+                id: "it-1".into(),
+                status: ItemStatus::InProgress,
+                content: ItemContent::AgentMessage { text: "Hel".into() },
+            },
+        };
+        assert_eq!(notification_round_trip::<ItemStarted>(&item), item);
+        assert_eq!(notification_round_trip::<ItemUpdated>(&item), item);
+        let delta = ItemDeltaParams {
+            turn,
+            item: "it-1".into(),
+            text: "lo".into(),
+        };
+        assert_eq!(notification_round_trip::<ItemDelta>(&delta), delta);
+    }
+
+    /// One line per schema definition naming its members, so a renamed type,
+    /// member, tag or value changes the list.
+    fn shape(defs: &Map<String, Value>) -> Vec<String> {
+        fn reference(schema: &Value) -> Option<&str> {
+            schema["$ref"].as_str()?.strip_prefix("#/$defs/")
+        }
+        fn members(schema: &Value, skip: &str) -> String {
+            let required = schema["required"].as_array().cloned().unwrap_or_default();
+            let mut members: Vec<String> = schema["properties"]
+                .as_object()
+                .map(|properties| {
+                    properties
+                        .keys()
+                        .filter(|key| *key != skip)
+                        .map(|key| {
+                            let optional = !required.contains(&json!(key));
+                            format!("{key}{}", if optional { "?" } else { "" })
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+            members.extend(reference(schema).map(|name| format!("..{name}")));
+            format!("{{{}}}", members.join(", "))
+        }
+        fn describe(schema: &Value) -> String {
+            if let Some(variants) = schema["oneOf"].as_array() {
+                let variants: Vec<String> = variants
+                    .iter()
+                    .map(
+                        |variant| match variant["properties"]["type"]["const"].as_str() {
+                            Some(tag) => format!("{tag} {}", members(variant, "type")),
+                            None => variant["const"].as_str().unwrap_or("?").to_owned(),
+                        },
+                    )
+                    .collect();
+                variants.join(" | ")
+            } else if let Some(values) = schema["enum"].as_array() {
+                let values: Vec<&str> = values.iter().filter_map(Value::as_str).collect();
+                values.join(" | ")
+            } else if schema.get("properties").is_some() {
+                members(schema, "")
+            } else {
+                schema["type"].as_str().unwrap_or("?").to_owned()
+            }
+        }
+        defs.iter()
+            .map(|(name, schema)| format!("{name} = {}", describe(schema)))
+            .collect()
+    }
+
+    #[test]
+    fn schema_shape_is_stable() {
+        let mut generator = SchemaGenerator::default();
+        generator.subschema_for::<ThreadReadParams>();
+        generator.subschema_for::<Thread>();
+        generator.subschema_for::<TurnStartParams>();
+        generator.subschema_for::<TurnStartResult>();
+        generator.subschema_for::<TurnInterruptParams>();
+        generator.subschema_for::<TurnNotification>();
+        generator.subschema_for::<ItemNotification>();
+        generator.subschema_for::<ItemDeltaParams>();
+        generator.subschema_for::<ApprovalParams>();
+        generator.subschema_for::<ApprovalResponse>();
+        generator.subschema_for::<AskParams>();
+        generator.subschema_for::<AskResponse>();
+        let expected = [
+            "Answer = {choices?, question, text?}",
+            "Approval = {decision?, prompt}",
+            "ApprovalDecision = {option, rule?, scope}",
+            "ApprovalOption = {id, kind, label}",
+            "ApprovalOptionKind = allow_once | allow_always | reject_once | reject_always",
+            "ApprovalParams = {item, prompt, turn}",
+            "ApprovalPrompt = {call, options, reason?, scopes, title, tool}",
+            "ApprovalResponse = {option, scope}",
+            "ApprovalScope = once {} | task {target} | repository {target}",
+            "AskForm = {answers?, questions}",
+            "AskParams = {item, questions, turn}",
+            "AskResponse = {answers}",
+            "Choice = {description?, id, label}",
+            "Diff = {changes, output?}",
+            "FileChange = {change, diff, new_path?, path}",
+            "FileChangeKind = add | delete | update",
+            "Item = {content, id, status}",
+            "ItemContent = user_message {text} | agent_message {text} | thinking {text} | tool_call {..ToolCall} | diff {..Diff} | todo_list {..TodoList} | approval {..Approval} | ask_form {..AskForm}",
+            "ItemDeltaParams = {item, text, turn}",
+            "ItemId = string",
+            "ItemNotification = {item, turn}",
+            "ItemStatus = pending | in_progress | completed | failed",
+            "Question = {choices?, free_text?, header?, id, multiple?, recommended?, text}",
+            "RuleId = string",
+            "RuleTarget = call {input, tool} | file {path, tool} | directory {path, tool}",
+            "Thread = {id, model?, turns?}",
+            "ThreadId = string",
+            "ThreadReadParams = object",
+            "TodoEntry = {active_text?, phase?, status, text}",
+            "TodoList = {entries, explanation?}",
+            "TodoStatus = pending | in_progress | completed",
+            "ToolCall = {exit_code?, input, kind, name, output?, title}",
+            "ToolKind = read | edit | delete | move | search | execute | think | fetch | other",
+            "Turn = {error?, id, items?, model?, status, usage?}",
+            "TurnId = string",
+            "TurnInterruptParams = {turn}",
+            "TurnNotification = {turn}",
+            "TurnStartParams = {text}",
+            "TurnStartResult = {turn}",
+            "TurnStatus = in_progress | completed | interrupted | failed",
+            "Usage = {cached_input_tokens?, context_tokens?, context_window?, cost_usd?, input_tokens, output_tokens}",
+        ];
+        assert_eq!(shape(generator.definitions()), expected);
+    }
+}

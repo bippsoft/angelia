@@ -60,14 +60,36 @@
 //!
 //! [ADR 0008]: https://github.com/bippsoft/angelia/blob/main/docs/adr/0008-wire-protocol.md
 //!
+//! # Sessions
+//!
+//! Inside the frames, a session follows the Thread, Turn and Item model of
+//! ADR 0008. [`session`] holds the model, [`approval`] the tool approvals the
+//! daemon requests under ADR 0019, [`ask`] the agent's questions, and
+//! [`method`] the JSON-RPC methods that carry them. The section "Sessions in
+//! v1" of [ADR 0008] records the rules these modules follow.
+//!
+//! - **Unknown members.** Params and results ignore members they do not
+//!   know, as the envelope does, so a later v1 build can add an optional
+//!   member.
+//! - **Closed values.** An unknown status, scope or option kind fails to
+//!   decode. Two values are open. An unknown item kind decodes as
+//!   [`session::ItemContent::Unsupported`], and an unknown tool kind as
+//!   [`session::ToolKind::Other`].
+//! - **Approvals.** A request lists every scope the daemon accepts, and the
+//!   response echoes one of them unchanged.
+//!
 //! # Schemas
 //!
 //! Every public type implements [`schemars::JsonSchema`] for the code
 //! generation in #18. [`Payload`] has the schema of any JSON value, which
 //! #18 may narrow to the frame schema while payloads stay plaintext.
 
+pub mod approval;
+pub mod ask;
 mod envelope;
 pub mod jsonrpc;
+pub mod method;
+pub mod session;
 
 pub use envelope::{DaemonId, Envelope, Payload, ProtocolVersion, Routing, TenantId, ThreadId};
 pub use jsonrpc::{

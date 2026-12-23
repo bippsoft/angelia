@@ -19,6 +19,7 @@ use secrecy::{SecretSlice, SecretString};
 use serde::{Deserialize, Deserializer};
 use url::Url;
 
+use crate::passkey::RelyingParty;
 use crate::secret::{self, REDACTED, Resolved, SecretError, SecretLoader, SecretSpec};
 use crate::server::client_address::{InvalidProxy, TrustedProxies};
 
@@ -93,10 +94,22 @@ pub struct Settings {
     /// address is believed. An environment variable gives them comma-separated.
     #[serde(deserialize_with = "list_or_commas")]
     pub trusted_proxies: Vec<String>,
+    pub webauthn: WebauthnSettings,
     pub database: DatabaseSettings,
     pub tls: TlsSettings,
     pub otlp: OtlpSettings,
     pub log: LogSettings,
+}
+
+/// The WebAuthn relying party of ADR 0050. Passkeys are off while `rpId` is unset.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields, default)]
+pub struct WebauthnSettings {
+    pub rp_id: Option<String>,
+    /// The origins the web client is served from. An environment variable
+    /// gives them comma-separated.
+    #[serde(deserialize_with = "list_or_commas")]
+    pub origins: Vec<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
@@ -163,6 +176,8 @@ pub struct Config {
     /// Reverse proxies whose forwarded client address is believed. None by default.
     pub trusted_proxies: TrustedProxies,
     pub web_dir: Option<PathBuf>,
+    /// The relying party for passkeys, or `None` when passkeys are off.
+    pub webauthn: Option<RelyingParty>,
     pub database: Database,
     pub tls: Option<Tls>,
     pub bootstrap_token: Option<Resolved<SecretString>>,
@@ -181,6 +196,82 @@ pub enum Database {
         url: Url,
         password: Option<Resolved<SecretString>>,
     },
+}
+
+impl RelyingParty {
+    /// Checks the settings. Without `origins`, the one origin is `https://`
+    /// followed by the id.
+    pub fn parse(id: &str, origins: &[String]) -> Result<Self, ConfigError> {
+        if !is_relying_party_id(id) {
+            return Err(ConfigError::InvalidRpId);
+        }
+        let origins = if origins.is_empty() {
+            vec![format!("https://{id}")]
+        } else {
+            origins
+                .iter()
+                .map(|origin| parse_origin(id, origin))
+                .collect::<Result<_, _>>()?
+        };
+        Ok(Self {
+            id: id.to_owned(),
+            origins,
+        })
+    }
+}
+
+/// Whether `id` is a lower-case domain name, which a relying party id has to
+/// be. An IP address is refused, since browsers refuse one as an id.
+fn is_relying_party_id(id: &str) -> bool {
+    let labels: Vec<&str> = id.split('.').collect();
+    id.len() <= 253
+        && id.parse::<std::net::IpAddr>().is_err()
+        && labels
+            .last()
+            .is_some_and(|tld| tld.bytes().any(|b| b.is_ascii_lowercase()))
+        && labels.iter().all(|label| {
+            (1..=63).contains(&label.len())
+                && !label.starts_with('-')
+                && !label.ends_with('-')
+                && label
+                    .bytes()
+                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+        })
+}
+
+/// An origin from `webauthn.origins` in its serialized form. Its host has to
+/// be the relying party id or a subdomain of it, and it has to be `https`
+/// unless the host is `localhost` or under it, which browsers treat as secure.
+fn parse_origin(id: &str, origin: &str) -> Result<String, ConfigError> {
+    let invalid = |reason| ConfigError::InvalidOrigin {
+        origin: origin.to_owned(),
+        reason,
+    };
+    let url = Url::parse(origin).map_err(|_| invalid("it is not a URL"))?;
+    let host = match url.host() {
+        Some(url::Host::Domain(host)) => host.to_owned(),
+        _ => return Err(invalid("its host is not a domain name")),
+    };
+    let local = host == "localhost" || host.ends_with(".localhost");
+    match url.scheme() {
+        "https" => {}
+        "http" if local => {}
+        _ => return Err(invalid("it must use `https`, or `http` for `localhost`")),
+    }
+    if !(host == id || host.ends_with(&format!(".{id}"))) {
+        return Err(invalid("its host is neither `webauthn.rpId` nor under it"));
+    }
+    if !url.username().is_empty()
+        || url.password().is_some()
+        || url.path() != "/"
+        || url.query().is_some()
+        || url.fragment().is_some()
+    {
+        return Err(invalid(
+            "it must be a scheme, a host and an optional port only",
+        ));
+    }
+    Ok(url.origin().ascii_serialization())
 }
 
 #[derive(Debug)]
@@ -215,6 +306,20 @@ pub enum ConfigError {
 
     #[error(transparent)]
     TrustedProxy(#[from] InvalidProxy),
+
+    #[error(
+        "`webauthn.rpId` must be a lower-case domain name such as `angelia.example.com`, without a scheme or a port. Browsers refuse an IP address"
+    )]
+    InvalidRpId,
+
+    #[error("`webauthn.origins` holds `{origin}`, but {reason}")]
+    InvalidOrigin {
+        origin: String,
+        reason: &'static str,
+    },
+
+    #[error("`webauthn.origins` is set but `webauthn.rpId` is unset, so passkeys would stay off")]
+    OriginsWithoutRpId,
 
     #[error("environment variable `{name}` is not valid UTF-8")]
     EnvNotUnicode { name: String },
@@ -296,6 +401,12 @@ impl Config {
 
         let trusted_proxies = TrustedProxies::parse(&settings.trusted_proxies)?;
 
+        let webauthn = match &settings.webauthn.rp_id {
+            Some(id) => Some(RelyingParty::parse(id, &settings.webauthn.origins)?),
+            None if settings.webauthn.origins.is_empty() => None,
+            None => return Err(ConfigError::OriginsWithoutRpId),
+        };
+
         let loader = SecretLoader::new(env.path("CREDENTIALS_DIRECTORY"));
 
         let database = match settings.database.url {
@@ -366,6 +477,7 @@ impl Config {
             listen_address,
             trusted_proxies,
             web_dir,
+            webauthn,
             database,
             tls,
             bootstrap_token,
@@ -394,6 +506,13 @@ impl Config {
                     .map_or_else(|| "unset".to_owned(), |dir| dir.display().to_string()),
             ),
         ];
+        match &self.webauthn {
+            Some(rp) => {
+                entries.push(("webauthn.rpId", rp.id.clone()));
+                entries.push(("webauthn.origins", rp.origins.join(", ")));
+            }
+            None => entries.push(("webauthn", "off, since `webauthn.rpId` is unset".to_owned())),
+        }
         match &self.database {
             Database::Sqlite { path } => {
                 entries.push(("database", format!("sqlite at {}", path.display())));
@@ -615,6 +734,7 @@ mod tests {
         assert!(config.otlp_endpoint.is_none());
         assert!(config.web_dir.is_none());
         assert!(config.trusted_proxies.is_empty());
+        assert_eq!(config.webauthn, None);
         assert_eq!(config.log.filter, DEFAULT_LOG_FILTER);
         assert_eq!(config.log.format, LogFormat::Text);
     }
@@ -672,6 +792,97 @@ mod tests {
 
         let from_file = load(r#"webDir = "/srv/web""#, &wrapper).unwrap();
         assert_eq!(from_file.web_dir.as_deref(), Some(Path::new("/srv/web")));
+    }
+
+    #[test]
+    fn webauthn_names_a_relying_party_and_its_origins() {
+        let default_origin = load(
+            r#"
+            [webauthn]
+            rpId = "angelia.example.com"
+            "#,
+            &[],
+        )
+        .unwrap();
+        assert_eq!(
+            default_origin.webauthn,
+            Some(RelyingParty {
+                id: "angelia.example.com".to_owned(),
+                origins: vec!["https://angelia.example.com".to_owned()],
+            })
+        );
+
+        let from_env = load(
+            "",
+            &[
+                ("ANGELIA_COORDINATOR_WEBAUTHN__RP_ID", "example.com"),
+                (
+                    "ANGELIA_COORDINATOR_WEBAUTHN__ORIGINS",
+                    "https://angelia.example.com:8470/, https://example.com:443",
+                ),
+            ],
+        )
+        .unwrap();
+        let rp = from_env.webauthn.as_ref().unwrap();
+        assert_eq!(
+            rp.origins,
+            ["https://angelia.example.com:8470", "https://example.com"]
+        );
+        assert!(
+            from_env
+                .effective_entries()
+                .contains(&("webauthn.rpId", "example.com".to_owned()))
+        );
+
+        let local = load(
+            r#"
+            [webauthn]
+            rpId = "localhost"
+            origins = ["http://localhost:8470"]
+            "#,
+            &[],
+        )
+        .unwrap();
+        assert_eq!(local.webauthn.unwrap().origins, ["http://localhost:8470"]);
+    }
+
+    #[test]
+    fn webauthn_refuses_ids_and_origins_a_browser_would_refuse() {
+        for id in [
+            "127.0.0.1",
+            "Example.com",
+            "https://example.com",
+            "example.com:8470",
+            "",
+            "a..b",
+            "-a.com",
+            "1.2",
+        ] {
+            let toml = format!("[webauthn]\nrpId = {id:?}\n");
+            assert!(
+                matches!(load(&toml, &[]), Err(ConfigError::InvalidRpId)),
+                "{id:?}"
+            );
+        }
+        for origin in [
+            "http://example.com",
+            "https://evil.com",
+            "https://notexample.com",
+            "https://example.com/path",
+            "https://user@example.com",
+            "https://192.0.2.1",
+            "example.com",
+        ] {
+            let toml = format!("[webauthn]\nrpId = \"example.com\"\norigins = [{origin:?}]\n");
+            assert!(
+                matches!(load(&toml, &[]), Err(ConfigError::InvalidOrigin { .. })),
+                "{origin}"
+            );
+        }
+        assert!(matches!(
+            load("[webauthn]\norigins = [\"https://example.com\"]\n", &[]),
+            Err(ConfigError::OriginsWithoutRpId)
+        ));
     }
 
     #[test]

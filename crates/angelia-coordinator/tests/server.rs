@@ -8,9 +8,11 @@ use std::time::{Duration, SystemTime};
 
 use angelia_coordinator::auth::{Accounts, SESSION_LIFETIME, StartBootstrap};
 use angelia_coordinator::config::Tls;
+use angelia_coordinator::passkey::Passkeys;
+use angelia_coordinator::passkey::RelyingParty;
 use angelia_coordinator::secret::{Resolved, SecretOrigin};
 use angelia_coordinator::server::client_address::TrustedProxies;
-use angelia_coordinator::server::limits::ADDRESS_BURST;
+use angelia_coordinator::server::limits::{ADDRESS_BURST, OPTIONS_BURST};
 use angelia_coordinator::server::{self, CLOSE_LOGGED_OUT, CLOSE_SESSION_EXPIRED, Server};
 use angelia_coordinator::storage::{SqliteStorage, Storage};
 use angelia_protocol::error_code;
@@ -86,6 +88,29 @@ async fn start(options: Options) -> Running {
 
 /// Starts a server that believes the forwarded headers of `trusted_proxies`.
 async fn start_behind(options: Options, trusted_proxies: TrustedProxies) -> Running {
+    start_with(options, trusted_proxies, None).await
+}
+
+/// Starts a server with the owner and passkeys for `localhost`.
+async fn start_with_passkeys() -> Running {
+    let relying_party =
+        RelyingParty::parse("localhost", &["http://localhost:8470".to_owned()]).unwrap();
+    start_with(
+        Options {
+            tls: false,
+            owner: true,
+        },
+        TrustedProxies::default(),
+        Some(relying_party),
+    )
+    .await
+}
+
+async fn start_with(
+    options: Options,
+    trusted_proxies: TrustedProxies,
+    relying_party: Option<RelyingParty>,
+) -> Running {
     angelia_tls::install_crypto_provider();
     let dir = TempDir::new();
     let storage: Arc<dyn Storage> = Arc::new(
@@ -138,6 +163,9 @@ async fn start_behind(options: Options, trusted_proxies: TrustedProxies) -> Runn
         acceptor,
         trusted_proxies,
     );
+    if let Some(relying_party) = relying_party {
+        server.enable_passkeys(Passkeys::new(Arc::clone(&storage), relying_party));
+    }
     let task = tokio::spawn(server.serve(listener, async {
         let _ = stopped.await;
     }));
@@ -589,7 +617,7 @@ async fn bootstrap_creates_the_owner_once_and_logs_in() {
     let status = server.http("GET", server::STATUS_PATH, &[], None).await;
     assert_eq!(
         status.json(),
-        json!({"protocol_version": 1, "tenant": "default", "owner_exists": false})
+        json!({"protocol_version": 1, "tenant": "default", "owner_exists": false, "passkeys": false})
     );
 
     let wrong = server
@@ -726,4 +754,251 @@ async fn shutdown_closes_connections_as_going_away() {
         .expect("the server stops")
         .unwrap();
     assert!(TcpStream::connect(server.address).await.is_err());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn passkeys_are_off_without_a_relying_party() {
+    let server = start(Options {
+        tls: false,
+        owner: true,
+    })
+    .await;
+    let status = server.http("GET", server::STATUS_PATH, &[], None).await;
+    assert_eq!(status.json()["passkeys"], false);
+    let token = server.token().await;
+    let bearer = format!("Bearer {token}");
+    for (method, path) in [
+        ("GET", server::passkey::PASSKEYS_PATH),
+        ("POST", server::passkey::LOGIN_OPTIONS_PATH),
+        ("POST", server::passkey::REGISTER_OPTIONS_PATH),
+        ("POST", server::passkey::REMOVE_PATH),
+    ] {
+        let answer = server
+            .http(method, path, &[("authorization", &bearer)], Some("{}"))
+            .await;
+        assert_eq!(answer.status, 404, "{path}: {}", answer.body);
+        assert_eq!(answer.json()["error"], "passkeys_disabled");
+    }
+    server.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn passkey_registration_needs_the_session_and_the_password_again() {
+    let server = start_with_passkeys().await;
+    let status = server.http("GET", server::STATUS_PATH, &[], None).await;
+    assert_eq!(status.json()["passkeys"], true);
+
+    let password = json!({"password": PASSWORD}).to_string();
+    let answer = server
+        .http(
+            "POST",
+            server::passkey::REGISTER_OPTIONS_PATH,
+            &[],
+            Some(&password),
+        )
+        .await;
+    assert_eq!(answer.status, 401, "{}", answer.body);
+
+    let token = server.token().await;
+    let bearer = format!("Bearer {token}");
+    let auth = [("authorization", bearer.as_str())];
+    let wrong = json!({"password": "wrong password, long enough"}).to_string();
+    let answer = server
+        .http(
+            "POST",
+            server::passkey::REGISTER_OPTIONS_PATH,
+            &auth,
+            Some(&wrong),
+        )
+        .await;
+    assert_eq!(answer.status, 403, "{}", answer.body);
+    assert_eq!(answer.json()["error"], "invalid_credentials");
+
+    let answer = server
+        .http(
+            "POST",
+            server::passkey::REGISTER_OPTIONS_PATH,
+            &auth,
+            Some(&password),
+        )
+        .await;
+    assert_eq!(answer.status, 200, "{}", answer.body);
+    let options = answer.json();
+    assert_eq!(options["rp"]["id"], "localhost");
+    assert_eq!(options["user"]["name"], "owner");
+    assert_eq!(
+        options["authenticatorSelection"]["userVerification"],
+        "required"
+    );
+    assert_eq!(answer.header("cache-control"), Some("no-store"));
+
+    // A response for a challenge the coordinator never issued is refused.
+    let client_data = json!({
+        "type": "webauthn.create",
+        "challenge": "AAAAAAAAAAAAAAAAAAAAAA",
+        "origin": "http://localhost:8470",
+    });
+    let response = json!({
+        "id": "AAAA",
+        "rawId": "AAAA",
+        "type": "public-key",
+        "response": {
+            "clientDataJSON": base64url(client_data.to_string().as_bytes()),
+            "attestationObject": "oA",
+        },
+    });
+    let answer = server
+        .http(
+            "POST",
+            server::passkey::REGISTER_PATH,
+            &auth,
+            Some(&response.to_string()),
+        )
+        .await;
+    assert_eq!(answer.status, 400, "{}", answer.body);
+    assert_eq!(answer.json()["error"], "unknown_challenge");
+
+    let answer = server
+        .http("GET", server::passkey::PASSKEYS_PATH, &auth, None)
+        .await;
+    assert_eq!(answer.status, 200, "{}", answer.body);
+    assert_eq!(answer.json(), json!({"passkeys": []}));
+    server.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn failed_passkey_logins_are_rate_limited_with_password_logins() {
+    let server = start_with_passkeys().await;
+    let answer = server
+        .http("POST", server::passkey::LOGIN_OPTIONS_PATH, &[], Some("{}"))
+        .await;
+    assert_eq!(answer.status, 200, "{}", answer.body);
+    let options = answer.json();
+    assert_eq!(options["rpId"], "localhost");
+    assert_eq!(options["allowCredentials"], json!([]));
+
+    let client_data = json!({
+        "type": "webauthn.get",
+        "challenge": options["challenge"],
+        "origin": "http://localhost:8470",
+    });
+    let forged = json!({
+        "id": "AAAA",
+        "rawId": "AAAA",
+        "type": "public-key",
+        "response": {
+            "clientDataJSON": base64url(client_data.to_string().as_bytes()),
+            "authenticatorData": "AAAA",
+            "signature": "AAAA",
+            "userHandle": null,
+        },
+    })
+    .to_string();
+    for _ in 0..ADDRESS_BURST {
+        let answer = server
+            .http(
+                "POST",
+                server::passkey::PASSKEY_LOGIN_PATH,
+                &[],
+                Some(&forged),
+            )
+            .await;
+        assert_eq!(answer.status, 401, "{}", answer.body);
+        assert_eq!(answer.json()["error"], "invalid_passkey");
+    }
+    for path in [
+        server::passkey::LOGIN_OPTIONS_PATH,
+        server::passkey::PASSKEY_LOGIN_PATH,
+    ] {
+        let answer = server.http("POST", path, &[], Some(&forged)).await;
+        assert_eq!(answer.status, 429, "{path}: {}", answer.body);
+        assert!(answer.header("retry-after").is_some());
+    }
+    let answer = server
+        .post(
+            server::LOGIN_PATH,
+            json!({"username": "owner", "password": PASSWORD}),
+        )
+        .await;
+    assert_eq!(answer.status, 429, "{}", answer.body);
+    server.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn login_options_have_their_own_limit_per_address() {
+    let server = start_with_passkeys().await;
+    for _ in 0..OPTIONS_BURST {
+        let answer = server
+            .http("POST", server::passkey::LOGIN_OPTIONS_PATH, &[], Some("{}"))
+            .await;
+        assert_eq!(answer.status, 200, "{}", answer.body);
+    }
+    let answer = server
+        .http("POST", server::passkey::LOGIN_OPTIONS_PATH, &[], Some("{}"))
+        .await;
+    assert_eq!(answer.status, 429, "{}", answer.body);
+    assert_eq!(answer.json()["error"], "rate_limited");
+    assert!(answer.header("retry-after").is_some());
+
+    // Password logins and registration options are not charged for them.
+    let token = server.token().await;
+    let bearer = format!("Bearer {token}");
+    let password = json!({"password": PASSWORD}).to_string();
+    let answer = server
+        .http(
+            "POST",
+            server::passkey::REGISTER_OPTIONS_PATH,
+            &[("authorization", &bearer)],
+            Some(&password),
+        )
+        .await;
+    assert_eq!(answer.status, 200, "{}", answer.body);
+    server.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn passkey_removal_needs_the_session_and_the_password_again() {
+    let server = start_with_passkeys().await;
+    let body = json!({"id": "AAAA", "password": PASSWORD}).to_string();
+    let answer = server
+        .http("POST", server::passkey::REMOVE_PATH, &[], Some(&body))
+        .await;
+    assert_eq!(answer.status, 401, "{}", answer.body);
+
+    let token = server.token().await;
+    let bearer = format!("Bearer {token}");
+    let auth = [("authorization", bearer.as_str())];
+    let wrong = json!({"id": "AAAA", "password": "wrong password, long enough"}).to_string();
+    let answer = server
+        .http("POST", server::passkey::REMOVE_PATH, &auth, Some(&wrong))
+        .await;
+    assert_eq!(answer.status, 403, "{}", answer.body);
+    assert_eq!(answer.json()["error"], "invalid_credentials");
+
+    for id in ["AAAA", "not base64url!"] {
+        let body = json!({"id": id, "password": PASSWORD}).to_string();
+        let answer = server
+            .http("POST", server::passkey::REMOVE_PATH, &auth, Some(&body))
+            .await;
+        assert_eq!(answer.status, 404, "{id}: {}", answer.body);
+        assert_eq!(answer.json()["error"], "unknown_passkey");
+    }
+
+    // Wrong passwords drain the login limits, as they do for a login.
+    for _ in 1..ADDRESS_BURST {
+        let answer = server
+            .http("POST", server::passkey::REMOVE_PATH, &auth, Some(&wrong))
+            .await;
+        assert_eq!(answer.status, 403, "{}", answer.body);
+    }
+    let answer = server
+        .http("POST", server::passkey::REMOVE_PATH, &auth, Some(&body))
+        .await;
+    assert_eq!(answer.status, 429, "{}", answer.body);
+    server.stop().await;
+}
+
+fn base64url(bytes: &[u8]) -> String {
+    use base64ct::{Base64UrlUnpadded, Encoding as _};
+    Base64UrlUnpadded::encode_string(bytes)
 }

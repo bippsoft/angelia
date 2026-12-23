@@ -1,7 +1,10 @@
-import { ApiError } from "@angelia/client";
+import { ApiError, PasskeyCancelled } from "@angelia/client";
 
 /** A sentence for the user from a failed login, setup or logout. */
 export function describeApiError(error: unknown): string {
+  if (error instanceof PasskeyCancelled) return error.message;
+  if (error instanceof DOMException)
+    return `The browser refused the passkey: ${error.message}`;
   if (!(error instanceof ApiError)) {
     return error instanceof Error ? error.message : String(error);
   }
@@ -10,6 +13,16 @@ export function describeApiError(error: unknown): string {
       return "The coordinator cannot be reached. Check that it is running.";
     case "invalid_credentials":
       return "The username or password is wrong.";
+    case "invalid_passkey":
+      return "The passkey was not accepted.";
+    case "passkey_exists":
+      return "This passkey is registered already.";
+    case "unknown_challenge":
+      return "The passkey prompt took too long. Try again.";
+    case "unknown_passkey":
+      return "This passkey is not registered any more.";
+    case "passkeys_disabled":
+      return "Passkeys are off on this coordinator.";
     case "invalid_bootstrap_token":
       return "The bootstrap token is wrong. Copy it from the coordinator's log or from its `bootstrapTokenFile`.";
     case "bootstrap_token_expired":

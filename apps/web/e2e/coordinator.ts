@@ -2,7 +2,9 @@
 // test, with its own state directory, port and bootstrap token.
 //
 // `ANGELIA_E2E_COORDINATOR` names the binary and `ANGELIA_E2E_WEB_DIR` the
-// web build. Without them the debug build in `target/` and `apps/web/dist`
+// web build. With passkeys the relying party is `localhost`, since a browser
+// refuses an IP address as a relying party id, so those tests load the page
+// from `localUrl`. Without them the debug build in `target/` and `apps/web/dist`
 // are used, which `just apps::e2e` builds first.
 import { type ChildProcess, spawn } from "node:child_process";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
@@ -31,22 +33,28 @@ async function freePort(): Promise<number> {
 
 export class Coordinator {
   readonly url: string;
+  /** The same coordinator by the name `localhost`, the passkey origin. */
+  readonly localUrl: string;
   readonly #dir: string;
   readonly #port: number;
+  readonly #passkeys: boolean;
   #child: ChildProcess | undefined;
   #exited: Promise<void> = Promise.resolve();
   #log = "";
 
-  private constructor(dir: string, port: number) {
+  private constructor(dir: string, port: number, passkeys: boolean) {
     this.#dir = dir;
     this.#port = port;
+    this.#passkeys = passkeys;
     this.url = `http://127.0.0.1:${port}`;
+    this.localUrl = `http://localhost:${port}`;
   }
 
-  static async create(): Promise<Coordinator> {
+  /** A coordinator, with passkeys for `localUrl` when `passkeys` is set. */
+  static async create({ passkeys = false } = {}): Promise<Coordinator> {
     const dir = await mkdtemp(join(tmpdir(), "angelia-e2e-"));
     await writeFile(join(dir, "bootstrap-token"), `${BOOTSTRAP_TOKEN}\n`);
-    return new Coordinator(dir, await freePort());
+    return new Coordinator(dir, await freePort(), passkeys);
   }
 
   /** Everything the coordinator wrote to its standard error. */
@@ -69,6 +77,12 @@ export class Coordinator {
           "bootstrap-token",
         ),
         ANGELIA_WEB_DIR: webDir,
+        ...(this.#passkeys
+          ? {
+              ANGELIA_COORDINATOR_WEBAUTHN__RP_ID: "localhost",
+              ANGELIA_COORDINATOR_WEBAUTHN__ORIGINS: this.localUrl,
+            }
+          : {}),
       },
       stdio: ["ignore", "pipe", "pipe"],
     });

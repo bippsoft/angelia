@@ -4,10 +4,14 @@ import { Coordinator, PASSWORD } from "./coordinator.ts";
 
 export { expect };
 
-export const test = base.extend<{ coordinator: Coordinator }>({
-  // eslint-disable-next-line no-empty-pattern
-  coordinator: async ({}, use, testInfo) => {
-    const coordinator = await Coordinator.create();
+export const test = base.extend<{
+  coordinator: Coordinator;
+  /** Whether the coordinator has passkeys, with `localhost` as the relying party. */
+  passkeys: boolean;
+}>({
+  passkeys: [false, { option: true }],
+  coordinator: async ({ passkeys }, use, testInfo) => {
+    const coordinator = await Coordinator.create({ passkeys });
     await coordinator.start();
     await use(coordinator);
     await coordinator.dispose();
@@ -21,8 +25,8 @@ export const test = base.extend<{ coordinator: Coordinator }>({
       );
     }
   },
-  baseURL: async ({ coordinator }, use) => {
-    await use(coordinator.url);
+  baseURL: async ({ coordinator, passkeys }, use) => {
+    await use(passkeys ? coordinator.localUrl : coordinator.url);
   },
 });
 
@@ -36,7 +40,7 @@ export async function logIn(page: Page): Promise<void> {
   await page.goto("/");
   await expect(page).toHaveURL(/\/login/);
   await page.getByLabel("Password").fill(PASSWORD);
-  await page.getByRole("button", { name: "Log in" }).click();
+  await page.getByRole("button", { name: "Log in", exact: true }).click();
   await expect(connection(page)).toHaveText("Connected");
 }
 

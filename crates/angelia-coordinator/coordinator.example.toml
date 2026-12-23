@@ -25,6 +25,15 @@ listenAddress = "127.0.0.1:8470"
 # webDir = "/srv/angelia-web"
 bootstrapTokenFile = "/run/secrets/angelia-bootstrap-token"
 
+[webauthn]
+# Passkeys are off unless `rpId` is set. The relying party id is a domain,
+# never an IP address, and every passkey is bound to it, so changing it later
+# leaves registered passkeys unusable. Each origin is the scheme, host and
+# port the browser shows, with a host equal to `rpId` or under it, over
+# `https`, or `http` for `localhost`. `origins` defaults to `https://<rpId>`.
+rpId = "angelia.example.com"
+origins = ["https://angelia.example.com:8470"]
+
 [database]
 # Leave `url` unset to use SQLite at `${stateDir}/coordinator.db`. The URL
 # names the host, the user and the database, since the coordinator reads no

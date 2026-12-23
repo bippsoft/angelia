@@ -218,7 +218,7 @@ pkgs.testers.runNixOSTest {
           assert status_of(f"{upgrade} -H 'Authorization: Bearer {bogus}' ${base}/api/v1/ws") == "401"
 
           status = json.loads(machine.succeed("curl -sS ${base}/api/v1/status"))
-          assert status == {"protocol_version": 1, "tenant": "default", "owner_exists": True}, status
+          assert status == {"protocol_version": 1, "tenant": "default", "owner_exists": True, "passkeys": False}, status
 
           login = json.loads(machine.succeed(
               "printf '%s' '{\"username\": \"owner\", \"password\": \"${password}\"}'"

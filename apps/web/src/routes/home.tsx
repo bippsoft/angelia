@@ -1,7 +1,11 @@
-import { useSession } from "../connection.ts";
+import { useQuery } from "@tanstack/react-query";
+
+import { statusQuery, useSession } from "../connection.ts";
+import { PasskeySection } from "./passkeys.tsx";
 
 export function Home() {
   const session = useSession();
+  const status = useQuery(statusQuery);
   if (session === undefined) return null;
   const expires = new Date(session.expires_at * 1000);
   return (
@@ -20,6 +24,7 @@ export function Home() {
           </time>
         </dd>
       </dl>
+      {status.data?.passkeys === true && <PasskeySection />}
     </section>
   );
 }

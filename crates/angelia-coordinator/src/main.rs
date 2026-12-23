@@ -11,6 +11,7 @@ use angelia_coordinator::auth::{
     Accounts, BOOTSTRAP_TOKEN_LIFETIME, DEFAULT_OWNER_SUBJECT, StartBootstrap,
 };
 use angelia_coordinator::config::{Config, Environment};
+use angelia_coordinator::passkey::Passkeys;
 use angelia_coordinator::secret::{SecretLoader, SecretSpec};
 use angelia_coordinator::server::web::WebDir;
 use angelia_coordinator::server::{self, BOOTSTRAP_PATH, Server};
@@ -215,7 +216,15 @@ async fn serve(config: &Config, storage: Arc<dyn Storage>, accounts: Accounts) -
         .local_addr()
         .map_or_else(|_| config.listen_address.to_string(), |a| a.to_string());
     tracing::info!(address, tls = tls.is_some(), "listening");
+    let passkeys = config
+        .webauthn
+        .clone()
+        .map(|relying_party| Passkeys::new(Arc::clone(&storage), relying_party));
     let server = Server::new(storage, accounts, tls, config.trusted_proxies.clone());
+    match passkeys {
+        Some(passkeys) => server.enable_passkeys(passkeys),
+        None => tracing::info!("passkeys are off, since `webauthn.rpId` is unset"),
+    }
     match web {
         Some(web) => server.serve_web(web),
         None => tracing::info!("no web build is configured, so only the API is served"),

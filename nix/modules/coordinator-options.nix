@@ -147,6 +147,22 @@ in
 
               webDir = nullable types.path "Directory of the web build. The package wrapper sets the bundled build.";
 
+              webauthn = {
+                rpId = nullable types.str ''
+                  WebAuthn relying party id for passkeys under ADR 0050, a
+                  lower-case domain such as `angelia.example.com` that the host
+                  of every origin in `webauthn.origins` equals or ends in.
+                  Passkeys are bound to it, so changing it leaves registered
+                  passkeys unusable. Passkeys are off while it is unset.
+                '';
+                origins = nullable (types.listOf types.str) ''
+                  Origins the web client is served from, such as
+                  `https://angelia.example.com:8470`, each `https` or `http` on
+                  `localhost`. The coordinator defaults to `https://` followed by
+                  `webauthn.rpId`.
+                '';
+              };
+
               bootstrapTokenFile = secretFile ''
                 File holding the bootstrap token for the local owner account, at
                 least 32 bytes long. Without it the coordinator generates a token

@@ -276,6 +276,18 @@ impl Accounts {
         password: &SecretString,
         now: SystemTime,
     ) -> Result<IssuedSession, AuthError> {
+        let user = self.check_password(subject, password).await?;
+        self.issue_session(user, now).await
+    }
+
+    /// The local user `subject` when `password` is theirs. A wrong password
+    /// and an unknown user both fail with [`AuthError::InvalidCredentials`]
+    /// after one Argon2id run.
+    pub async fn check_password(
+        &self,
+        subject: &str,
+        password: &SecretString,
+    ) -> Result<User, AuthError> {
         if password.expose_secret().len() > MAX_PASSWORD_BYTES {
             return Err(AuthError::InvalidCredentials);
         }
@@ -294,7 +306,16 @@ impl Accounts {
         if !verify_password(password, hash).await? {
             return Err(AuthError::InvalidCredentials);
         }
+        Ok(user)
+    }
 
+    /// Issues a session for `user`, whom the caller has authenticated with a
+    /// password or a passkey. Sessions that have expired are deleted.
+    pub async fn issue_session(
+        &self,
+        user: User,
+        now: SystemTime,
+    ) -> Result<IssuedSession, AuthError> {
         self.storage.delete_expired_sessions(now).await?;
         let token = generate_token(SESSION_TOKEN_PREFIX).map_err(AuthError::Random)?;
         let now = stored_time(now);

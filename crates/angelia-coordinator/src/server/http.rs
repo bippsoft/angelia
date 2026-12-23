@@ -22,9 +22,9 @@ use serde::{Deserialize, Serialize};
 use tokio::sync::OwnedSemaphorePermit;
 
 use super::limits::Refusal;
-use super::{Server, account_session, daemon, web, ws};
+use super::{Server, account_session, daemon, passkey, web, ws};
 use crate::auth::{AuthError, DEFAULT_OWNER_SUBJECT, IssuedSession};
-use crate::storage::TokenHash;
+use crate::storage::{TokenHash, User};
 use crate::tenant;
 
 pub type Body = Full<Bytes>;
@@ -56,6 +56,7 @@ pub(super) async fn route(
         (&Method::POST, LOGOUT_PATH) => logout(server, request).await,
         (&Method::GET, WEBSOCKET_PATH) => ws::upgrade(server, request, permit).await,
         (_, path) if daemon::handles(path) => daemon::route(server, request, permit).await,
+        (_, path) if passkey::handles(path) => passkey::route(server, request, peer).await,
         (_, STATUS_PATH | WEBSOCKET_PATH) => method_not_allowed("GET"),
         (_, BOOTSTRAP_PATH | LOGIN_PATH | LOGOUT_PATH) => method_not_allowed("POST"),
         (&Method::GET | &Method::HEAD, _) if web::serves(path) => {
@@ -70,6 +71,8 @@ struct Status {
     protocol_version: u64,
     tenant: &'static str,
     owner_exists: bool,
+    /// Whether passkeys are on, which `webauthn.rpId` decides under ADR 0050.
+    passkeys: bool,
 }
 
 /// `GET /api/v1/status`, which tells a client whether to offer first-run setup.
@@ -81,6 +84,7 @@ async fn status(server: &Server) -> Response<Body> {
                 protocol_version: angelia_protocol::ProtocolVersion::CURRENT.number(),
                 tenant: tenant::SINGLE_TENANT,
                 owner_exists,
+                passkeys: server.passkeys.get().is_some(),
             },
         ),
         Err(error) => internal(&error),
@@ -238,7 +242,7 @@ async fn logout(server: &Server, request: Request<Incoming>) -> Response<Body> {
     response
 }
 
-fn logged_in(server: &Server, issued: &IssuedSession) -> Response<Body> {
+pub(super) fn logged_in(server: &Server, issued: &IssuedSession) -> Response<Body> {
     let token = issued.token.expose_secret();
     let mut response = json(
         StatusCode::OK,
@@ -299,6 +303,30 @@ pub(super) fn credential(headers: &HeaderMap) -> Option<Presented> {
         })
 }
 
+/// The user whose valid session a request presents, from `Authorization:
+/// Bearer` or from the cookie on a request from the coordinator's own origin.
+pub(super) async fn session_user(
+    server: &Server,
+    request: &Request<Incoming>,
+) -> Result<User, Response<Body>> {
+    let headers = request.headers();
+    let Some(presented) = credential(headers) else {
+        return Err(unauthorized());
+    };
+    if presented.from_cookie && !same_origin(headers) {
+        return Err(cross_origin());
+    }
+    match server
+        .accounts
+        .session(presented.token.expose_secret(), SystemTime::now())
+        .await
+    {
+        Ok(Some(session)) => Ok(session.user),
+        Ok(None) => Err(unauthorized()),
+        Err(error) => Err(internal(&error)),
+    }
+}
+
 /// Whether a browser request comes from a page the coordinator served. A
 /// request without `Origin` does not come from a browser page. Without this
 /// check a page on another site could open a WebSocket with the cookie.
@@ -354,7 +382,7 @@ pub(super) async fn read_json<T: DeserializeOwned>(
         .map_err(|failure| error(StatusCode::BAD_REQUEST, "invalid_request", failure))
 }
 
-fn refused(refusal: Refusal, client: IpAddr) -> Response<Body> {
+pub(super) fn refused(refusal: Refusal, client: IpAddr) -> Response<Body> {
     let (mut response, retry_after) = match refusal {
         Refusal::RateLimited { retry_after } => {
             tracing::warn!(

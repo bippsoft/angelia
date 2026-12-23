@@ -14,6 +14,7 @@
 //! | `POST` | `/api/v1/login` | Logs in with a username and password |
 //! | `POST` | `/api/v1/logout` | Ends the presented session |
 //! | `GET` | `/api/v1/ws` | Upgrades to WebSocket for a valid session |
+//! | `GET`, `POST` | `/api/v1/passkeys/...` | Passkey registration and login, in [`passkey`] |
 //! | `GET`, `HEAD` | any path outside `/api/` | The web client from `ANGELIA_WEB_DIR`, in [`web`] |
 
 use std::convert::Infallible;
@@ -32,6 +33,7 @@ use tokio::sync::{OwnedSemaphorePermit, Semaphore, broadcast, watch};
 use tokio_rustls::TlsAcceptor;
 
 use crate::auth::Accounts;
+use crate::passkey::Passkeys;
 use crate::storage::{DaemonId, Storage, TokenHash, User};
 use crate::tenant;
 
@@ -40,6 +42,7 @@ pub mod connections;
 pub mod daemon;
 mod http;
 pub mod limits;
+pub mod passkey;
 pub mod rpc;
 pub mod tls;
 pub mod web;
@@ -82,6 +85,8 @@ pub struct Server {
     connections: Arc<Semaphore>,
     /// The web build, set once by [`Server::serve_web`].
     web: std::sync::OnceLock<web::WebDir>,
+    /// The passkey ceremonies, set once by [`Server::enable_passkeys`].
+    passkeys: std::sync::OnceLock<Passkeys>,
 }
 
 impl Server {
@@ -107,7 +112,16 @@ impl Server {
             stopping: watch::Sender::new(false),
             connections: Arc::new(Semaphore::new(MAX_CONNECTIONS)),
             web: std::sync::OnceLock::new(),
+            passkeys: std::sync::OnceLock::new(),
         })
+    }
+
+    /// Serves the passkey endpoints of ADR 0050 for the relying party
+    /// `passkeys` names. Without it they answer 404. A second call is ignored.
+    pub fn enable_passkeys(&self, passkeys: Passkeys) {
+        let relying_party = passkeys.relying_party();
+        tracing::info!(rp_id = %relying_party.id, origins = %relying_party.origins.join(", "), "passkeys are on");
+        let _ = self.passkeys.set(passkeys);
     }
 
     /// Accepts connections on `listener` until `shutdown` completes, then

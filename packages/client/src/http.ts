@@ -7,17 +7,41 @@ import type {
   TenantId,
 } from "@angelia/protocol";
 
+import type {
+  AuthenticationJSON,
+  CreationOptionsJSON,
+  RegistrationJSON,
+  RequestOptionsJSON,
+} from "./passkey.ts";
+
 export const STATUS_PATH = "/api/v1/status";
 export const BOOTSTRAP_PATH = "/api/v1/bootstrap";
 export const LOGIN_PATH = "/api/v1/login";
 export const LOGOUT_PATH = "/api/v1/logout";
 export const WEBSOCKET_PATH = "/api/v1/ws";
+export const PASSKEYS_PATH = "/api/v1/passkeys";
+export const PASSKEY_REGISTER_OPTIONS_PATH =
+  "/api/v1/passkeys/register/options";
+export const PASSKEY_REGISTER_PATH = "/api/v1/passkeys/register";
+export const PASSKEY_REMOVE_PATH = "/api/v1/passkeys/remove";
+export const PASSKEY_LOGIN_OPTIONS_PATH = "/api/v1/passkeys/login/options";
+export const PASSKEY_LOGIN_PATH = "/api/v1/passkeys/login";
 
 /** The answer of `GET /api/v1/status`. */
 export interface CoordinatorStatus {
   protocol_version: number;
   tenant: TenantId;
   owner_exists: boolean;
+  /** Whether the coordinator has a WebAuthn relying party, under ADR 0050. */
+  passkeys: boolean;
+}
+
+/** A registered passkey, with times in Unix seconds. */
+export interface PasskeyInfo {
+  /** The credential id in unpadded base64url. */
+  id: string;
+  created_at: number;
+  last_used_at: number | null;
 }
 
 /** The body of `POST /api/v1/login`. */
@@ -52,6 +76,11 @@ export type ApiErrorCode =
   | "bootstrap_token_expired"
   | "invalid_password"
   | "invalid_credentials"
+  | "invalid_passkey"
+  | "passkey_exists"
+  | "passkeys_disabled"
+  | "unknown_passkey"
+  | "unknown_challenge"
   | "rate_limited"
   | "busy"
   | "unauthenticated"
@@ -115,6 +144,32 @@ export class CoordinatorApi {
 
   bootstrap(body: BootstrapBody): Promise<LoggedIn> {
     return this.call<LoggedIn>("POST", BOOTSTRAP_PATH, body);
+  }
+
+  passkeys(): Promise<{ passkeys: PasskeyInfo[] }> {
+    return this.call("GET", PASSKEYS_PATH);
+  }
+
+  /** Creation options for a new passkey, after checking the password again. */
+  passkeyRegistrationOptions(password: string): Promise<CreationOptionsJSON> {
+    return this.call("POST", PASSKEY_REGISTER_OPTIONS_PATH, { password });
+  }
+
+  registerPasskey(credential: RegistrationJSON): Promise<PasskeyInfo> {
+    return this.call("POST", PASSKEY_REGISTER_PATH, credential);
+  }
+
+  /** Removes one of the user's passkeys, after checking the password again. */
+  removePasskey(id: string, password: string): Promise<void> {
+    return this.call("POST", PASSKEY_REMOVE_PATH, { id, password });
+  }
+
+  passkeyLoginOptions(): Promise<RequestOptionsJSON> {
+    return this.call("POST", PASSKEY_LOGIN_OPTIONS_PATH, {});
+  }
+
+  passkeyLogin(credential: AuthenticationJSON): Promise<LoggedIn> {
+    return this.call("POST", PASSKEY_LOGIN_PATH, credential);
   }
 
   async logout(): Promise<void> {

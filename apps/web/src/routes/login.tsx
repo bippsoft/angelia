@@ -1,8 +1,14 @@
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { logInWithPasskey } from "@angelia/client";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { getRouteApi, useRouter } from "@tanstack/react-router";
 import { useState } from "react";
 
-import { api, type LoginReason, sessionKey } from "../connection.ts";
+import {
+  api,
+  type LoginReason,
+  sessionKey,
+  statusQuery,
+} from "../connection.ts";
 import { describeApiError } from "../messages.ts";
 
 const route = getRouteApi("/login");
@@ -21,12 +27,20 @@ export function LoginPage() {
   const [username, setUsername] = useState("owner");
   const [password, setPassword] = useState("");
 
+  const status = useQuery(statusQuery);
+  const loggedIn = () => {
+    queryClient.removeQueries({ queryKey: sessionKey });
+    router.history.push(search.redirect ?? "/");
+  };
+
   const login = useMutation({
     mutationFn: () => api.login({ username, password }),
-    onSuccess: () => {
-      queryClient.removeQueries({ queryKey: sessionKey });
-      router.history.push(search.redirect ?? "/");
-    },
+    onSuccess: loggedIn,
+  });
+
+  const passkey = useMutation({
+    mutationFn: () => logInWithPasskey(api, navigator.credentials),
+    onSuccess: loggedIn,
   });
 
   return (
@@ -71,10 +85,28 @@ export function LoginPage() {
             {describeApiError(login.error)}
           </p>
         )}
-        <button type="submit" disabled={login.isPending}>
+        <button type="submit" disabled={login.isPending || passkey.isPending}>
           {login.isPending ? "Logging in" : "Log in"}
         </button>
       </form>
+      {status.data?.passkeys === true && (
+        <div className="alternative">
+          <button
+            type="button"
+            onClick={() => passkey.mutate()}
+            disabled={login.isPending || passkey.isPending}
+          >
+            {passkey.isPending
+              ? "Waiting for the passkey"
+              : "Log in with a passkey"}
+          </button>
+          {passkey.isError && (
+            <p role="alert" className="error">
+              {describeApiError(passkey.error)}
+            </p>
+          )}
+        </div>
+      )}
     </main>
   );
 }

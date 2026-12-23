@@ -120,22 +120,7 @@ fn unix_seconds(time: SystemTime) -> u64 {
 
 /// The owner a request authenticates, holding the permission to manage daemons.
 async fn owner(server: &Server, request: &Request<Incoming>) -> Result<User, Response<Body>> {
-    let headers = request.headers();
-    let Some(presented) = http::credential(headers) else {
-        return Err(http::unauthorized());
-    };
-    if presented.from_cookie && !http::same_origin(headers) {
-        return Err(http::cross_origin());
-    }
-    let user = match server
-        .accounts
-        .session(presented.token.expose_secret(), SystemTime::now())
-        .await
-    {
-        Ok(Some(session)) => session.user,
-        Ok(None) => return Err(http::unauthorized()),
-        Err(error) => return Err(http::internal(&error)),
-    };
+    let user = http::session_user(server, request).await?;
     if !authorize(&user, Permission::ManageDaemons) {
         return Err(http::error(
             StatusCode::FORBIDDEN,

@@ -86,6 +86,9 @@
             inherit cargoArtifacts;
             cargoExtraArgs = "--locked";
             cargoNextestExtraArgs = "--workspace";
+            # The OTLP exporter tests build a rustls client, which on Linux
+            # loads the system roots and fails when the sandbox has none.
+            SSL_CERT_FILE = "${pkgs.cacert}/etc/ssl/certs/ca-bundle.crt";
           }
         );
       };

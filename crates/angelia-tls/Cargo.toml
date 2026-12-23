@@ -1,0 +1,11 @@
+[package]
+name = "angelia-tls"
+description = "TLS setup shared by the Angelia programs, which installs the rustls crypto provider"
+license = "Apache-2.0"
+version.workspace = true
+edition.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+rustls.workspace = true

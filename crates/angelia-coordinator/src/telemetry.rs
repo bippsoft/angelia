@@ -24,7 +24,9 @@ pub enum TelemetryError {
     #[error("`log.filter` is not a valid filter directive: {0}")]
     Filter(#[from] tracing_subscriber::filter::ParseError),
 
-    #[error("cannot build the OTLP exporter: {0}")]
+    #[error(
+        "cannot build the OTLP exporter: {0}. On Linux it reads the system CA certificates, or the bundle `SSL_CERT_FILE` names"
+    )]
     Exporter(String),
 
     #[error(

@@ -16,6 +16,9 @@ struct Cli {
 }
 
 fn main() -> ExitCode {
+    // Before anything builds a rustls configuration, per ADR 0034.
+    angelia_tls::install_crypto_provider();
+
     let cli = Cli::parse();
 
     // Tracing is configured by the file, so a load error goes to stderr directly.

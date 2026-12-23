@@ -11,6 +11,10 @@ publish = false
 [workspace.dependencies]
 angelia-protocol = { path = "crates/angelia-protocol" }
 
+# TLS through rustls with the aws-lc-rs crypto provider under ADR 0034.
+angelia-tls = { path = "crates/angelia-tls" }
+rustls = { version = "0.23.49", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }
+
 # Command line, configuration and secrets.
 clap = { version = "4.6.10", default-features = false, features = ["derive", "error-context", "help", "std", "usage"] }
 figment = { version = "0.10.19", default-features = false, features = ["toml"] }
@@ -21,7 +25,7 @@ url = "2.5.9"
 
 # Logs, traces and OpenTelemetry export under ADR 0014.
 opentelemetry = { version = "0.33.1", default-features = false, features = ["trace"] }
-opentelemetry-otlp = { version = "0.33.1", default-features = false, features = ["http-proto", "reqwest-blocking-client", "trace"] }
+opentelemetry-otlp = { version = "0.33.1", default-features = false, features = ["http-proto", "reqwest-blocking-client", "reqwest-rustls", "trace"] }
 opentelemetry_sdk = { version = "0.33.1", default-features = false, features = ["trace"] }
 tracing = "0.1.45"
 tracing-opentelemetry = { version = "0.34.0", default-features = false }

@@ -30,6 +30,9 @@
       uid = 10001;
       stateDir = "/var/lib/angelia-coordinator";
 
+      # rustls reads this bundle for OTLP export under ADR 0034.
+      caBundle = "${pkgs.cacert}/etc/ssl/certs/ca-bundle.crt";
+
       image = pkgs.dockerTools.buildLayeredImage {
         name = "angelia-coordinator";
 
@@ -38,6 +41,7 @@
             extraPasswdLines = [ "angelia:x:${toString uid}:${toString uid}:angelia:${stateDir}:/bin/false" ];
             extraGroupLines = [ "angelia:x:${toString uid}:" ];
           })
+          pkgs.cacert
         ];
 
         # The volume is created owned by the service user, so a fresh named
@@ -52,7 +56,10 @@
         config = {
           User = "${toString uid}:${toString uid}";
           Entrypoint = [ (lib.getExe coordinator) ];
-          Env = [ "STATE_DIRECTORY=${stateDir}" ];
+          Env = [
+            "STATE_DIRECTORY=${stateDir}"
+            "SSL_CERT_FILE=${caBundle}"
+          ];
           WorkingDir = stateDir;
           Volumes.${stateDir} = { };
           Labels = {
@@ -63,20 +70,21 @@
         };
       };
 
-      # Reads the image configuration and the ownership of the state
-      # directory out of the tarball that `docker load` takes.
+      # Reads the image configuration, the ownership of the state directory
+      # and the CA bundle out of the tarball that `docker load` takes.
       imageCheck =
         pkgs.runCommand "angelia-coordinator-image-check" { nativeBuildInputs = [ pkgs.jq ]; }
           ''
-            tar -xzf ${image} manifest.json
+            tar -xzf ${image}
             config=$(jq -r '.[0].Config' manifest.json)
             layer=$(jq -r '.[0].Layers[-1]' manifest.json)
-            tar -xzf ${image} "$config" "$layer"
             jq -e '.config.User == "${toString uid}:${toString uid}"' "$config"
             jq -e '.config.Volumes | keys == ["${stateDir}"]' "$config"
-            jq -e '.config.Env == ["STATE_DIRECTORY=${stateDir}"]' "$config"
+            jq -e '.config.Env == ["STATE_DIRECTORY=${stateDir}", "SSL_CERT_FILE=${caBundle}"]' "$config"
             jq -e '.config.ExposedPorts == null' "$config"
             tar -tvf "$layer" --numeric-owner | grep -E '^drwx------ ${toString uid}/${toString uid} .* (\./)?${lib.removePrefix "/" stateDir}/?$'
+            jq -r '.[0].Layers[]' manifest.json | while read -r l; do tar -tvf "$l"; done \
+              | grep -E '^-r.* (\./|/)?${lib.removePrefix "/" caBundle}$'
             touch $out
           '';
     in

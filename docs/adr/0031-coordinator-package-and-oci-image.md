@@ -2,6 +2,7 @@
 
 - Status: Accepted
 - Date: 2026-12-22
+- Amended: 2026-12-23, CA bundle added to the image under ADR 0034
 
 ## Context
 
@@ -13,7 +14,7 @@ The flake exports `daemon`, `coordinator` and `cli` as packages and apps, and `d
 
 - **Web client.** The wrapper sets `ANGELIA_WEB_DIR` to the bundled `share/angelia/web` unless the environment already sets it. The coordinator serves the web client from `ANGELIA_WEB_DIR`, so a development build can point it at another directory.
 - **State directory.** The coordinator reads its state directory from `STATE_DIRECTORY`, the variable systemd sets for `StateDirectory=`. The NixOS module, a launchd agent and the image then reach the same code path.
-- **Image.** `coordinator-image` is built with `dockerTools.buildLayeredImage` on Linux only. Its entrypoint is the wrapped coordinator. It runs as user and group `10001`, named `angelia` in `/etc/passwd`, and contains no shell.
+- **Image.** `coordinator-image` is built with `dockerTools.buildLayeredImage` on Linux only. Its entrypoint is the wrapped coordinator. It runs as user and group `10001`, named `angelia` in `/etc/passwd`, and contains no shell. It carries the `cacert` bundle and sets `SSL_CERT_FILE` to it, since the OTLP exporter of [ADR 0034](0034-rustls-crypto-provider.md) needs CA certificates on Linux.
 - **Volume.** `/var/lib/angelia-coordinator` is the only volume, owned by `10001` with mode `0700`, and the image sets `STATE_DIRECTORY` to it.
 - **Secrets.** The image carries no secret and no secret variable. Secrets are mounted as files and named by the `*File` settings of [ADR 0012](0012-secrets-through-nix.md).
 - **Ports.** The image exposes no port until the ADR that adds the coordinator listener fixes one.

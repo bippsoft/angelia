@@ -215,7 +215,7 @@ pub enum ConfigError {
     PasswordWithoutPostgres,
 
     #[error(
-        "`otlp.endpoint` must use the http:// scheme, since the exporter speaks OTLP over plain HTTP"
+        "`otlp.endpoint` must use the http:// or https:// scheme, since the exporter speaks OTLP over HTTP"
     )]
     OtlpScheme,
 
@@ -311,7 +311,7 @@ impl Config {
             None => None,
             Some(endpoint) => {
                 let url = parse_url("otlp.endpoint", &endpoint)?;
-                if url.scheme() != "http" {
+                if !matches!(url.scheme(), "http" | "https") {
                     return Err(ConfigError::OtlpScheme);
                 }
                 if !url.username().is_empty() || url.password().is_some() {
@@ -769,6 +769,18 @@ mod tests {
         assert!(matches!(error, ConfigError::CredentialsInOtlpEndpoint));
     }
 
+    #[cfg(feature = "otlp")]
+    #[test]
+    fn https_otlp_endpoint_is_accepted_and_builds_an_exporter() {
+        angelia_tls::install_crypto_provider();
+        let config = load("[otlp]\nendpoint = \"https://collector.example:4318\"", &[]).unwrap();
+        let endpoint = config.otlp_endpoint.as_ref().unwrap();
+
+        assert_eq!(endpoint.scheme(), "https");
+        let provider = crate::telemetry::tracer_provider(Some(endpoint)).unwrap();
+        drop(provider);
+    }
+
     #[test]
     fn invalid_settings_are_rejected() {
         assert!(matches!(
@@ -776,7 +788,7 @@ mod tests {
             Err(ConfigError::DatabaseScheme)
         ));
         assert!(matches!(
-            load("[otlp]\nendpoint = \"https://collector:4318\"", &[]),
+            load("[otlp]\nendpoint = \"grpc://collector:4317\"", &[]),
             Err(ConfigError::OtlpScheme)
         ));
         assert!(matches!(

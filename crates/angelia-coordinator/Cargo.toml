@@ -12,13 +12,14 @@ name = "angelia-coordinator"
 path = "src/main.rs"
 
 [features]
-# The OTLP exporter brings an HTTP client stack, so it sits behind a feature.
+# The OTLP exporter brings an HTTP client stack with rustls, so it sits behind a feature.
 # It is on by default, so the release build exports when `otlp.endpoint` is set.
 default = ["otlp"]
 otlp = ["dep:opentelemetry-otlp"]
 
 [dependencies]
 angelia-protocol.workspace = true
+angelia-tls.workspace = true
 clap.workspace = true
 figment.workspace = true
 opentelemetry.workspace = true

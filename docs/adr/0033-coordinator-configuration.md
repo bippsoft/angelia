@@ -2,6 +2,7 @@
 
 - Status: Accepted
 - Date: 2026-12-22
+- Amended: 2026-12-23, `https` OTLP endpoints accepted under ADR 0034
 
 ## Context
 
@@ -19,7 +20,7 @@ Each secret has a name that is its option without the `File` suffix, such as `da
 
 `database.url` accepts only the `postgres` and `postgresql` schemes. SQLite is chosen by leaving it unset.
 
-OTLP export uses OTLP over HTTP with protobuf bodies. `otlp.endpoint` is the collector base URL, and spans go to `<endpoint>/v1/traces`. Only `http` endpoints are accepted until the coordinator settles on a rustls crypto provider, since the default provider for `reqwest` pulls a license outside [ADR 0002](0002-license-split.md). The exporter sits behind the `otlp` cargo feature, which is on by default, so the release build exports when the endpoint is set. The OpenTelemetry layer is installed even with export off, so each span has a trace context and an RPC can carry it on to a process that does export. Envelopes carry the W3C `traceparent` string and not `tracestate`.
+OTLP export uses OTLP over HTTP with protobuf bodies. `otlp.endpoint` is the collector base URL, and spans go to `<endpoint>/v1/traces`. The endpoint uses `http` or `https`, and TLS runs on the rustls provider of [ADR 0034](0034-rustls-crypto-provider.md). The exporter sits behind the `otlp` cargo feature, which is on by default, so the release build exports when the endpoint is set. The OpenTelemetry layer is installed even with export off, so each span has a trace context and an RPC can carry it on to a process that does export. Envelopes carry the W3C `traceparent` string and not `tracestate`.
 
 Logs go to stderr through the `tracing-subscriber` fmt layer. `log.filter` is an `EnvFilter` directive with a default of `info`, and `RUST_LOG` is not read, so the configuration is the one place a filter is set. `log.format` is `text` or `json`.
 
@@ -27,4 +28,4 @@ The default listen address is `127.0.0.1:8470`.
 
 ## Consequences
 
-The NixOS module maps its options to the file one to one, and the same file works under launchd or a shell with `ANGELIA_COORDINATOR_*` variables for local changes. A secret has one name across the credential, the error messages and the redacted log line. An operator who sends traces to a remote collector over TLS runs a local collector until the crypto provider is chosen. Each new secret is added to the list the literal-value check walks, and each new key is added to the typed settings, since unknown keys fail.
+The NixOS module maps its options to the file one to one, and the same file works under launchd or a shell with `ANGELIA_COORDINATOR_*` variables for local changes. A secret has one name across the credential, the error messages and the redacted log line. Each new secret is added to the list the literal-value check walks, and each new key is added to the typed settings, since unknown keys fail.

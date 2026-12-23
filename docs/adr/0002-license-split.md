@@ -2,6 +2,7 @@
 
 - Status: Accepted
 - Date: 2026-12-19
+- Amended: 2026-12-23, `webpki-root-certs` exception added under ADR 0034
 
 ## Context
 
@@ -17,6 +18,8 @@ The repository uses two licenses.
 Each crate states its license explicitly in its own `Cargo.toml`, and each JavaScript package does the same in its `package.json`. `cargo-deny` and a JavaScript license check run in CI and enforce the set of licenses each component may depend on, so an Apache-2.0 crate cannot pull in an AGPL dependency by accident.
 
 Build-time dependencies that never ship in a published artifact may carry MPL-2.0 or CC-BY-4.0, but only through a named per-package exception in the license check. Today these are `lightningcss`, pulled in by `vite`, and `caniuse-lite`, pulled in by `eslint-plugin-react-hooks`.
+
+`webpki-root-certs` may carry CDLA-Permissive-2.0 through the same kind of named exception. It is Mozilla's root certificate list as data, and `rustls-platform-verifier` builds it only for `wasm32`, which no Angelia program targets, as [ADR 0034](0034-rustls-crypto-provider.md) records.
 
 ## Consequences
 

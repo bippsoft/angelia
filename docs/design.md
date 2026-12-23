@@ -39,7 +39,7 @@ The daemon builds the final commit itself, so the signed bytes are produced in o
 
 1. The daemon squashes or rebases the task's changes onto the current target tip and builds the commit object with `gix`.
 2. The client receives the raw payload and a readable rendering of target repository and branch, parents, tree, author, committer, message and the full diff. The client derives the rendering from the raw payload itself.
-3. The user signs the exact payload bytes on their device. In M1 the desktop app signs through the local `gpg`. PC/SC and NFC signing through `openpgp-card` follow in M4 ([ADR 0021](adr/0021-signature-format-and-signers.md)).
+3. The user signs the exact payload bytes on their device. In M1 the desktop app signs through the local `gpg`. PC/SC signing on desktop and NFC or USB-C signing on mobile, all through `openpgp-card`, follow in M4 ([ADR 0021](adr/0021-signature-format-and-signers.md)).
 4. The daemon inserts the `gpgsig` header, writes the object and verifies the signature.
 5. The daemon pushes the commit to `angelia/<task>` with `git push --force-with-lease` and opens a pull request so CI runs.
 6. Once the required checks pass, the daemon fast-forwards the target branch to the same SHA, and GitHub marks the pull request merged. In a jj repository the daemon then runs `jj git import`.
@@ -94,7 +94,7 @@ Each milestone has an epic issue whose sub-issues are sized for one focused pull
 
 **M3 Sandboxes.** Bubblewrap and seatbelt tiers, a microVM tier with a read-only shared `/nix/store` and egress allowlists, and YOLO mode allowed only inside them.
 
-**M4 Mobile.** The Tauri mobile app, the NFC APDU plugin, PC/SC signing on desktop, and push notifications.
+**M4 Mobile.** The Tauri mobile app, the card transport plugin for NFC and USB-C, PC/SC signing on desktop, and push notifications.
 
 **M5 Multi-tenancy.** Tenants, end-to-end encryption between client and daemon, and preparation for load balancing.
 

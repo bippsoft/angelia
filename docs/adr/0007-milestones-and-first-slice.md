@@ -15,7 +15,7 @@ Work is grouped into seven milestones, each with an epic issue.
 2. **M1 First slice.** Protocol v1, daemon enrollment and dial-out, jj and git task workspaces, and per-task Nix environments from `.envrc`, a flake `devShell` or a generated fallback. Claude Code through stream-json, Codex through App Server, and the fake agent. Coordinator storage on SQLite and Postgres and a local owner account. The web chat and diff review, the Tauri desktop app, sign-and-land through local `gpg`, and the NixOS, nix-darwin and Home Manager modules.
 3. **M2 Identity and fleet.** OIDC, RBAC with a signer role, the GitHub App, the multi-daemon fleet view, devenv environments, Nix MCP tools, a binary cache per coordinator, and the ACP adapter including Claude through API keys.
 4. **M3 Sandboxes.** bubblewrap and seatbelt tiers, a microVM tier, and unattended agent modes allowed only behind them.
-5. **M4 Mobile.** Tauri mobile, the NFC APDU plugin, PC/SC signing through `openpgp-card` and push notifications.
+5. **M4 Mobile.** Tauri mobile, the card transport plugin for NFC and USB-C, PC/SC signing through `openpgp-card` and push notifications.
 6. **M5 Multi-tenancy.** Tenants, end-to-end encryption and preparation for load balancing.
 7. **M6 Installers and breadth.** `nix profile` and `nix run`, the `curl | sh` installer, Forgejo, SSH signing and the gpg shim.
 

@@ -9,7 +9,7 @@ A landing in Angelia is a commit signed by a human with a key that never leaves 
 
 Two signer paths exist on the desktop. The client can call the local `gpg`, which works with an existing GnuPG setup on day one. Or it can talk to the card directly over PC/SC through `openpgp-card` 0.7.3 and `card-backend-pcsc` 0.5.2, which `pcsc` supports on Linux, macOS and Windows. The direct path conflicts with a running `scdaemon`, since `scdaemon` takes exclusive access to the card unless `pcsc-shared` is set, and GnuPG documents that option as dangerous.
 
-On mobile, the card is reached over NFC. `openpgp-card` accepts a custom backend through its `CardBackend` and `CardTransaction` traits, so the same Rust code can sign whether the bytes travel over PC/SC or NFC.
+On mobile, the card is reached over NFC or USB-C, as [ADR 0024](0024-mobile-stack.md) describes. `openpgp-card` accepts a custom backend through its `CardBackend` and `CardTransaction` traits, so the same Rust code can sign whether the bytes travel over PC/SC, NFC or USB.
 
 ## Decision
 

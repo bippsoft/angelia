@@ -22,6 +22,10 @@ pub(crate) mod conformance;
 
 pub use sqlite::SqliteStorage;
 
+// The audit log of ADR 0014 has its own trait and module under ADR 0038.
+mod audit;
+pub use audit::{AuditAction, AuditActor, AuditEvent, AuditEventId, AuditLog, AuditSubject};
+
 /// The issuer of the local owner account, which ADR 0011 reserves.
 ///
 /// OpenID Connect requires an issuer to be an `https` URL, so this value can
@@ -90,9 +94,9 @@ pub struct User {
 /// The operations the coordinator needs from a database.
 ///
 /// Every backend gives the same answers to the same calls, which the shared
-/// tests in `conformance` check.
+/// tests in `conformance` check. The audit log is the supertrait [`AuditLog`].
 #[async_trait]
-pub trait Storage: Send + Sync {
+pub trait Storage: AuditLog + Send + Sync {
     /// Creates a user holding `identity` under a newly generated [`UserId`]
     /// and returns the stored user. Fails with [`StorageError::UserExists`]
     /// when another user holds `identity` and with

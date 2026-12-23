@@ -18,6 +18,9 @@ use super::{
     Identity, Storage, StorageError, User, UserId, UserRow, user_from_row, user_insert_error,
 };
 
+// The audit log on SQLite, under ADR 0038.
+mod audit;
+
 /// The SQLite migrations, embedded at compile time from `migrations/sqlite/`.
 static MIGRATOR: Migrator = sqlx::migrate!("./migrations/sqlite");
 

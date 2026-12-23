@@ -24,6 +24,9 @@ pub(crate) trait Fixture {
 macro_rules! storage_tests {
     ($fixture:ident) => {
         mod conformance {
+            // The audit log cases, which also need the backend to implement `RawStatement`.
+            $crate::storage::audit::conformance::audit_tests!($fixture);
+
             $crate::storage::conformance::storage_tests!(
                 @storage $fixture;
                 fresh_storage_has_no_users,

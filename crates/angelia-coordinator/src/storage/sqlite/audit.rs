@@ -1,0 +1,224 @@
+//! The audit log on SQLite, in the `audit_events` table of `0002_audit.sql`.
+//!
+//! `recorded_at` is an `INTEGER` of microseconds since the Unix epoch, and the
+//! user id in an actor is hyphenated `TEXT` like `users.id`. Optional columns
+//! are compared with `IS`, which treats two NULLs as equal.
+
+use std::ops::Range;
+use std::time::SystemTime;
+
+use async_trait::async_trait;
+use uuid::fmt::Hyphenated;
+
+use super::SqliteStorage;
+use crate::storage::StorageError;
+use crate::storage::audit::{
+    ActorColumns, AuditAction, AuditActor, AuditEvent, AuditEventId, AuditLog, AuditRow,
+    AuditSubject, SubjectColumns, audit_event_from_row, micros_at_or_after, now_micros,
+    time_from_micros,
+};
+
+/// An event row as SQLite returns it.
+type SqliteAuditRow = (
+    i64,
+    i64,
+    String,
+    Option<Hyphenated>,
+    Option<String>,
+    String,
+    String,
+    String,
+    Option<String>,
+);
+
+/// The event columns in the order of [`SqliteAuditRow`], followed by `$rest`.
+macro_rules! select_events {
+    ($rest:literal) => {
+        concat!(
+            "SELECT id, recorded_at, actor_kind, actor_user_id, actor_rule_id, ",
+            "action, subject_kind, subject_id, subject_thread FROM audit_events ",
+            $rest
+        )
+    };
+}
+
+fn decode(
+    (id, recorded_at, actor_kind, user_id, rule_id, action, subject_kind, subject_id, thread): SqliteAuditRow,
+) -> Result<AuditEvent, StorageError> {
+    let row: AuditRow = (
+        id,
+        recorded_at,
+        actor_kind,
+        user_id.map(Hyphenated::into_uuid),
+        rule_id,
+        action,
+        subject_kind,
+        subject_id,
+        thread,
+    );
+    audit_event_from_row(row)
+}
+
+fn decode_all(rows: Vec<SqliteAuditRow>) -> Result<Vec<AuditEvent>, StorageError> {
+    rows.into_iter().map(decode).collect()
+}
+
+#[async_trait]
+impl AuditLog for SqliteStorage {
+    async fn append_audit_event(
+        &self,
+        actor: &AuditActor,
+        action: AuditAction,
+        subject: &AuditSubject,
+    ) -> Result<AuditEvent, StorageError> {
+        let recorded_at = now_micros();
+        let actor_columns = ActorColumns::from(actor);
+        let subject_columns = SubjectColumns::from(subject);
+        let id: i64 = sqlx::query_scalar(
+            "INSERT INTO audit_events (recorded_at, actor_kind, actor_user_id, actor_rule_id, \
+             action, subject_kind, subject_id, subject_thread) \
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING id",
+        )
+        .bind(recorded_at)
+        .bind(actor_columns.kind)
+        .bind(actor_columns.user_id.map(|id| id.hyphenated()))
+        .bind(actor_columns.rule_id)
+        .bind(action.as_str())
+        .bind(subject_columns.kind)
+        .bind(subject_columns.id)
+        .bind(subject_columns.thread)
+        .fetch_one(&self.pool)
+        .await?;
+        Ok(AuditEvent {
+            id: AuditEventId(id),
+            recorded_at: time_from_micros(recorded_at),
+            actor: actor.clone(),
+            action,
+            subject: subject.clone(),
+        })
+    }
+
+    async fn audit_events_between(
+        &self,
+        range: Range<SystemTime>,
+    ) -> Result<Vec<AuditEvent>, StorageError> {
+        let rows = sqlx::query_as(select_events!(
+            "WHERE recorded_at >= ? AND recorded_at < ? ORDER BY id"
+        ))
+        .bind(micros_at_or_after(range.start))
+        .bind(micros_at_or_after(range.end))
+        .fetch_all(&self.pool)
+        .await?;
+        decode_all(rows)
+    }
+
+    async fn audit_events_for_subject(
+        &self,
+        subject: &AuditSubject,
+    ) -> Result<Vec<AuditEvent>, StorageError> {
+        let columns = SubjectColumns::from(subject);
+        let rows = sqlx::query_as(select_events!(
+            "WHERE subject_kind = ? AND subject_id = ? AND subject_thread IS ? ORDER BY id"
+        ))
+        .bind(columns.kind)
+        .bind(columns.id)
+        .bind(columns.thread)
+        .fetch_all(&self.pool)
+        .await?;
+        decode_all(rows)
+    }
+
+    async fn audit_events_by_actor(
+        &self,
+        actor: &AuditActor,
+    ) -> Result<Vec<AuditEvent>, StorageError> {
+        let columns = ActorColumns::from(actor);
+        let rows = sqlx::query_as(select_events!(
+            "WHERE actor_kind = ? AND actor_user_id IS ? AND actor_rule_id IS ? ORDER BY id"
+        ))
+        .bind(columns.kind)
+        .bind(columns.user_id.map(|id| id.hyphenated()))
+        .bind(columns.rule_id)
+        .fetch_all(&self.pool)
+        .await?;
+        decode_all(rows)
+    }
+}
+
+#[cfg(test)]
+impl crate::storage::audit::conformance::RawStatement for SqliteStorage {
+    async fn execute_raw(&self, sql: &str) -> Result<u64, sqlx::Error> {
+        // The cases pass fixed statements, so the text needs no escaping.
+        let sql = sqlx::AssertSqlSafe(sql.to_owned());
+        Ok(sqlx::query(sql).execute(&self.pool).await?.rows_affected())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::storage::Storage as _;
+    use crate::storage::audit::conformance::RawStatement as _;
+    use crate::test_support::TempDir;
+
+    async fn open(dir: &TempDir) -> SqliteStorage {
+        SqliteStorage::open(&dir.path().join("coordinator.db"))
+            .await
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn insert_or_replace_cannot_overwrite_an_event() {
+        let dir = TempDir::new();
+        let storage = open(&dir).await;
+        let event = storage
+            .append_audit_event(
+                &AuditActor::Coordinator,
+                AuditAction::Landed,
+                &AuditSubject::Task("task-1".to_owned()),
+            )
+            .await
+            .unwrap();
+
+        // REPLACE deletes the conflicting row without firing the delete trigger.
+        let error = storage
+            .execute_raw(&format!(
+                "INSERT OR REPLACE INTO audit_events (id, recorded_at, actor_kind, action, \
+                 subject_kind, subject_id) VALUES ({}, 0, 'coordinator', 'landed', 'task', 'other')",
+                event.id.as_i64()
+            ))
+            .await
+            .unwrap_err();
+        assert!(error.to_string().contains("append-only"), "{error}");
+
+        let events = storage
+            .audit_events_by_actor(&AuditActor::Coordinator)
+            .await
+            .unwrap();
+        assert_eq!(events, vec![event]);
+        storage.close().await;
+    }
+
+    #[tokio::test]
+    async fn recorded_at_is_stored_as_integer_microseconds() {
+        let dir = TempDir::new();
+        let storage = open(&dir).await;
+        let event = storage
+            .append_audit_event(
+                &AuditActor::Coordinator,
+                AuditAction::Landed,
+                &AuditSubject::Task("task-1".to_owned()),
+            )
+            .await
+            .unwrap();
+
+        let (kind, stored): (String, i64) =
+            sqlx::query_as("SELECT typeof(recorded_at), recorded_at FROM audit_events")
+                .fetch_one(&storage.pool)
+                .await
+                .unwrap();
+        assert_eq!(kind, "integer");
+        assert_eq!(time_from_micros(stored), event.recorded_at);
+        storage.close().await;
+    }
+}

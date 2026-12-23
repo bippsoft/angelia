@@ -6,7 +6,12 @@
   perSystem =
     { config, pkgs, ... }:
     let
-      inherit (config.packages) angelia-daemon angelia web;
+      inherit (config.packages)
+        angelia-daemon
+        angelia
+        angelia-fake-agent
+        web
+        ;
       unwrapped = config.packages.angelia-coordinator-unwrapped;
 
       webDir = "share/angelia/web";
@@ -94,6 +99,8 @@
         daemon = angelia-daemon;
         inherit coordinator;
         cli = angelia;
+        # Holds no vendor binary, so it stays inside the Cachix push filter.
+        fake-agent = angelia-fake-agent;
         default = angelia;
       }
       // lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux {
@@ -122,6 +129,12 @@
           test -f ${coordinator}/${webDir}/index.html
           diff -r ${web} ${coordinator}/${webDir}
           grep -qF ${coordinator}/${webDir} ${coordinator}/bin/angelia-coordinator
+          touch $out
+        '';
+
+        # The package ships every fixture transcript beside the binary.
+        fake-agent-transcripts = pkgs.runCommand "angelia-fake-agent-transcripts-check" { } ''
+          diff -r ${../crates/angelia-fake-agent/transcripts} ${angelia-fake-agent}/share/angelia-fake-agent/transcripts
           touch $out
         '';
       }

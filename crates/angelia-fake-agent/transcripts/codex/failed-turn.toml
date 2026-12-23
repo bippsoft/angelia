@@ -1,0 +1,72 @@
+# The failing turn. A retryable error comes first, then the final error
+# with willRetry false, and the turn completes as failed with the same
+# error.
+
+format = 1
+protocol = "codex"
+description = "A turn that fails with usageLimitExceeded"
+covers = ["user_message"]
+
+[vars]
+thread_id = "019b4f2a-1c00-7000-8000-000000000006"
+session_id = "019b4f2a-1c00-7000-8000-0000000000a6"
+turn_id = "019b4f2a-1c00-7000-8000-000000000106"
+model = "gpt-5.5-codex"
+version = "0.179.0"
+
+[[steps]]
+expect = '{"method": "initialize", "params": {"clientInfo": {}}}'
+capture = { init_id = "/id", client = "/params/clientInfo/name" }
+
+[[steps]]
+emit = '''
+{"id": "${init_id}", "result": {"codexHome": "${codex_home}", "platformFamily": "unix", "platformOs": "${platform_os}",
+ "userAgent": "${client}/${version} (${platform_os})"}}
+{"method": "remoteControl/status/changed", "params": {"status": "disabled"}}
+'''
+
+[[steps]]
+expect = '{"method": "initialized"}'
+
+[[steps]]
+expect = '{"method": "thread/start"}'
+capture = { start_id = "/id" }
+
+[[steps]]
+emit = '''
+{"id": "${start_id}", "result": {
+  "thread": {"id": "${thread_id}", "sessionId": "${session_id}", "cwd": "${cwd}", "model": "${model}", "modelProvider": "openai",
+    "preview": "", "ephemeral": false, "createdAt": 1798000000, "updatedAt": 1798000000, "status": {"type": "idle"},
+    "source": "appServer", "cliVersion": "${version}", "turns": []},
+  "model": "${model}", "modelProvider": "openai", "cwd": "${cwd}", "approvalPolicy": "on-request", "approvalsReviewer": "user",
+  "sandbox": {"type": "workspaceWrite", "writableRoots": ["${cwd}"], "networkAccess": false, "excludeTmpdirEnvVar": false, "excludeSlashTmp": false},
+  "reasoningEffort": "medium", "serviceTier": null}}
+{"method": "thread/started", "params": {"thread": {"id": "${thread_id}", "sessionId": "${session_id}", "cwd": "${cwd}", "model": "${model}",
+  "modelProvider": "openai", "preview": "", "ephemeral": false, "createdAt": 1798000000, "updatedAt": 1798000000,
+  "status": {"type": "idle"}, "source": "appServer", "cliVersion": "${version}", "turns": []}}}
+'''
+
+[[steps]]
+expect = '{"method": "turn/start", "params": {"threadId": "${thread_id}"}}'
+text = "Summarize the open issues."
+capture = { turn_req = "/id", input = "/params/input" }
+
+[[steps]]
+emit = '''
+{"id": "${turn_req}", "result": {"turn": {"id": "${turn_id}", "status": "inProgress", "error": null, "startedAt": 1798000010,
+  "items": [{"type": "userMessage", "id": "item-user-1", "content": "${input}"}]}}}
+{"method": "turn/started", "params": {"threadId": "${thread_id}", "turn": {"id": "${turn_id}", "status": "inProgress", "items": [], "error": null, "startedAt": 1798000010}}}
+{"method": "item/started", "params": {"threadId": "${thread_id}", "turnId": "${turn_id}", "startedAtMs": 1798000010000,
+  "item": {"type": "userMessage", "id": "item-user-1", "content": "${input}"}}}
+{"method": "item/completed", "params": {"threadId": "${thread_id}", "turnId": "${turn_id}", "completedAtMs": 1798000010000,
+  "item": {"type": "userMessage", "id": "item-user-1", "content": "${input}"}}}
+'''
+
+[[steps]]
+emit = '''
+{"method": "error", "params": {"threadId": "${thread_id}", "turnId": "${turn_id}", "willRetry": true,
+  "error": {"message": "The service is overloaded.", "codexErrorInfo": "serverOverloaded", "additionalDetails": null}}}
+{"method": "error", "params": {"threadId": "${thread_id}", "turnId": "${turn_id}", "willRetry": false, "error": {"message": "You have reached your usage limit.", "codexErrorInfo": "usageLimitExceeded", "additionalDetails": null}}}
+{"method": "turn/completed", "params": {"threadId": "${thread_id}", "turn": {"id": "${turn_id}", "status": "failed", "items": [], "error": {"message": "You have reached your usage limit.", "codexErrorInfo": "usageLimitExceeded", "additionalDetails": null},
+  "startedAt": 1798000010, "completedAt": 1798000020, "durationMs": 10000}}}
+'''

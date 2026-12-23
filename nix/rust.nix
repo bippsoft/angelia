@@ -14,6 +14,9 @@
         (craneLib.fileset.commonCargoSources ../crates)
         # `sqlx::migrate!` embeds these at compile time.
         (lib.fileset.fileFilter (file: file.hasExt "sql") ../crates/angelia-coordinator/migrations)
+        # The fake agent installs its fixture transcripts, and its tests read them.
+        ../crates/angelia-fake-agent/transcripts
+        ../crates/angelia-fake-agent/tests/transcripts
       ];
 
       src = lib.fileset.toSource {
@@ -48,9 +51,11 @@
           crate,
           bin,
           license,
+          extraArgs ? { },
         }:
         craneLib.buildPackage (
           commonArgs
+          // extraArgs
           // {
             inherit cargoArtifacts;
             pname = bin;
@@ -80,6 +85,18 @@
           crate = "angelia-cli";
           bin = "angelia";
           license = lib.licenses.asl20;
+        };
+        # The stand-in for `claude` and `codex` under ADR 0028. The fixture
+        # transcripts ship beside it, so VM and browser tests can name one by
+        # path through `ANGELIA_FAKE_AGENT_TRANSCRIPT`.
+        angelia-fake-agent = mkProgram {
+          crate = "angelia-fake-agent";
+          bin = "angelia-fake-agent";
+          license = lib.licenses.asl20;
+          extraArgs.postInstall = ''
+            mkdir -p $out/share/angelia-fake-agent
+            cp -r crates/angelia-fake-agent/transcripts $out/share/angelia-fake-agent/
+          '';
         };
       };
     in
@@ -117,6 +134,18 @@
             # The OTLP exporter tests build a rustls client, which on Linux
             # loads the system roots and fails when the sandbox has none.
             SSL_CERT_FILE = "${pkgs.cacert}/etc/ssl/certs/ca-bundle.crt";
+          }
+        );
+
+        # The fake agent's own tests, which drive the binary through every
+        # fixture. Later VM and Playwright checks can depend on this one alone.
+        fake-agent-nextest = craneLib.cargoNextest (
+          commonArgs
+          // {
+            inherit cargoArtifacts;
+            pname = "angelia-fake-agent";
+            cargoExtraArgs = "--locked";
+            cargoNextestExtraArgs = "-p angelia-fake-agent";
           }
         );
       };

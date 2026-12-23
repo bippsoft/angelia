@@ -13,6 +13,8 @@ Angelia matches behavior that users expect from existing tools. We implement tha
 2. Implementation works from the specification and this repository, not from the other project's source.
 3. Code we do take from another project, as a dependency or a vendored copy, keeps its license and notices. `cargo-deny` and the JavaScript license check enforce the allowed licenses under [ADR 0002](0002-license-split.md).
 
+A specification step may run a pinned vendor binary as a black box against local stand-ins for the vendor service, under a sandbox that blocks other network access, with no account and dummy credentials.
+
 Specifications are working material and are not committed.
 
 ## Consequences

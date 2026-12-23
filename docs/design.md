@@ -145,4 +145,5 @@ Angelia is in prerelease. No version numbers are cut until these milestones are 
 | [0037](adr/0037-protocol-code-generation.md) | Protocol code generation |
 | [0038](adr/0038-audit-log-schema-and-api.md) | Audit log schema and API |
 | [0039](adr/0039-local-owner-bootstrap-and-sessions.md) | Local owner bootstrap, passwords and sessions |
+| [0040](adr/0040-fake-agent-transcripts.md) | Fake agent and its transcript format |
 | [0041](adr/0041-nix-darwin-and-home-manager-modules.md) | nix-darwin and Home Manager modules |

@@ -1,0 +1,147 @@
+# A Bash call that needs a permission prompt. The answer picks the branch.
+# After an allow, a second Bash call runs without a prompt, as a command the
+# configuration allows, and exits with status 2.
+
+format = 1
+protocol = "claude"
+description = "Bash through the permission prompt tool, with allow, deny, deny with interrupt, an invalid reply and no answer"
+covers = ["user_message", "tool_call", "approval", "agent_message"]
+
+[vars]
+session_id = "0b8f1e57-7a2d-4f5c-8d0e-6f2b7a1c9e21"
+model = "claude-opus-5-6"
+prompt_tool = "mcp__angelia__approve"
+
+[[steps]]
+expect = '{"type": "user", "message": {"role": "user"}}'
+text = "List the files in the workspace."
+capture = { prompt = "/message/content" }
+
+[[steps]]
+emit = '''
+{"type": "system", "subtype": "init", "cwd": "${cwd}", "model": "${model}",
+ "tools": ["Task", "AskUserQuestion", "Bash", "Edit", "Read", "Write", "WebFetch", "WebSearch", "${prompt_tool}"],
+ "mcp_servers": [{"name": "angelia", "status": "connected", "source": "flag"}],
+ "permissionMode": "default", "apiKeySource": "ANTHROPIC_API_KEY", "claude_code_version": "2.1.356",
+ "slash_commands": [], "agents": [], "skills": [], "plugins": [], "output_style": "default",
+ "capabilities": ["ask_user_question_unanswered_v1"]}
+{"type": "user", "message": {"role": "user", "content": "${prompt}"}, "parent_tool_use_id": null, "isReplay": true, "uuid": "${input_uuid}"}
+{"type": "system", "subtype": "status", "status": "requesting"}
+{"type": "assistant", "parent_tool_use_id": null, "message": {
+  "id": "msg_01bash", "type": "message", "role": "assistant", "model": "${model}",
+  "content": [{"type": "tool_use", "id": "toolu_01ls", "name": "Bash", "input": {"command": "ls", "description": "List files"}}],
+  "stop_reason": null, "stop_sequence": null, "usage": {"input_tokens": 3, "output_tokens": 1}}}
+'''
+
+[[steps]]
+note = "The binary asks the daemon's prompt tool and waits."
+request = '{"tool_name": "Bash", "input": {"command": "ls", "description": "List files"}, "tool_use_id": "toolu_01ls"}'
+
+[[steps.on.allow.steps]]
+emit = '''
+{"type": "user", "parent_tool_use_id": null,
+ "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "toolu_01ls", "content": "README.md\nsrc"}]},
+ "tool_use_result": {"stdout": "README.md\nsrc", "stderr": "", "interrupted": false, "isImage": false, "noOutputExpected": false},
+ "tool_result_meta": [{"id": "toolu_01ls", "permission_decision": {"decision": "accept", "source": "user_temporary"}}]}
+{"type": "system", "subtype": "status", "status": "requesting"}
+{"type": "assistant", "parent_tool_use_id": null, "message": {
+  "id": "msg_02bash", "type": "message", "role": "assistant", "model": "${model}",
+  "content": [{"type": "tool_use", "id": "toolu_02ls", "name": "Bash", "input": {"command": "ls missing", "description": "List a missing directory"}}],
+  "stop_reason": null, "stop_sequence": null, "usage": {"input_tokens": 3, "output_tokens": 1}}}
+{"type": "user", "parent_tool_use_id": null,
+ "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "toolu_02ls", "is_error": true,
+   "content": "Exit code 2\nls: missing: No such file or directory"}]},
+ "tool_use_result": "Error: Exit code 2\nls: missing: No such file or directory",
+ "tool_result_meta": [{"id": "toolu_02ls", "permission_decision": {"decision": "accept", "source": "config"}}]}
+{"type": "system", "subtype": "status", "status": "requesting"}
+{"type": "assistant", "parent_tool_use_id": null, "message": {
+  "id": "msg_03bash", "type": "message", "role": "assistant", "model": "${model}",
+  "content": [{"type": "text", "text": "The workspace holds README.md and src."}],
+  "stop_reason": null, "stop_sequence": null, "usage": {"input_tokens": 3, "output_tokens": 1}}}
+{"type": "result", "subtype": "success", "is_error": false, "terminal_reason": "completed", "stop_reason": "end_turn",
+ "result": "The workspace holds README.md and src.", "num_turns": 3, "duration_ms": 2100, "duration_api_ms": 1900,
+ "user_message_uuid": "${input_uuid}", "total_cost_usd": 0.021,
+ "usage": {"input_tokens": 9, "output_tokens": 80, "cache_read_input_tokens": 8200, "cache_creation_input_tokens": 4100},
+ "modelUsage": {"${model}": {"inputTokens": 9, "outputTokens": 80, "cacheReadInputTokens": 8200, "cacheCreationInputTokens": 4100,
+   "webSearchRequests": 0, "costUSD": 0.021, "contextWindow": 1000000, "maxOutputTokens": 64000}},
+ "permission_denials": []}
+'''
+
+[steps.on.deny]
+capture = { reason = "/message" }
+
+[[steps.on.deny.steps]]
+emit = '''
+{"type": "user", "parent_tool_use_id": null,
+ "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "toolu_01ls", "is_error": true, "content": "${reason}"}]},
+ "tool_use_result": "Error: ${reason}",
+ "tool_result_meta": [{"id": "toolu_01ls", "non_execution_kind": "user-rejected", "permission_decision": {"decision": "reject", "source": "user_reject"}}]}
+{"type": "system", "subtype": "status", "status": "requesting"}
+{"type": "assistant", "parent_tool_use_id": null, "message": {
+  "id": "msg_02deny", "type": "message", "role": "assistant", "model": "${model}",
+  "content": [{"type": "text", "text": "I will not list the files."}],
+  "stop_reason": null, "stop_sequence": null, "usage": {"input_tokens": 3, "output_tokens": 1}}}
+{"type": "result", "subtype": "success", "is_error": false, "terminal_reason": "completed", "stop_reason": "end_turn",
+ "result": "I will not list the files.", "num_turns": 2, "duration_ms": 1500, "duration_api_ms": 1300,
+ "user_message_uuid": "${input_uuid}", "total_cost_usd": 0.014,
+ "usage": {"input_tokens": 6, "output_tokens": 40, "cache_read_input_tokens": 4100, "cache_creation_input_tokens": 4100},
+ "modelUsage": {"${model}": {"inputTokens": 6, "outputTokens": 40, "cacheReadInputTokens": 4100, "cacheCreationInputTokens": 4100,
+   "webSearchRequests": 0, "costUSD": 0.014, "contextWindow": 1000000, "maxOutputTokens": 64000}},
+ "permission_denials": [{"tool_name": "Bash", "tool_use_id": "toolu_01ls", "tool_input": {"command": "ls", "description": "List files"}}]}
+'''
+
+[[steps.on.deny_interrupt.steps]]
+note = "Whether the process reads a next prompt here is unconfirmed. It keeps reading and exits 1 once stdin closes."
+emit = '''
+{"type": "user", "parent_tool_use_id": null,
+ "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "toolu_01ls", "is_error": true, "content": "The user rejected this tool call."}]},
+ "tool_use_result": "Error: The user rejected this tool call.",
+ "tool_result_meta": [{"id": "toolu_01ls", "non_execution_kind": "user-rejected", "permission_decision": {"decision": "reject", "source": "user_reject"}}]}
+{"type": "user", "parent_tool_use_id": null, "message": {"role": "user", "content": [{"type": "text", "text": "[Request interrupted by user for tool use]"}]}}
+{"type": "result", "subtype": "error_during_execution", "is_error": true, "terminal_reason": "aborted_tools", "stop_reason": "tool_use",
+ "result": null, "errors": ["The user rejected a tool call and stopped the turn."], "num_turns": 1, "duration_ms": 1200, "duration_api_ms": 700,
+ "user_message_uuid": "${input_uuid}", "total_cost_usd": 0.007,
+ "usage": {"input_tokens": 3, "output_tokens": 20, "cache_read_input_tokens": 0, "cache_creation_input_tokens": 4100},
+ "modelUsage": {"${model}": {"inputTokens": 3, "outputTokens": 20, "cacheReadInputTokens": 0, "cacheCreationInputTokens": 4100,
+   "webSearchRequests": 0, "costUSD": 0.007, "contextWindow": 1000000, "maxOutputTokens": 64000}},
+ "permission_denials": [{"tool_name": "Bash", "tool_use_id": "toolu_01ls", "tool_input": {"command": "ls", "description": "List files"}}]}
+'''
+
+[[steps.on.deny_interrupt.steps]]
+end = 1
+
+[[steps.on.invalid.steps]]
+emit = '''
+{"type": "user", "parent_tool_use_id": null,
+ "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "toolu_01ls", "is_error": true, "content": "The permission prompt tool returned an invalid result."}]},
+ "tool_use_result": "Error: The permission prompt tool returned an invalid result.",
+ "tool_result_meta": [{"id": "toolu_01ls", "permission_decision": {"decision": "reject", "source": "config"}}]}
+{"type": "system", "subtype": "status", "status": "requesting"}
+{"type": "assistant", "parent_tool_use_id": null, "message": {
+  "id": "msg_02invalid", "type": "message", "role": "assistant", "model": "${model}",
+  "content": [{"type": "text", "text": "The permission check failed, so I did not list the files."}],
+  "stop_reason": null, "stop_sequence": null, "usage": {"input_tokens": 3, "output_tokens": 1}}}
+{"type": "result", "subtype": "success", "is_error": false, "terminal_reason": "completed", "stop_reason": "end_turn",
+ "result": "The permission check failed, so I did not list the files.", "num_turns": 2, "duration_ms": 1500, "duration_api_ms": 1300,
+ "user_message_uuid": "${input_uuid}", "total_cost_usd": 0.014,
+ "usage": {"input_tokens": 6, "output_tokens": 40, "cache_read_input_tokens": 4100, "cache_creation_input_tokens": 4100},
+ "modelUsage": {"${model}": {"inputTokens": 6, "outputTokens": 40, "cacheReadInputTokens": 4100, "cacheCreationInputTokens": 4100,
+   "webSearchRequests": 0, "costUSD": 0.014, "contextWindow": 1000000, "maxOutputTokens": 64000}},
+ "permission_denials": []}
+'''
+
+[[steps.on.interrupt.steps]]
+note = "SIGINT while the prompt has no answer. The prompt stays unanswered and the process exits 0."
+emit = '''
+{"type": "user", "parent_tool_use_id": null, "message": {"role": "user", "content": [{"type": "text", "text": "[Request interrupted by user]"}]}}
+{"type": "result", "subtype": "error_during_execution", "is_error": true, "terminal_reason": "aborted_tools", "stop_reason": "tool_use",
+ "result": null, "errors": ["The user interrupted the turn."], "num_turns": 1, "duration_ms": 5000, "duration_api_ms": 700,
+ "user_message_uuid": "${input_uuid}", "total_cost_usd": 0.007,
+ "usage": {"input_tokens": 3, "output_tokens": 20, "cache_read_input_tokens": 0, "cache_creation_input_tokens": 4100},
+ "modelUsage": {"${model}": {"inputTokens": 3, "outputTokens": 20, "cacheReadInputTokens": 0, "cacheCreationInputTokens": 4100,
+   "webSearchRequests": 0, "costUSD": 0.007, "contextWindow": 1000000, "maxOutputTokens": 64000}},
+ "permission_denials": []}
+'''
+
+[[steps.on.interrupt.steps]]
+exit = 0

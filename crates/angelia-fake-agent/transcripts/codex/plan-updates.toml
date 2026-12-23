@@ -1,0 +1,81 @@
+# Two plan updates in one turn. Each carries the whole plan, and the
+# second moves the steps along.
+
+format = 1
+protocol = "codex"
+description = "Two turn/plan/updated notifications that change step statuses"
+covers = ["user_message", "todo_list", "agent_message"]
+
+[vars]
+thread_id = "019b4f2a-1c00-7000-8000-000000000004"
+session_id = "019b4f2a-1c00-7000-8000-0000000000a4"
+turn_id = "019b4f2a-1c00-7000-8000-000000000104"
+model = "gpt-5.5-codex"
+version = "0.179.0"
+
+[[steps]]
+expect = '{"method": "initialize", "params": {"clientInfo": {}}}'
+capture = { init_id = "/id", client = "/params/clientInfo/name" }
+
+[[steps]]
+emit = '''
+{"id": "${init_id}", "result": {"codexHome": "${codex_home}", "platformFamily": "unix", "platformOs": "${platform_os}",
+ "userAgent": "${client}/${version} (${platform_os})"}}
+{"method": "remoteControl/status/changed", "params": {"status": "disabled"}}
+'''
+
+[[steps]]
+expect = '{"method": "initialized"}'
+
+[[steps]]
+expect = '{"method": "thread/start"}'
+capture = { start_id = "/id" }
+
+[[steps]]
+emit = '''
+{"id": "${start_id}", "result": {
+  "thread": {"id": "${thread_id}", "sessionId": "${session_id}", "cwd": "${cwd}", "model": "${model}", "modelProvider": "openai",
+    "preview": "", "ephemeral": false, "createdAt": 1798000000, "updatedAt": 1798000000, "status": {"type": "idle"},
+    "source": "appServer", "cliVersion": "${version}", "turns": []},
+  "model": "${model}", "modelProvider": "openai", "cwd": "${cwd}", "approvalPolicy": "on-request", "approvalsReviewer": "user",
+  "sandbox": {"type": "workspaceWrite", "writableRoots": ["${cwd}"], "networkAccess": false, "excludeTmpdirEnvVar": false, "excludeSlashTmp": false},
+  "reasoningEffort": "medium", "serviceTier": null}}
+{"method": "thread/started", "params": {"thread": {"id": "${thread_id}", "sessionId": "${session_id}", "cwd": "${cwd}", "model": "${model}",
+  "modelProvider": "openai", "preview": "", "ephemeral": false, "createdAt": 1798000000, "updatedAt": 1798000000,
+  "status": {"type": "idle"}, "source": "appServer", "cliVersion": "${version}", "turns": []}}}
+'''
+
+[[steps]]
+expect = '{"method": "turn/start", "params": {"threadId": "${thread_id}"}}'
+text = "Plan the release."
+capture = { turn_req = "/id", input = "/params/input" }
+
+[[steps]]
+emit = '''
+{"id": "${turn_req}", "result": {"turn": {"id": "${turn_id}", "status": "inProgress", "error": null, "startedAt": 1798000010,
+  "items": [{"type": "userMessage", "id": "item-user-1", "content": "${input}"}]}}}
+{"method": "turn/started", "params": {"threadId": "${thread_id}", "turn": {"id": "${turn_id}", "status": "inProgress", "items": [], "error": null, "startedAt": 1798000010}}}
+{"method": "item/started", "params": {"threadId": "${thread_id}", "turnId": "${turn_id}", "startedAtMs": 1798000010000,
+  "item": {"type": "userMessage", "id": "item-user-1", "content": "${input}"}}}
+{"method": "item/completed", "params": {"threadId": "${thread_id}", "turnId": "${turn_id}", "completedAtMs": 1798000010000,
+  "item": {"type": "userMessage", "id": "item-user-1", "content": "${input}"}}}
+'''
+
+[[steps]]
+emit = '''
+{"method": "turn/plan/updated", "params": {"threadId": "${thread_id}", "turnId": "${turn_id}", "explanation": "Two steps to a release.",
+  "plan": [{"step": "Update the changelog", "status": "inProgress"}, {"step": "Tag the release", "status": "pending"}]}}
+{"method": "turn/plan/updated", "params": {"threadId": "${thread_id}", "turnId": "${turn_id}", "explanation": "The changelog is done.",
+  "plan": [{"step": "Update the changelog", "status": "completed"}, {"step": "Tag the release", "status": "inProgress"}]}}
+{"method": "item/started", "params": {"threadId": "${thread_id}", "turnId": "${turn_id}", "startedAtMs": 1798000015000,
+  "item": {"type": "agentMessage", "id": "item-agent-1", "text": "", "phase": "final_answer"}}}
+{"method": "item/agentMessage/delta", "params": {"threadId": "${thread_id}", "turnId": "${turn_id}", "itemId": "item-agent-1", "delta": "The changelog is done and the tag is next."}}
+{"method": "item/completed", "params": {"threadId": "${thread_id}", "turnId": "${turn_id}", "completedAtMs": 1798000015100,
+  "item": {"type": "agentMessage", "id": "item-agent-1", "text": "The changelog is done and the tag is next.", "phase": "final_answer"}}}
+{"method": "thread/tokenUsage/updated", "params": {"threadId": "${thread_id}", "turnId": "${turn_id}", "tokenUsage": {
+  "last": {"inputTokens": 2400, "cachedInputTokens": 1600, "outputTokens": 300, "reasoningOutputTokens": 80, "totalTokens": 2700},
+  "total": {"inputTokens": 3600, "cachedInputTokens": 2400, "outputTokens": 450, "reasoningOutputTokens": 120, "totalTokens": 4050},
+  "modelContextWindow": 272000}}}
+{"method": "turn/completed", "params": {"threadId": "${thread_id}", "turn": {"id": "${turn_id}", "status": "completed", "items": [], "error": null,
+  "startedAt": 1798000010, "completedAt": 1798000020, "durationMs": 10000}}}
+'''

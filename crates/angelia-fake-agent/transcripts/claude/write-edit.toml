@@ -1,0 +1,101 @@
+# A Write that creates a file, then an Edit of it. Each goes through the
+# permission prompt tool. The Write must be allowed, and the Edit branches on
+# allow and deny.
+
+format = 1
+protocol = "claude"
+description = "Write to a new file and an Edit of it, each approved, with a denied Edit as the other path"
+covers = ["user_message", "diff", "approval", "agent_message"]
+
+[vars]
+session_id = "3c4d2b8e-1f9a-4e6b-b7c5-2a8d9e0f1a32"
+model = "claude-opus-5-6"
+prompt_tool = "mcp__angelia__approve"
+
+[[steps]]
+expect = '{"type": "user", "message": {"role": "user"}}'
+text = "Create notes.md, then retitle it."
+capture = { prompt = "/message/content" }
+
+[[steps]]
+emit = '''
+{"type": "system", "subtype": "init", "cwd": "${cwd}", "model": "${model}",
+ "tools": ["Task", "AskUserQuestion", "Bash", "Edit", "Read", "Write", "WebFetch", "WebSearch", "${prompt_tool}"],
+ "mcp_servers": [{"name": "angelia", "status": "connected", "source": "flag"}],
+ "permissionMode": "default", "apiKeySource": "ANTHROPIC_API_KEY", "claude_code_version": "2.1.356",
+ "slash_commands": [], "agents": [], "skills": [], "plugins": [], "output_style": "default",
+ "capabilities": ["ask_user_question_unanswered_v1"]}
+{"type": "user", "message": {"role": "user", "content": "${prompt}"}, "parent_tool_use_id": null, "isReplay": true, "uuid": "${input_uuid}"}
+{"type": "system", "subtype": "status", "status": "requesting"}
+{"type": "assistant", "parent_tool_use_id": null, "message": {
+  "id": "msg_01write", "type": "message", "role": "assistant", "model": "${model}",
+  "content": [{"type": "tool_use", "id": "toolu_01write", "name": "Write", "input": {"file_path": "${cwd}/notes.md", "content": "# Notes\n\nFirst entry.\n"}}],
+  "stop_reason": null, "stop_sequence": null, "usage": {"input_tokens": 3, "output_tokens": 1}}}
+'''
+
+[[steps]]
+request = '{"tool_name": "Write", "input": {"file_path": "${cwd}/notes.md", "content": "# Notes\n\nFirst entry.\n"}, "tool_use_id": "toolu_01write"}'
+
+[[steps.on.allow.steps]]
+emit = '''
+{"type": "user", "parent_tool_use_id": null,
+ "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "toolu_01write", "content": "File created successfully at: ${cwd}/notes.md"}]},
+ "tool_use_result": {"type": "create", "filePath": "${cwd}/notes.md", "content": "# Notes\n\nFirst entry.\n",
+   "structuredPatch": [], "originalFile": null, "userModified": false},
+ "tool_result_meta": [{"id": "toolu_01write", "write_kind": "create", "permission_decision": {"decision": "accept", "source": "user_temporary"}}]}
+{"type": "system", "subtype": "status", "status": "requesting"}
+{"type": "assistant", "parent_tool_use_id": null, "message": {
+  "id": "msg_02edit", "type": "message", "role": "assistant", "model": "${model}",
+  "content": [{"type": "tool_use", "id": "toolu_02edit", "name": "Edit",
+    "input": {"file_path": "${cwd}/notes.md", "old_string": "# Notes", "new_string": "# Project notes", "replace_all": false}}],
+  "stop_reason": null, "stop_sequence": null, "usage": {"input_tokens": 3, "output_tokens": 1}}}
+'''
+
+[[steps]]
+request = '{"tool_name": "Edit", "input": {"file_path": "${cwd}/notes.md", "old_string": "# Notes", "new_string": "# Project notes", "replace_all": false}, "tool_use_id": "toolu_02edit"}'
+
+[[steps.on.allow.steps]]
+emit = '''
+{"type": "user", "parent_tool_use_id": null,
+ "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "toolu_02edit", "content": "The file ${cwd}/notes.md has been updated."}]},
+ "tool_use_result": {"filePath": "${cwd}/notes.md", "oldString": "# Notes", "newString": "# Project notes",
+   "originalFile": "# Notes\n\nFirst entry.\n", "userModified": false, "replaceAll": false,
+   "structuredPatch": [{"oldStart": 1, "oldLines": 3, "newStart": 1, "newLines": 3, "lines": ["-# Notes", "+# Project notes", " ", " First entry."]}]},
+ "tool_result_meta": [{"id": "toolu_02edit", "write_kind": "update", "permission_decision": {"decision": "accept", "source": "user_temporary"}}]}
+{"type": "system", "subtype": "status", "status": "requesting"}
+{"type": "assistant", "parent_tool_use_id": null, "message": {
+  "id": "msg_03done", "type": "message", "role": "assistant", "model": "${model}",
+  "content": [{"type": "text", "text": "Created notes.md and retitled it."}],
+  "stop_reason": null, "stop_sequence": null, "usage": {"input_tokens": 3, "output_tokens": 1}}}
+{"type": "result", "subtype": "success", "is_error": false, "terminal_reason": "completed", "stop_reason": "end_turn",
+ "result": "Created notes.md and retitled it.", "num_turns": 3, "duration_ms": 3000, "duration_api_ms": 2500,
+ "user_message_uuid": "${input_uuid}", "total_cost_usd": 0.024,
+ "usage": {"input_tokens": 9, "output_tokens": 120, "cache_read_input_tokens": 8200, "cache_creation_input_tokens": 4100},
+ "modelUsage": {"${model}": {"inputTokens": 9, "outputTokens": 120, "cacheReadInputTokens": 8200, "cacheCreationInputTokens": 4100,
+   "webSearchRequests": 0, "costUSD": 0.024, "contextWindow": 1000000, "maxOutputTokens": 64000}},
+ "permission_denials": []}
+'''
+
+[steps.on.deny]
+capture = { reason = "/message" }
+
+[[steps.on.deny.steps]]
+emit = '''
+{"type": "user", "parent_tool_use_id": null,
+ "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "toolu_02edit", "is_error": true, "content": "${reason}"}]},
+ "tool_use_result": "Error: ${reason}",
+ "tool_result_meta": [{"id": "toolu_02edit", "non_execution_kind": "user-rejected", "permission_decision": {"decision": "reject", "source": "user_reject"}}]}
+{"type": "system", "subtype": "status", "status": "requesting"}
+{"type": "assistant", "parent_tool_use_id": null, "message": {
+  "id": "msg_03deny", "type": "message", "role": "assistant", "model": "${model}",
+  "content": [{"type": "text", "text": "Created notes.md and left its title as it was."}],
+  "stop_reason": null, "stop_sequence": null, "usage": {"input_tokens": 3, "output_tokens": 1}}}
+{"type": "result", "subtype": "success", "is_error": false, "terminal_reason": "completed", "stop_reason": "end_turn",
+ "result": "Created notes.md and left its title as it was.", "num_turns": 3, "duration_ms": 3000, "duration_api_ms": 2500,
+ "user_message_uuid": "${input_uuid}", "total_cost_usd": 0.024,
+ "usage": {"input_tokens": 9, "output_tokens": 120, "cache_read_input_tokens": 8200, "cache_creation_input_tokens": 4100},
+ "modelUsage": {"${model}": {"inputTokens": 9, "outputTokens": 120, "cacheReadInputTokens": 8200, "cacheCreationInputTokens": 4100,
+   "webSearchRequests": 0, "costUSD": 0.024, "contextWindow": 1000000, "maxOutputTokens": 64000}},
+ "permission_denials": [{"tool_name": "Edit", "tool_use_id": "toolu_02edit",
+   "tool_input": {"file_path": "${cwd}/notes.md", "old_string": "# Notes", "new_string": "# Project notes", "replace_all": false}}]}
+'''

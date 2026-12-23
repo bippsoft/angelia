@@ -1,0 +1,27 @@
+# Exercises a request step that gets no answer before its timeout. The
+# fixtures leave timeouts out, since how the vendor binary treats a request
+# that is never answered is unconfirmed.
+
+format = 1
+protocol = "codex"
+
+[vars]
+thread_id = "019b4f2a-1c00-7000-8000-0000000000ff"
+turn_id = "019b4f2a-1c00-7000-8000-0000000001ff"
+
+[[steps]]
+expect = '{"method": "initialize"}'
+capture = { init_id = "/id" }
+
+[[steps]]
+emit = '{"id": "${init_id}", "result": {"codexHome": "${codex_home}", "platformFamily": "unix", "platformOs": "${platform_os}", "userAgent": "t"}}'
+
+[[steps]]
+request = '''
+{"method": "item/tool/requestUserInput", "params": {"threadId": "${thread_id}", "turnId": "${turn_id}", "itemId": "item-ask-1",
+ "isBlocking": true, "questions": [{"id": "q", "header": "Q", "question": "Anything?", "isOther": true, "isSecret": false}]}}
+'''
+timeout_ms = 200
+
+[[steps.on.timeout.steps]]
+emit = '{"method": "warning", "params": {"message": "no answer"}}'

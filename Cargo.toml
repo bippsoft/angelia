@@ -23,6 +23,11 @@ serde = { version = "1.0.230", features = ["derive"] }
 thiserror = "2.0.21"
 url = "2.5.9"
 
+# The fake agent of ADR 0040 reads TOML transcripts and has to answer SIGINT
+# and SIGTERM as the `claude` binary does.
+signal-hook = { version = "0.4.6", default-features = false, features = ["iterator"] }
+toml = { version = "0.8.23", default-features = false, features = ["parse"] }
+
 # Logs, traces and OpenTelemetry export under ADR 0014.
 opentelemetry = { version = "0.33.1", default-features = false, features = ["trace"] }
 opentelemetry-otlp = { version = "0.33.1", default-features = false, features = ["http-proto", "reqwest-blocking-client", "reqwest-rustls", "trace"] }

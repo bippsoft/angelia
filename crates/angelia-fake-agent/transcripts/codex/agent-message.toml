@@ -1,0 +1,93 @@
+# The handshake, one thread and one turn with a user message, a streamed
+# reasoning summary, a streamed agent message and token use. The fake agent
+# itself refuses requests before initialize, a second initialize and unknown
+# methods, so this transcript also serves the tests of those errors.
+
+format = 1
+protocol = "codex"
+description = "A turn with a user message, streamed reasoning and a streamed agent message"
+covers = ["user_message", "thinking", "agent_message"]
+
+[vars]
+thread_id = "019b4f2a-1c00-7000-8000-000000000001"
+session_id = "019b4f2a-1c00-7000-8000-0000000000a1"
+turn_id = "019b4f2a-1c00-7000-8000-000000000101"
+model = "gpt-5.5-codex"
+version = "0.179.0"
+
+[[steps]]
+expect = '{"method": "initialize", "params": {"clientInfo": {}}}'
+capture = { init_id = "/id", client = "/params/clientInfo/name" }
+
+[[steps]]
+emit = '''
+{"id": "${init_id}", "result": {"codexHome": "${codex_home}", "platformFamily": "unix", "platformOs": "${platform_os}",
+ "userAgent": "${client}/${version} (${platform_os})"}}
+{"method": "remoteControl/status/changed", "params": {"status": "disabled"}}
+'''
+
+[[steps]]
+expect = '{"method": "initialized"}'
+
+[[steps]]
+expect = '{"method": "thread/start"}'
+capture = { start_id = "/id" }
+
+[[steps]]
+emit = '''
+{"id": "${start_id}", "result": {
+  "thread": {"id": "${thread_id}", "sessionId": "${session_id}", "cwd": "${cwd}", "model": "${model}", "modelProvider": "openai",
+    "preview": "", "ephemeral": false, "createdAt": 1798000000, "updatedAt": 1798000000, "status": {"type": "idle"},
+    "source": "appServer", "cliVersion": "${version}", "turns": []},
+  "model": "${model}", "modelProvider": "openai", "cwd": "${cwd}", "approvalPolicy": "on-request", "approvalsReviewer": "user",
+  "sandbox": {"type": "workspaceWrite", "writableRoots": ["${cwd}"], "networkAccess": false, "excludeTmpdirEnvVar": false, "excludeSlashTmp": false},
+  "reasoningEffort": "medium", "serviceTier": null}}
+{"method": "thread/started", "params": {"thread": {"id": "${thread_id}", "sessionId": "${session_id}", "cwd": "${cwd}", "model": "${model}",
+  "modelProvider": "openai", "preview": "", "ephemeral": false, "createdAt": 1798000000, "updatedAt": 1798000000,
+  "status": {"type": "idle"}, "source": "appServer", "cliVersion": "${version}", "turns": []}}}
+'''
+
+[[steps]]
+expect = '{"method": "turn/start", "params": {"threadId": "${thread_id}"}}'
+text = "What does this repository do?"
+capture = { turn_req = "/id", input = "/params/input" }
+
+[[steps]]
+emit = '''
+{"id": "${turn_req}", "result": {"turn": {"id": "${turn_id}", "status": "inProgress", "error": null, "startedAt": 1798000010,
+  "items": [{"type": "userMessage", "id": "item-user-1", "content": "${input}"}]}}}
+{"method": "turn/started", "params": {"threadId": "${thread_id}", "turn": {"id": "${turn_id}", "status": "inProgress", "items": [], "error": null, "startedAt": 1798000010}}}
+{"method": "thread/status/changed", "params": {"threadId": "${thread_id}", "status": {"type": "active", "activeFlags": []}}}
+{"method": "item/started", "params": {"threadId": "${thread_id}", "turnId": "${turn_id}", "startedAtMs": 1798000010000,
+  "item": {"type": "userMessage", "id": "item-user-1", "content": "${input}"}}}
+{"method": "item/completed", "params": {"threadId": "${thread_id}", "turnId": "${turn_id}", "completedAtMs": 1798000010000,
+  "item": {"type": "userMessage", "id": "item-user-1", "content": "${input}"}}}
+{"method": "item/started", "params": {"threadId": "${thread_id}", "turnId": "${turn_id}", "startedAtMs": 1798000010100,
+  "item": {"type": "reasoning", "id": "item-reason-1", "summary": [], "content": []}}}
+{"method": "item/reasoning/summaryPartAdded", "params": {"threadId": "${thread_id}", "turnId": "${turn_id}", "itemId": "item-reason-1", "summaryIndex": 0}}
+{"method": "item/reasoning/summaryTextDelta", "params": {"threadId": "${thread_id}", "turnId": "${turn_id}", "itemId": "item-reason-1", "summaryIndex": 0, "delta": "Reading the README"}}
+{"method": "item/reasoning/summaryPartAdded", "params": {"threadId": "${thread_id}", "turnId": "${turn_id}", "itemId": "item-reason-1", "summaryIndex": 1}}
+{"method": "item/reasoning/summaryTextDelta", "params": {"threadId": "${thread_id}", "turnId": "${turn_id}", "itemId": "item-reason-1", "summaryIndex": 1, "delta": "Summarizing the purpose"}}
+{"method": "item/completed", "params": {"threadId": "${thread_id}", "turnId": "${turn_id}", "completedAtMs": 1798000011000,
+  "item": {"type": "reasoning", "id": "item-reason-1", "summary": ["Reading the README", "Summarizing the purpose"], "content": []}}}
+{"method": "item/started", "params": {"threadId": "${thread_id}", "turnId": "${turn_id}", "startedAtMs": 1798000011100,
+  "item": {"type": "agentMessage", "id": "item-agent-1", "text": "", "phase": "final_answer"}}}
+{"method": "item/agentMessage/delta", "params": {"threadId": "${thread_id}", "turnId": "${turn_id}", "itemId": "item-agent-1", "delta": "It is a demo "}}
+'''
+
+[[steps]]
+pause_ms = 20
+
+[[steps]]
+emit = '''
+{"method": "item/agentMessage/delta", "params": {"threadId": "${thread_id}", "turnId": "${turn_id}", "itemId": "item-agent-1", "delta": "service."}}
+{"method": "item/completed", "params": {"threadId": "${thread_id}", "turnId": "${turn_id}", "completedAtMs": 1798000012000, "contentTokenCount": 6,
+  "item": {"type": "agentMessage", "id": "item-agent-1", "text": "It is a demo service.", "phase": "final_answer"}}}
+{"method": "thread/tokenUsage/updated", "params": {"threadId": "${thread_id}", "turnId": "${turn_id}", "tokenUsage": {
+  "last": {"inputTokens": 1200, "cachedInputTokens": 800, "outputTokens": 150, "reasoningOutputTokens": 40, "totalTokens": 1350},
+  "total": {"inputTokens": 1200, "cachedInputTokens": 800, "outputTokens": 150, "reasoningOutputTokens": 40, "totalTokens": 1350},
+  "modelContextWindow": 272000}}}
+{"method": "turn/completed", "params": {"threadId": "${thread_id}", "turn": {"id": "${turn_id}", "status": "completed", "items": [], "error": null,
+  "startedAt": 1798000010, "completedAt": 1798000012, "durationMs": 2000}}}
+{"method": "thread/status/changed", "params": {"threadId": "${thread_id}", "status": {"type": "idle"}}}
+'''

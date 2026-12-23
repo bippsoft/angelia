@@ -8,6 +8,9 @@
 
 use super::{Identity, LOCAL_ISSUER, Storage, StorageError, UserId};
 
+// `AuthStorage` cases under ADR 0039.
+pub(crate) mod auth;
+
 /// A fresh database for one test, which can be opened more than once.
 pub(crate) trait Fixture {
     type Backend: Storage;
@@ -26,6 +29,8 @@ macro_rules! storage_tests {
         mod conformance {
             // The audit log cases, which also need the backend to implement `RawStatement`.
             $crate::storage::audit::conformance::audit_tests!($fixture);
+            // The cases for `AuthStorage` under ADR 0039, in a nested `auth` module.
+            $crate::storage::conformance::auth::auth_storage_tests!($fixture);
 
             $crate::storage::conformance::storage_tests!(
                 @storage $fixture;

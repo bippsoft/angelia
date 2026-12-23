@@ -20,6 +20,8 @@ use super::{
 
 // The audit log on SQLite, under ADR 0038.
 mod audit;
+// `AuthStorage` for this backend, under ADR 0039.
+mod auth;
 
 /// The SQLite migrations, embedded at compile time from `migrations/sqlite/`.
 static MIGRATOR: Migrator = sqlx::migrate!("./migrations/sqlite");

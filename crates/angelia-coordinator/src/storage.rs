@@ -32,6 +32,14 @@ pub use audit::{AuditAction, AuditActor, AuditEvent, AuditEventId, AuditLog, Aud
 /// never collide with an OIDC issuer.
 pub const LOCAL_ISSUER: &str = "local";
 
+// The local owner account, bootstrap token and sessions under ADR 0039, in
+// their own trait so that `Storage` itself stays as it is.
+mod auth;
+
+pub use auth::{
+    AuthStorage, BootstrapOutcome, BootstrapToken, StoredSession, TokenHash, stored_time,
+};
+
 /// The coordinator's own id for a user, which other tables refer to.
 ///
 /// It is a UUIDv7 that the coordinator generates when it creates the user,
@@ -94,9 +102,10 @@ pub struct User {
 /// The operations the coordinator needs from a database.
 ///
 /// Every backend gives the same answers to the same calls, which the shared
-/// tests in `conformance` check. The audit log is the supertrait [`AuditLog`].
+/// tests in `conformance` check. The audit log is the supertrait [`AuditLog`],
+/// and the local owner account and sessions are the supertrait [`AuthStorage`].
 #[async_trait]
-pub trait Storage: AuditLog + Send + Sync {
+pub trait Storage: AuditLog + AuthStorage + Send + Sync {
     /// Creates a user holding `identity` under a newly generated [`UserId`]
     /// and returns the stored user. Fails with [`StorageError::UserExists`]
     /// when another user holds `identity` and with

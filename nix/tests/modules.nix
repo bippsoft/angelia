@@ -5,6 +5,10 @@
 # active. The issue that adds the coordinator listener changes the coordinator
 # subtest to `wait_for_unit` and `wait_for_open_port`.
 #
+# The coordinator's first start arms the bootstrap token from its credential,
+# and `angelia-coordinator-owner-bootstrap` then sets the owner password with
+# it once, under ADR 0039.
+#
 # `testTools` stands in for `daemon-tools`, so the test closure holds no
 # unfree `claude` binary and needs no Cachix filter, per ADR 0036.
 {
@@ -14,7 +18,9 @@
 }:
 let
   tokenFile = "/run/angelia-test/bootstrap-token";
-  token = "angelia-test-bootstrap-token";
+  # At least the 32 bytes the coordinator requires of a configured token.
+  token = "angelia-test-bootstrap-token-0123456789";
+  password = "correct horse battery staple";
 in
 pkgs.testers.runNixOSTest {
   name = "angelia-modules";
@@ -59,6 +65,17 @@ pkgs.testers.runNixOSTest {
           return machine.succeed(f"systemctl show --value -p {prop} {unit}").strip()
 
 
+      def events(text):
+          """The JSON log events in `text`, each as its `fields`."""
+          found = []
+          for line in text.splitlines():
+              try:
+                  found.append(json.loads(line).get("fields", {}))
+              except ValueError:
+                  continue
+          return found
+
+
       def wait_for_exit(unit):
           machine.wait_until_succeeds(
               f"test \"$(systemctl show --value -p ExecMainExitTimestampMonotonic {unit})\" != 0"
@@ -73,16 +90,12 @@ pkgs.testers.runNixOSTest {
       with subtest("coordinator reads the token from its credential and logs it redacted"):
           wait_for_exit("angelia-coordinator.service")
 
-          effective = {}
           journal = machine.succeed("journalctl -b -o cat -u angelia-coordinator.service")
-          for line in journal.splitlines():
-              try:
-                  event = json.loads(line)
-              except ValueError:
-                  continue
-              fields = event.get("fields", {})
-              if fields.get("message") == "effective configuration":
-                  effective[fields["option"]] = fields["value"]
+          effective = {
+              fields["option"]: fields["value"]
+              for fields in events(journal)
+              if fields.get("message") == "effective configuration"
+          }
           print(json.dumps(effective, indent=2))
 
           credential = "/run/credentials/angelia-coordinator.service/bootstrapToken"
@@ -91,9 +104,64 @@ pkgs.testers.runNixOSTest {
           assert effective.get("log.format") == "json", effective
           assert "${token}" not in journal
 
+          # The configured token is armed from the credential, and no token is generated.
+          armed = [
+              fields
+              for fields in events(journal)
+              if fields.get("message", "").startswith("no owner account exists")
+          ]
+          assert len(armed) == 1, armed
+          assert armed[0].get("origin") == f"credential {credential}", armed
+          assert "bootstrap_token" not in armed[0], armed
+          assert "agb_" not in journal
+
           machine.succeed("grep -qxF 'bootstrapTokenFile = \"${tokenFile}\"' ${configFile}")
           machine.fail("grep -qF '${token}' ${configFile}")
           assert show("angelia-coordinator.service", "DynamicUser") == "yes"
+
+      with subtest("the owner password is set with the token once"):
+          command = "printf '%s\\n' '${password}' | angelia-coordinator-owner-bootstrap --password-file - 2>&1"
+
+          first = machine.succeed(command)
+          print(first)
+          assert "Created the owner account `owner`" in first, first
+          used = [fields for fields in events(first) if fields.get("message") == "using the configured bootstrap token"]
+          assert len(used) == 1, first
+          assert used[0]["origin"].startswith("credential /run/credentials/run-"), used
+          assert used[0]["origin"].endswith("/bootstrapToken"), used
+
+          status, second = machine.execute(command)
+          print(second)
+          assert status != 0, second
+          assert "the owner account already exists" in second, second
+
+          for output in [first, second]:
+              assert "${token}" not in output
+              assert "${password}" not in output
+
+          # The transient unit ran as the service's dynamic user, so the
+          # service can still open every file it left.
+          machine.succeed("test -z \"$(find /var/lib/private/angelia-coordinator -user root)\"")
+
+      with subtest("a start after the bootstrap issues no token"):
+          unit = "angelia-coordinator.service"
+          before = show(unit, "InvocationID")
+          machine.succeed(f"systemctl start {unit}")
+          machine.wait_until_succeeds(
+              f"test \"$(systemctl show --value -p InvocationID {unit})\" != {before}"
+              f" && test \"$(systemctl show --value -p ActiveState {unit})\" = inactive"
+          )
+          assert show(unit, "Result") == "success", show(unit, "Result")
+          invocation = show(unit, "InvocationID")
+          journal = machine.succeed(f"journalctl -b -o cat _SYSTEMD_INVOCATION_ID={invocation}")
+          messages = [fields.get("message") for fields in events(journal)]
+          assert "the owner account exists, so no bootstrap token is issued" in messages, messages
+          assert "agb_" not in journal
+
+          # Nothing on the host logged the token or the password.
+          everything = machine.succeed("journalctl -b -o cat")
+          assert "${token}" not in everything
+          assert "${password}" not in everything
 
       with subtest("daemon runs as its own user with the tools on PATH"):
           wait_for_exit("angelia-daemon.service")

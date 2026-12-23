@@ -83,6 +83,42 @@ let
 
   configFile = settingsFormat.generate "angelia-coordinator.toml" (dropNulls cfg.settings);
 
+  # `angelia-coordinator owner bootstrap` in a transient unit as the service's
+  # dynamic user, with its state directory and credentials. Run as root
+  # directly, the command would leave root-owned files in the state directory
+  # and could not read the credential. Secrets reach it on standard input.
+  ownerBootstrap = pkgs.writeShellApplication {
+    name = "angelia-coordinator-owner-bootstrap";
+    runtimeInputs = [ config.systemd.package ];
+    text = ''
+      exec systemd-run ${
+        lib.escapeShellArgs (
+          [
+            "--quiet"
+            "--wait"
+            "--pipe"
+            "--collect"
+            "--service-type=exec"
+            "--property=DynamicUser=yes"
+            "--property=User=angelia-coordinator"
+            "--property=StateDirectory=${lib.removePrefix "/var/lib/" cfg.settings.stateDir}"
+            "--property=StateDirectoryMode=0700"
+            "--property=UMask=0077"
+          ]
+          ++ map (secret: "--property=LoadCredential=${secret.credential}:${secret.path}") setSecrets
+          ++ [
+            "--"
+            (lib.getExe cfg.package)
+            "--config"
+            "${configFile}"
+            "owner"
+            "bootstrap"
+          ]
+        )
+      } "$@"
+    '';
+  };
+
   databaseUrl = cfg.settings.database.url;
   urlHasPassword =
     url:
@@ -132,7 +168,15 @@ in
 
           webDir = nullable types.path "Directory of the web build. The package wrapper sets the bundled build.";
 
-          bootstrapTokenFile = secretFile "File holding the bootstrap token for the local owner account.";
+          bootstrapTokenFile = secretFile ''
+            File holding the bootstrap token for the local owner account, at
+            least 32 bytes long. Without it the coordinator generates a token
+            and logs it once. `angelia-coordinator-owner-bootstrap
+            --password-file -` sets the owner password with this token, read
+            from its credential, and the password from standard input. With a
+            generated token, pass `--token-file - --password-file -` and give
+            the token and the password on two lines.
+          '';
 
           database = {
             url = nullable types.str ''
@@ -181,6 +225,8 @@ in
           message = "services.angelia-coordinator.settings.stateDir must be under /var/lib, since the unit creates it as its StateDirectory.";
         }
       ];
+
+    environment.systemPackages = [ ownerBootstrap ];
 
     systemd.services.angelia-coordinator = {
       description = "Angelia coordinator";

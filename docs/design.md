@@ -143,3 +143,4 @@ Angelia is in prerelease. No version numbers are cut until these milestones are 
 | [0035](adr/0035-storage-trait-and-runtime-queries.md) | Storage trait and runtime queries |
 | [0036](adr/0036-nixos-modules.md) | NixOS modules |
 | [0038](adr/0038-audit-log-schema-and-api.md) | Audit log schema and API |
+| [0039](adr/0039-local-owner-bootstrap-and-sessions.md) | Local owner bootstrap, passwords and sessions |

@@ -3,7 +3,8 @@
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-use angelia_coordinator::config::{Config, Environment};
+use angelia_coordinator::config::{Config, Database, Environment};
+use angelia_coordinator::storage::{self, StorageError};
 use angelia_coordinator::telemetry::Telemetry;
 use clap::Parser;
 
@@ -40,8 +41,32 @@ fn main() -> ExitCode {
 
     config.log_effective();
 
+    let status = match tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+    {
+        Ok(runtime) => match runtime.block_on(open_storage(&config.database)) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => {
+                tracing::error!(%error, "cannot open storage");
+                ExitCode::FAILURE
+            }
+        },
+        Err(error) => {
+            tracing::error!(%error, "cannot start the async runtime");
+            ExitCode::FAILURE
+        }
+    };
+
     telemetry.shutdown();
-    ExitCode::SUCCESS
+    status
+}
+
+/// Opens or creates the database and applies its migrations.
+async fn open_storage(database: &Database) -> Result<(), StorageError> {
+    let storage = storage::open(database).await?;
+    storage.close().await;
+    Ok(())
 }
 
 #[cfg(test)]

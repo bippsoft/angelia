@@ -14,6 +14,8 @@
           ../Cargo.toml
           ../Cargo.lock
           (craneLib.fileset.commonCargoSources ../crates)
+          # `sqlx::migrate!` embeds these at compile time.
+          (lib.fileset.fileFilter (file: file.hasExt "sql") ../crates/angelia-coordinator/migrations)
         ];
       };
 

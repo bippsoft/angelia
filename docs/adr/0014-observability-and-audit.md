@@ -13,7 +13,7 @@ All Rust programs use the `tracing` crate for logs and spans. An OTLP exporter i
 
 Every RPC carries a trace context in its envelope, so a span started on a client or coordinator continues on the daemon and in the agent adapter.
 
-The audit log is a separate append-only table in the coordinator database, described in [ADR 0010](0010-coordinator-storage.md). It records signing requests and their outcomes, landings, approvals answered by a person, approvals answered automatically by a rule from [ADR 0019](0019-agent-permissions-and-approval-rules.md), daemon enrollment, and changes to roles and rules. Each row names the actor by `(issuer, subject)`, the tenant, the daemon and the object affected. The coordinator never updates or deletes audit rows.
+The audit log is a separate append-only table in the coordinator database, described in [ADR 0010](0010-coordinator-storage.md). It records signing requests and their outcomes, landings, approvals answered by a person, approvals answered automatically by a rule from [ADR 0019](0019-agent-permissions-and-approval-rules.md), daemon enrollment, and changes to roles and rules. Each row names the actor by the user id from [ADR 0035](0035-storage-trait-and-runtime-queries.md), the tenant, the daemon and the object affected. The coordinator never updates or deletes audit rows.
 
 ## Consequences
 

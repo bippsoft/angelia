@@ -147,3 +147,4 @@ Angelia is in prerelease. No version numbers are cut until these milestones are 
 | [0039](adr/0039-local-owner-bootstrap-and-sessions.md) | Local owner bootstrap, passwords and sessions |
 | [0040](adr/0040-fake-agent-transcripts.md) | Fake agent and its transcript format |
 | [0041](adr/0041-nix-darwin-and-home-manager-modules.md) | nix-darwin and Home Manager modules |
+| [0042](adr/0042-postgres-backend-and-test-server.md) | Postgres backend and its test server |

@@ -151,7 +151,11 @@ in
               database = {
                 url = nullable types.str ''
                   Postgres URL with the `postgres` or `postgresql` scheme and no
-                  password. Leave it unset to use SQLite in `stateDir`.
+                  password. It names the host or socket directory, the user and the
+                  database, since the coordinator reads no `PG*` environment
+                  variable. Over TCP, add `sslmode=verify-full` so the coordinator
+                  checks the server certificate and host name. Leave it unset to
+                  use SQLite in `stateDir`.
                 '';
                 passwordFile = secretFile "File holding the password for the role in `database.url`.";
               };

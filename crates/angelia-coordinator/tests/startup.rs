@@ -104,25 +104,30 @@ fn start_creates_the_sqlite_database_and_migrates_it() {
 }
 
 #[test]
-fn postgres_is_refused_until_its_backend_exists() {
+fn unreachable_postgres_fails_start_and_names_the_database() {
     let dir = TempDir::new("postgres");
     let config = dir.0.join("coordinator.toml");
+    // A socket directory that does not exist fails at once, with no retry.
+    let socket = dir.0.join("no-such-socket-directory");
     std::fs::write(
         &config,
         format!(
-            "stateDir = \"{}\"\n[database]\nurl = \"postgres://angelia@localhost/angelia\"\n",
-            dir.0.display()
+            "stateDir = \"{}\"\n[database]\nurl = \"postgres://angelia@localhost/angelia?host={}\"\n",
+            dir.0.display(),
+            socket.display()
         ),
     )
     .unwrap();
 
     let output = run(&config);
+    let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(!output.status.success());
     assert!(
-        String::from_utf8_lossy(&output.stderr).contains("no Postgres backend"),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
+        stderr
+            .contains("cannot open the Postgres database at postgres://angelia@localhost/angelia"),
+        "{stderr}"
     );
+    assert!(!dir.0.join("coordinator.db").exists());
 }
 
 #[test]

@@ -18,8 +18,13 @@ listenAddress = "127.0.0.1:8470"
 bootstrapTokenFile = "/run/secrets/angelia-bootstrap-token"
 
 [database]
-# Leave `url` unset to use SQLite at `${stateDir}/coordinator.db`.
-url = "postgres://angelia@db.internal/angelia"
+# Leave `url` unset to use SQLite at `${stateDir}/coordinator.db`. The URL
+# names the host, the user and the database, since the coordinator reads no
+# `PG*` environment variable. Over TCP, `sslmode=verify-full` checks the
+# server certificate against the system trust store, or the file `sslrootcert`
+# names, and checks the host name. A Unix socket is named by `host`, as in
+# `postgres:///angelia?user=angelia&host=/run/postgresql`.
+url = "postgres://angelia@db.internal/angelia?sslmode=verify-full"
 passwordFile = "/run/secrets/angelia-database-password"
 
 [tls]

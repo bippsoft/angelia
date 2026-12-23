@@ -13,10 +13,10 @@ use crate::storage::{
 
 /// Expands to one test per case, each against a fresh fixture.
 macro_rules! auth_storage_tests {
-    ($fixture:ident) => {
+    ($fixture:ident $(, #[$meta:meta])* $(,)?) => {
         mod auth {
             $crate::storage::conformance::auth::auth_storage_tests!(
-                @storage $fixture;
+                @storage $fixture [$(#[$meta])*];
                 fresh_storage_has_no_owner_and_no_bootstrap_token,
                 bootstrap_token_is_stored_and_replaced,
                 bootstrap_completes_once_and_creates_the_owner,
@@ -25,6 +25,7 @@ macro_rules! auth_storage_tests {
                 bootstrap_without_a_token_is_refused,
                 bootstrap_rolls_back_when_the_identity_is_taken,
                 password_hash_must_be_argon2id,
+                password_hash_prefix_is_case_sensitive,
                 concurrent_bootstrap_completes_once,
                 local_password_is_none_without_one,
                 session_is_found_until_it_expires,
@@ -34,30 +35,34 @@ macro_rules! auth_storage_tests {
                 sessions_are_deleted_one_by_one_and_when_expired,
             );
             $crate::storage::conformance::auth::auth_storage_tests!(
-                @fixture $fixture;
+                @fixture $fixture [$(#[$meta])*];
                 owner_and_sessions_survive_reopen,
             );
         }
     };
-    (@storage $fixture:ident; $($case:ident),* $(,)?) => {
-        $(
-            #[tokio::test]
-            async fn $case() {
-                let fixture = super::super::$fixture().await;
-                let storage = $crate::storage::conformance::Fixture::open(&fixture).await;
-                $crate::storage::conformance::auth::$case(&storage).await;
-                $crate::storage::Storage::close(&storage).await;
-            }
-        )*
+    (@storage $fixture:ident $attrs:tt; $($case:ident),* $(,)?) => {
+        $( $crate::storage::conformance::auth::auth_storage_tests!(@storage_case $fixture $attrs $case); )*
     };
-    (@fixture $fixture:ident; $($case:ident),* $(,)?) => {
-        $(
-            #[tokio::test]
-            async fn $case() {
-                let fixture = super::super::$fixture().await;
-                $crate::storage::conformance::auth::$case(&fixture).await;
-            }
-        )*
+    (@storage_case $fixture:ident [$($attr:tt)*] $case:ident) => {
+        $($attr)*
+        #[tokio::test]
+        async fn $case() {
+            let fixture = super::super::$fixture().await;
+            let storage = $crate::storage::conformance::Fixture::open(&fixture).await;
+            $crate::storage::conformance::auth::$case(&storage).await;
+            $crate::storage::Storage::close(&storage).await;
+        }
+    };
+    (@fixture $fixture:ident $attrs:tt; $($case:ident),* $(,)?) => {
+        $( $crate::storage::conformance::auth::auth_storage_tests!(@fixture_case $fixture $attrs $case); )*
+    };
+    (@fixture_case $fixture:ident [$($attr:tt)*] $case:ident) => {
+        $($attr)*
+        #[tokio::test]
+        async fn $case() {
+            let fixture = super::super::$fixture().await;
+            $crate::storage::conformance::auth::$case(&fixture).await;
+        }
     };
 }
 
@@ -236,6 +241,28 @@ pub async fn password_hash_must_be_argon2id(storage: &dyn Storage) {
         assert!(result.is_err(), "{hash:?} was stored: {result:?}");
     }
     assert_eq!(storage.bootstrap_token().await.unwrap(), Some(pending));
+    assert_eq!(storage.users().await.unwrap(), Vec::new());
+}
+
+pub async fn password_hash_prefix_is_case_sensitive(storage: &dyn Storage) {
+    // The column check compares bytes, so an upper-case algorithm name is
+    // not an Argon2id PHC string and never reaches `local_passwords`.
+    let pending = token("token", 3600);
+    storage.put_bootstrap_token(&pending).await.unwrap();
+
+    let hash = PASSWORD_HASH.replacen("$argon2id$", "$ARGON2ID$", 1);
+    let error = storage
+        .complete_bootstrap(&pending.hash, at(60), &owner(), None, &hash)
+        .await
+        .unwrap_err();
+
+    assert!(
+        matches!(&error, StorageError::Query(query)
+            if query.as_database_error().is_some_and(|db| db.is_check_violation())),
+        "{error}"
+    );
+    assert_eq!(storage.bootstrap_token().await.unwrap(), Some(pending));
+    assert!(!storage.owner_exists().await.unwrap());
     assert_eq!(storage.users().await.unwrap(), Vec::new());
 }
 

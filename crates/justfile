@@ -12,6 +12,20 @@ check: clippy test
 test *args:
     cargo nextest run --workspace {{ args }}
 
+# Run the coordinator's Postgres storage tests against a throwaway server
+# from services-flake, as the `coordinator-postgres` flake check does. Run it
+# in the devShell. The server keeps its data in a directory of its own under
+# `XDG_RUNTIME_DIR` or `/tmp` between runs, and each test creates and drops
+# its own database. Arguments go to `cargo nextest run`.
+test-postgres *args:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    state="${XDG_RUNTIME_DIR:-/tmp}/angelia-postgres-$(id -u)"
+    mkdir -p -m 0700 "$state"
+    cd "$state"
+    ANGELIA_WORKSPACE="{{ source_directory() }}/.." ANGELIA_NEXTEST_ARGS="{{ args }}" \
+        nix run "{{ source_directory() }}/..#coordinator-postgres-dev" -- --tui=false
+
 # Lint every crate and target with clippy, denying warnings.
 clippy:
     cargo clippy --workspace --all-targets -- --deny warnings

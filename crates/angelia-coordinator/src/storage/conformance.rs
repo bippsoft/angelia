@@ -23,17 +23,19 @@ pub(crate) trait Fixture {
 ///
 /// `$fixture` names an async function in the calling module that returns a
 /// [`Fixture`]. Most cases receive the fixture opened once. Reopen cases
-/// receive the fixture itself.
+/// receive the fixture itself. Attributes after the fixture, such as an
+/// `#[ignore]` for a backend that needs a server, are put on every case,
+/// including the audit and auth cases.
 macro_rules! storage_tests {
-    ($fixture:ident) => {
+    ($fixture:ident $(, #[$meta:meta])* $(,)?) => {
         mod conformance {
             // The audit log cases, which also need the backend to implement `RawStatement`.
-            $crate::storage::audit::conformance::audit_tests!($fixture);
+            $crate::storage::audit::conformance::audit_tests!($fixture $(, #[$meta])*);
             // The cases for `AuthStorage` under ADR 0039, in a nested `auth` module.
-            $crate::storage::conformance::auth::auth_storage_tests!($fixture);
+            $crate::storage::conformance::auth::auth_storage_tests!($fixture $(, #[$meta])*);
 
             $crate::storage::conformance::storage_tests!(
-                @storage $fixture;
+                @storage $fixture [$(#[$meta])*];
                 fresh_storage_has_no_users,
                 created_user_can_be_looked_up_by_id_and_by_identity,
                 unknown_user_is_none,
@@ -44,30 +46,36 @@ macro_rules! storage_tests {
                 users_are_listed_in_byte_order,
             );
             $crate::storage::conformance::storage_tests!(
-                @fixture $fixture;
+                @fixture $fixture [$(#[$meta])*];
                 generated_id_is_stable_across_reopen,
             );
         }
     };
-    (@storage $fixture:ident; $($case:ident),* $(,)?) => {
-        $(
-            #[tokio::test]
-            async fn $case() {
-                let fixture = super::$fixture().await;
-                let storage = $crate::storage::conformance::Fixture::open(&fixture).await;
-                $crate::storage::conformance::$case(&storage).await;
-                $crate::storage::Storage::close(&storage).await;
-            }
-        )*
+    // The attributes travel as one bracketed token tree, since a list
+    // captured beside the cases cannot be repeated inside their repetition.
+    (@storage $fixture:ident $attrs:tt; $($case:ident),* $(,)?) => {
+        $( $crate::storage::conformance::storage_tests!(@storage_case $fixture $attrs $case); )*
     };
-    (@fixture $fixture:ident; $($case:ident),* $(,)?) => {
-        $(
-            #[tokio::test]
-            async fn $case() {
-                let fixture = super::$fixture().await;
-                $crate::storage::conformance::$case(&fixture).await;
-            }
-        )*
+    (@storage_case $fixture:ident [$($attr:tt)*] $case:ident) => {
+        $($attr)*
+        #[tokio::test]
+        async fn $case() {
+            let fixture = super::$fixture().await;
+            let storage = $crate::storage::conformance::Fixture::open(&fixture).await;
+            $crate::storage::conformance::$case(&storage).await;
+            $crate::storage::Storage::close(&storage).await;
+        }
+    };
+    (@fixture $fixture:ident $attrs:tt; $($case:ident),* $(,)?) => {
+        $( $crate::storage::conformance::storage_tests!(@fixture_case $fixture $attrs $case); )*
+    };
+    (@fixture_case $fixture:ident [$($attr:tt)*] $case:ident) => {
+        $($attr)*
+        #[tokio::test]
+        async fn $case() {
+            let fixture = super::$fixture().await;
+            $crate::storage::conformance::$case(&fixture).await;
+        }
     };
 }
 

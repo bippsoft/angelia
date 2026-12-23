@@ -1,10 +1,11 @@
 //! Coordinator storage under ADR 0010 and ADR 0035, behind the [`Storage`] trait.
 //!
 //! Each backend keeps plain SQL and its own migration directory, so
-//! `migrations/sqlite/` holds the SQLite dialect and a Postgres backend adds
-//! `migrations/postgres/` beside it. Queries are built at run time with
-//! `sqlx::query`, and every query is exercised by the shared tests in
-//! `conformance`, which each backend runs against a fresh database.
+//! `migrations/sqlite/` holds the SQLite dialect and `migrations/postgres/`
+//! the Postgres one, with the same number naming the same change. Queries are
+//! built at run time with `sqlx::query`, and every query is exercised by the
+//! shared tests in `conformance`, which each backend runs against a fresh
+//! database.
 
 use std::fmt;
 use std::path::PathBuf;
@@ -15,11 +16,13 @@ use uuid::Uuid;
 
 use crate::config::Database;
 
+mod postgres;
 mod sqlite;
 
 #[cfg(test)]
 pub(crate) mod conformance;
 
+pub use postgres::PostgresStorage;
 pub use sqlite::SqliteStorage;
 
 // The audit log of ADR 0014 has its own trait and module under ADR 0038.
@@ -152,23 +155,43 @@ pub enum StorageError {
         source: sqlx::Error,
     },
 
+    /// The URL carries no password, since the configuration rejects one.
+    #[error("cannot open the Postgres database at {url}: {source}")]
+    OpenPostgres {
+        url: String,
+        #[source]
+        source: sqlx::Error,
+    },
+
+    #[error(
+        "`{0}` is set, but the coordinator takes connection settings only from `database.url`. Unset it and put the setting in `database.url`"
+    )]
+    PostgresEnvironment(&'static str),
+
+    #[error(
+        "`database.url` must name {0}, since the coordinator reads no `PG*` environment variable"
+    )]
+    PostgresUrl(&'static str),
+
+    #[error(
+        "the Postgres database uses the `{0}` encoding. Create it with `ENCODING 'UTF8'`, since text is stored and compared as UTF-8"
+    )]
+    PostgresEncoding(String),
+
     #[error("cannot apply the database migrations: {0}")]
     Migrate(#[from] sqlx::migrate::MigrateError),
 
     #[error("database query failed: {0}")]
     Query(#[from] sqlx::Error),
-
-    #[error(
-        "`database.url` is set, but this build has no Postgres backend yet. Leave `database.url` unset to use SQLite in the state directory"
-    )]
-    PostgresUnsupported,
 }
 
 /// Opens the backend the configuration names and applies its migrations.
 pub async fn open(database: &Database) -> Result<Arc<dyn Storage>, StorageError> {
     match database {
         Database::Sqlite { path } => Ok(Arc::new(SqliteStorage::open(path).await?)),
-        Database::Postgres { .. } => Err(StorageError::PostgresUnsupported),
+        Database::Postgres { url, password } => Ok(Arc::new(
+            PostgresStorage::open(url, password.as_ref().map(|password| &password.value)).await?,
+        )),
     }
 }
 

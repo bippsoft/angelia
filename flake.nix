@@ -37,6 +37,13 @@
       url = "github:nix-community/home-manager";
       inputs.nixpkgs.follows = "nixpkgs";
     };
+
+    # Only `nix/postgres.nix` reads these two. services-flake starts the
+    # Postgres server that the coordinator's storage tests run against, and
+    # process-compose-flake runs it in `nix flake check` and in
+    # `just crates::test-postgres`, under ADR 0042.
+    process-compose-flake.url = "github:Platonic-Systems/process-compose-flake";
+    services-flake.url = "github:juspay/services-flake";
   };
 
   outputs =
@@ -52,6 +59,7 @@
         ./nix/agents.nix
         ./nix/nixos.nix
         ./nix/user-modules.nix
+        ./nix/postgres.nix
       ];
 
       systems = [

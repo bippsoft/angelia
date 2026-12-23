@@ -2,6 +2,7 @@
 
 - Status: Accepted
 - Date: 2026-12-23
+- Amended: 2026-12-23, the Postgres backend landed under ADR 0042
 
 ## Context
 
@@ -29,4 +30,4 @@ A query with a typo or a wrong column type compiles, and fails only when the sha
 
 `sqlx-core` 0.9 pins `base64` 0.22 and, through `hashlink`, `hashbrown` 0.16, while other dependencies use `base64` 0.23 and `hashbrown` 0.17. `deny.toml` skips the older two under its multiple-versions ban until `sqlx` moves.
 
-Until the Postgres backend lands, a configuration that sets `database.url` passes configuration loading and then fails at start with an error saying this build has no Postgres backend.
+A configuration that sets `database.url` opens the Postgres backend of [ADR 0042](0042-postgres-backend-and-test-server.md), whose users table puts the `C` collation on `issuer` and `subject`.

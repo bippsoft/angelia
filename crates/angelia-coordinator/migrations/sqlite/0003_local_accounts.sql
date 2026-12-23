@@ -6,9 +6,11 @@
 
 -- The Argon2id hash of a local user's password, as a PHC string. Only users
 -- under the `local` issuer have one, and the owner exists once one row does.
+-- The prefix is compared with `=`, which is byte for byte under the BINARY
+-- collation. LIKE would ignore ASCII case and accept `$ARGON2ID$`.
 CREATE TABLE local_passwords (
     user_id TEXT NOT NULL PRIMARY KEY REFERENCES users (id) ON DELETE CASCADE,
-    password_hash TEXT NOT NULL CHECK (password_hash LIKE '$argon2id$%'),
+    password_hash TEXT NOT NULL CHECK (substr(password_hash, 1, 10) = '$argon2id$'),
     updated_at INTEGER NOT NULL
 ) STRICT, WITHOUT ROWID;
 

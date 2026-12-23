@@ -69,6 +69,20 @@
           }
         );
 
+      # The coordinator's tests, built once for the Postgres check in
+      # `nix/postgres.nix`, which runs them beside a server under ADR 0042.
+      coordinatorTestArchive = craneLib.mkCargoDerivation (
+        commonArgs
+        // {
+          inherit cargoArtifacts;
+          pname = "angelia-coordinator-tests";
+          nativeBuildInputs = [ pkgs.cargo-nextest ];
+          buildPhaseCargoCommand = "cargo nextest archive --locked --cargo-profile release -p angelia-coordinator --archive-file coordinator-tests.tar.zst";
+          installPhaseCommand = "install -D -m 0444 coordinator-tests.tar.zst $out/coordinator-tests.tar.zst";
+          doInstallCargoArtifacts = false;
+        }
+      );
+
       programs = {
         angelia-daemon = mkProgram {
           crate = "angelia-daemon";
@@ -101,6 +115,11 @@
       };
     in
     {
+      _module.args.coordinatorTests = {
+        archive = coordinatorTestArchive;
+        workspace = src;
+      };
+
       packages = programs;
 
       checks = programs // {

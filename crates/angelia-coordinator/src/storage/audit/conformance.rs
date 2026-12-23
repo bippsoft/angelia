@@ -27,10 +27,10 @@ pub(crate) trait RawStatement {
 /// `$fixture` names the same async function the caller of `storage_tests!`
 /// passed, which is one module further out than this expansion.
 macro_rules! audit_tests {
-    ($fixture:ident) => {
+    ($fixture:ident $(, #[$meta:meta])* $(,)?) => {
         mod audit {
             $crate::storage::audit::conformance::audit_tests!(
-                @storage $fixture;
+                @storage $fixture [$(#[$meta])*];
                 fresh_storage_has_no_audit_events,
                 appended_event_reads_back_by_time_subject_and_actor,
                 every_action_and_subject_kind_is_stored,
@@ -43,30 +43,34 @@ macro_rules! audit_tests {
                 database_rejects_update_and_delete_of_audit_rows,
             );
             $crate::storage::audit::conformance::audit_tests!(
-                @fixture $fixture;
+                @fixture $fixture [$(#[$meta])*];
                 audit_events_survive_reopen,
             );
         }
     };
-    (@storage $fixture:ident; $($case:ident),* $(,)?) => {
-        $(
-            #[tokio::test]
-            async fn $case() {
-                let fixture = super::super::$fixture().await;
-                let storage = $crate::storage::conformance::Fixture::open(&fixture).await;
-                $crate::storage::audit::conformance::$case(&storage).await;
-                $crate::storage::Storage::close(&storage).await;
-            }
-        )*
+    (@storage $fixture:ident $attrs:tt; $($case:ident),* $(,)?) => {
+        $( $crate::storage::audit::conformance::audit_tests!(@storage_case $fixture $attrs $case); )*
     };
-    (@fixture $fixture:ident; $($case:ident),* $(,)?) => {
-        $(
-            #[tokio::test]
-            async fn $case() {
-                let fixture = super::super::$fixture().await;
-                $crate::storage::audit::conformance::$case(&fixture).await;
-            }
-        )*
+    (@storage_case $fixture:ident [$($attr:tt)*] $case:ident) => {
+        $($attr)*
+        #[tokio::test]
+        async fn $case() {
+            let fixture = super::super::$fixture().await;
+            let storage = $crate::storage::conformance::Fixture::open(&fixture).await;
+            $crate::storage::audit::conformance::$case(&storage).await;
+            $crate::storage::Storage::close(&storage).await;
+        }
+    };
+    (@fixture $fixture:ident $attrs:tt; $($case:ident),* $(,)?) => {
+        $( $crate::storage::audit::conformance::audit_tests!(@fixture_case $fixture $attrs $case); )*
+    };
+    (@fixture_case $fixture:ident [$($attr:tt)*] $case:ident) => {
+        $($attr)*
+        #[tokio::test]
+        async fn $case() {
+            let fixture = super::super::$fixture().await;
+            $crate::storage::audit::conformance::$case(&fixture).await;
+        }
     };
 }
 

@@ -1,0 +1,8 @@
+[package]
+name = "angelia-protocol"
+description = "Wire protocol types shared by the Angelia daemon, coordinator and clients"
+license = "Apache-2.0"
+version.workspace = true
+edition.workspace = true
+repository.workspace = true
+publish.workspace = true

@@ -1,0 +1,15 @@
+[package]
+name = "angelia-coordinator"
+description = "Angelia coordinator, which joins daemons into one system and holds tasks, tenancy and audit"
+license = "AGPL-3.0-only"
+version.workspace = true
+edition.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "angelia-coordinator"
+path = "src/main.rs"
+
+[dependencies]
+angelia-protocol.workspace = true

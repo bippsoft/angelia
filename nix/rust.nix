@@ -55,7 +55,8 @@
           bin = "angelia-daemon";
           license = lib.licenses.asl20;
         };
-        angelia-coordinator = mkProgram {
+        # `nix/packages.nix` wraps this build with the web client as `angelia-coordinator`.
+        angelia-coordinator-unwrapped = mkProgram {
           crate = "angelia-coordinator";
           bin = "angelia-coordinator";
           license = lib.licenses.agpl3Only;

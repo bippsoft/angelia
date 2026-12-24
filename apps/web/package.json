@@ -17,6 +17,7 @@
     "@angelia/ui": "workspace:*",
     "@tanstack/react-query": "^5.108.9",
     "@tanstack/react-router": "^1.171.0",
+    "@tauri-apps/api": "^2.13.0",
     "react": "catalog:",
     "react-dom": "catalog:"
   },

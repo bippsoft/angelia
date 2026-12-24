@@ -223,6 +223,38 @@ describe("messages from the daemon", () => {
       result: { answers: [] },
     });
   });
+
+  test("observers see a daemon request beside its handler until they stop", async () => {
+    const { client, socket } = setup();
+    client.start("default");
+    socket().open();
+    const routing = {
+      tenant: "default",
+      kind: "ask/request",
+      daemon: "devbox",
+    };
+    const seen: unknown[] = [];
+    const stop = client.observe("ask/request", (params) => seen.push(params));
+    client.handle("ask/request", () => ({ answers: [] }));
+    socket().receive(
+      { jsonrpc: "2.0", id: "d-1", method: "ask/request", params: { n: 1 } },
+      routing,
+    );
+    await flush();
+    assert.deepEqual(seen, [{ n: 1 }]);
+    assert.deepEqual(socket().last(), {
+      jsonrpc: "2.0",
+      id: "d-1",
+      result: { answers: [] },
+    });
+    stop();
+    socket().receive(
+      { jsonrpc: "2.0", id: "d-2", method: "ask/request", params: { n: 2 } },
+      routing,
+    );
+    await flush();
+    assert.deepEqual(seen, [{ n: 1 }]);
+  });
 });
 
 describe("reconnecting", () => {

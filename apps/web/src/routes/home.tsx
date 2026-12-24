@@ -1,6 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 
 import { statusQuery, useSession } from "../connection.ts";
+import { platform } from "../platform.ts";
 import { PasskeySection } from "./passkeys.tsx";
 
 export function Home() {
@@ -24,7 +25,9 @@ export function Home() {
           </time>
         </dd>
       </dl>
-      {status.data?.passkeys === true && <PasskeySection />}
+      {platform.passkeys && status.data?.passkeys === true && (
+        <PasskeySection />
+      )}
     </section>
   );
 }

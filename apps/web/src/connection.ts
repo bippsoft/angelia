@@ -4,7 +4,6 @@ import {
   type CloseReason,
   ConnectionClosedError,
   type ConnectionState,
-  CoordinatorApi,
   type ProtocolProblem,
   ProtocolClient,
 } from "@angelia/client";
@@ -17,7 +16,9 @@ import {
 } from "@tanstack/react-query";
 import { useSyncExternalStore } from "react";
 
-export const api = new CoordinatorApi();
+import { notifyFrom, platform } from "./platform.ts";
+
+export const api = platform.api;
 
 export const queryClient = new QueryClient({
   defaultOptions: {
@@ -26,7 +27,8 @@ export const queryClient = new QueryClient({
 });
 
 export const client = new ProtocolClient({
-  url: api.websocketUrl(window.location),
+  url: platform.websocketUrl,
+  connect: platform.connect,
   diagnose: async (): Promise<CloseReason | undefined> => {
     const refusal = await api.probeUpgrade();
     if (refusal === undefined) return undefined;
@@ -71,6 +73,8 @@ client.subscribe({
   params: {},
   onResult: (session) => queryClient.setQueryData(sessionKey, session),
 });
+
+notifyFrom(client);
 
 /** Close reasons that send the user back to the login screen. */
 export type LoginReason = "session_expired" | "logged_out" | "unauthenticated";

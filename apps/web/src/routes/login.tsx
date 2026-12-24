@@ -10,6 +10,7 @@ import {
   statusQuery,
 } from "../connection.ts";
 import { describeApiError } from "../messages.ts";
+import { platform } from "../platform.ts";
 
 const route = getRouteApi("/login");
 
@@ -89,7 +90,7 @@ export function LoginPage() {
           {login.isPending ? "Logging in" : "Log in"}
         </button>
       </form>
-      {status.data?.passkeys === true && (
+      {platform.passkeys && status.data?.passkeys === true && (
         <div className="alternative">
           <button
             type="button"

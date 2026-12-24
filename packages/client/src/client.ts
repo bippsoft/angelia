@@ -186,6 +186,10 @@ export class ProtocolClient {
     Set<(params: unknown, routing: Routing) => void>
   >();
   readonly #requestHandlers = new Map<string, RequestHandler>();
+  readonly #requestObservers = new Map<
+    string,
+    Set<(params: unknown, routing: Routing) => void>
+  >();
   readonly #stateListeners = new Set<(state: ConnectionState) => void>();
   readonly #problemListeners = new Set<(problem: ProtocolProblem) => void>();
 
@@ -312,6 +316,26 @@ export class ProtocolClient {
       if (this.#requestHandlers.get(method) === (handler as RequestHandler)) {
         this.#requestHandlers.delete(method);
       }
+    };
+  }
+
+  /**
+   * Calls `listener` with each request of `method` from a daemon, beside the
+   * handler that answers it, so the desktop app can raise a notification.
+   */
+  observe<M extends IncomingRequestMethod>(
+    method: M,
+    listener: (params: Params<M>, routing: Routing) => void,
+  ): () => void {
+    let listeners = this.#requestObservers.get(method);
+    if (listeners === undefined) {
+      listeners = new Set();
+      this.#requestObservers.set(method, listeners);
+    }
+    const stored = listener as (params: unknown, routing: Routing) => void;
+    listeners.add(stored);
+    return () => {
+      listeners.delete(stored);
     };
   }
 
@@ -589,6 +613,8 @@ export class ProtocolClient {
         { jsonrpc: "2.0", id, ...outcome },
       );
     };
+    for (const listener of [...(this.#requestObservers.get(method) ?? [])])
+      listener(params, routing);
     const handler = this.#requestHandlers.get(method);
     if (handler === undefined) {
       return answer({

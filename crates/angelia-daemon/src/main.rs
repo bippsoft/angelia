@@ -9,6 +9,9 @@ use url::Url;
 mod client;
 mod dial;
 mod enroll;
+#[expect(dead_code, reason = "the landing flow of issue #47 calls the forge")]
+mod forge;
+mod secret;
 
 /// State directory used when neither `--state-dir` nor `STATE_DIRECTORY` names one.
 const DEFAULT_STATE_DIR: &str = "/var/lib/angelia-daemon";

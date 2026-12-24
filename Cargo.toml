@@ -72,6 +72,10 @@ percent-encoding = "2.3.2"
 # tokio-tungstenite, through tokio-rustls when the URL is `https`, and checks
 # the certificate with the platform verifier the OTLP exporter already uses.
 rustls-platform-verifier = { version = "0.7.1", default-features = false }
+# The forge client of ADR 0052 calls the GitHub REST API through reqwest on
+# the same rustls provider, and reqwest already enters the graph through the
+# OTLP exporter of ADR 0034.
+reqwest = { version = "0.13.5", default-features = false, features = ["json", "rustls"] }
 
 # Passkeys under ADR 0050. The coordinator checks WebAuthn signatures with the
 # aws-lc-rs that rustls already builds under ADR 0034, so no second crypto

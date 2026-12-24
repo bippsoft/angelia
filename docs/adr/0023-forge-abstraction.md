@@ -2,6 +2,7 @@
 
 - Status: Accepted
 - Date: 2026-12-19
+- Amended: 2026-12-23, pushing left to `git` under ADR 0052
 
 ## Context
 
@@ -11,7 +12,7 @@ GitHub is the forge the maintainer uses and the one the first users will bring. 
 
 ## Decision
 
-The daemon and coordinator reach forges only through a `Forge` trait, defined from the first slice. The trait covers the operations the landing flow needs: pushing a branch, opening and reading a pull request, reading check status, and reading the protection rules that affect a fast-forward to the target branch.
+The daemon and coordinator reach forges only through a `Forge` trait, defined from the first slice. The trait covers the operations the landing flow needs from a forge API: opening and reading a pull request, reading check status, and reading the protection rules that affect a fast-forward to the target branch. Pushing a branch stays with the pinned `git` of [ADR 0020](0020-landing-flow.md), as [ADR 0052](0052-forge-trait-and-github-client.md) records.
 
 Only GitHub is implemented in M1. Forgejo, covering Codeberg, is implemented in M6. GitLab follows later and has no milestone yet.
 

@@ -28,6 +28,7 @@ use tokio_tungstenite::tungstenite::Message;
 use crate::client::{
     ClientError, Coordinator, DAEMON_TOKEN_PATH, ENROLL_PATH, REQUEST_TIMEOUT, Socket,
 };
+use crate::secret::{self, SecretError, SecretSpec};
 
 /// The file in the state directory holding the daemon token, mode 0600.
 pub const TOKEN_FILE: &str = "daemon-token";
@@ -35,31 +36,21 @@ pub const TOKEN_FILE: &str = "daemon-token";
 /// The file in the state directory describing the enrollment, mode 0600.
 pub const ENROLLMENT_FILE: &str = "enrollment.json";
 
-/// The systemd credential holding the join token, under ADR 0012.
-pub const JOIN_TOKEN_CREDENTIAL: &str = "joinToken";
+/// The join token, read under ADR 0012 from the systemd credential
+/// `joinToken` or from `--join-token-file`.
+pub const JOIN_TOKEN: SecretSpec = SecretSpec {
+    what: "join token",
+    credential: "joinToken",
+    file_option: "--join-token-file",
+};
 
 const PING: &[u8] = b"angelia-daemon";
 
 /// Why enrollment did not complete. None of the variants carries a token.
 #[derive(Debug, thiserror::Error)]
 pub enum EnrollError {
-    #[error(
-        "no join token found. Pass the systemd credential `{JOIN_TOKEN_CREDENTIAL}` or --join-token-file"
-    )]
-    NoJoinToken,
-
-    #[error("`--join-token-file` must be an absolute path outside /nix/store")]
-    JoinTokenPath,
-
-    #[error("cannot read the join token from {}: {source}", path.display())]
-    ReadJoinToken {
-        path: PathBuf,
-        #[source]
-        source: io::Error,
-    },
-
-    #[error("the join token in {} is empty or not UTF-8", path.display())]
-    EmptyJoinToken { path: PathBuf },
+    #[error(transparent)]
+    JoinToken(#[from] SecretError),
 
     #[error("cannot use the state directory {}: {source}", path.display())]
     State {
@@ -98,12 +89,9 @@ impl EnrollError {
         match self {
             EnrollError::Unexpected { .. } | EnrollError::NoPong => true,
             EnrollError::Client(error) => error.is_transient(),
-            EnrollError::NoJoinToken
-            | EnrollError::JoinTokenPath
-            | EnrollError::ReadJoinToken { .. }
-            | EnrollError::EmptyJoinToken { .. }
-            | EnrollError::State { .. }
-            | EnrollError::Refused(_) => false,
+            EnrollError::JoinToken(_) | EnrollError::State { .. } | EnrollError::Refused(_) => {
+                false
+            }
         }
     }
 }
@@ -207,7 +195,11 @@ pub async fn enroll_with_join_token(
 ) -> Result<(String, SecretString), EnrollError> {
     let state = &options.state_dir;
     let coordinator = &options.coordinator;
-    let join = read_join_token(options)?;
+    let join = secret::read(
+        JOIN_TOKEN,
+        options.credentials_dir.as_deref(),
+        options.join_token_file.as_deref(),
+    )?;
     let answer = coordinator
         .post(
             ENROLL_PATH,
@@ -281,33 +273,6 @@ pub fn read_token(state: &Path) -> Result<Option<SecretString>, EnrollError> {
     }
 }
 
-/// The join token from the systemd credential, or else from `--join-token-file`.
-fn read_join_token(options: &Options) -> Result<SecretString, EnrollError> {
-    let credential = options
-        .credentials_dir
-        .as_ref()
-        .map(|dir| dir.join(JOIN_TOKEN_CREDENTIAL))
-        .filter(|path| path.exists());
-    let path = match (credential, &options.join_token_file) {
-        (Some(path), _) => path,
-        (None, Some(path)) => {
-            if !path.is_absolute() || path.starts_with("/nix/store") {
-                return Err(EnrollError::JoinTokenPath);
-            }
-            path.clone()
-        }
-        (None, None) => return Err(EnrollError::NoJoinToken),
-    };
-    let bytes = fs::read(&path).map_err(|source| EnrollError::ReadJoinToken {
-        path: path.clone(),
-        source,
-    })?;
-    match String::from_utf8(bytes) {
-        Ok(text) if !text.trim().is_empty() => Ok(SecretString::from(text.trim().to_owned())),
-        _ => Err(EnrollError::EmptyJoinToken { path }),
-    }
-}
-
 /// Writes `contents` to `name` in `dir` with mode 0600, replacing the file
 /// in one rename so a reader sees the old contents or the new ones.
 fn write_private(dir: &Path, name: &str, contents: &[u8]) -> Result<(), EnrollError> {
@@ -370,16 +335,6 @@ mod tests {
         }
     }
 
-    fn options(dir: &TempDir, file: Option<PathBuf>, credentials: Option<PathBuf>) -> Options {
-        Options {
-            coordinator: Coordinator::new(url::Url::parse("http://127.0.0.1:1").unwrap()).unwrap(),
-            state_dir: dir.0.join("state"),
-            join_token_file: file,
-            credentials_dir: credentials,
-            name: None,
-        }
-    }
-
     #[test]
     fn private_files_are_mode_0600_and_replaced_whole() {
         let dir = TempDir::new();
@@ -405,52 +360,5 @@ mod tests {
             let mode = fs::metadata(created).unwrap().permissions().mode();
             assert_eq!(mode & 0o777, 0o700, "{}", created.display());
         }
-    }
-
-    #[test]
-    fn the_credential_wins_over_the_file() {
-        let dir = TempDir::new();
-        let file = dir.0.join("file");
-        fs::write(&file, "agj_from_file\n").unwrap();
-        let credentials = dir.0.join("credentials");
-        fs::create_dir_all(&credentials).unwrap();
-
-        let from_file = read_join_token(&options(
-            &dir,
-            Some(file.clone()),
-            Some(credentials.clone()),
-        ));
-        assert_eq!(from_file.unwrap().expose_secret(), "agj_from_file");
-
-        fs::write(
-            credentials.join(JOIN_TOKEN_CREDENTIAL),
-            "agj_from_credential",
-        )
-        .unwrap();
-        let from_credential = read_join_token(&options(&dir, Some(file), Some(credentials)));
-        assert_eq!(
-            from_credential.unwrap().expose_secret(),
-            "agj_from_credential"
-        );
-    }
-
-    #[test]
-    fn a_missing_empty_or_relative_join_token_is_an_error() {
-        let dir = TempDir::new();
-        assert!(matches!(
-            read_join_token(&options(&dir, None, None)),
-            Err(EnrollError::NoJoinToken)
-        ));
-        assert!(matches!(
-            read_join_token(&options(&dir, Some(PathBuf::from("token")), None)),
-            Err(EnrollError::JoinTokenPath)
-        ));
-        let empty = dir.0.join("empty");
-        fs::write(&empty, "\n").unwrap();
-        let error = read_join_token(&options(&dir, Some(empty), None)).unwrap_err();
-        assert!(
-            matches!(error, EnrollError::EmptyJoinToken { .. }),
-            "{error}"
-        );
     }
 }

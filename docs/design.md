@@ -45,6 +45,8 @@ The daemon builds the final commit itself, so the signed bytes are produced in o
 5. The daemon pushes the commit to `angelia/<task>` with `git push --force-with-lease` and opens a pull request so CI runs.
 6. Once the required checks pass, the daemon fast-forwards the target branch to the same SHA, and GitHub marks the pull request merged. In a jj repository the daemon then runs `jj git import`.
 
+The daemon reaches the forge through the `Forge` trait, which opens the pull request, reads the required checks of the target branch on the signed SHA and confirms the merge. GitHub is its one implementation in M1, called with the user's own token ([ADR 0023](adr/0023-forge-abstraction.md), [ADR 0052](adr/0052-forge-trait-and-github-client.md)).
+
 Each signing request is bound to a nonce, the tenant, the repository, the target ref and the expected parent, so a replayed approval or a substituted payload fails. Repositories are configured with a ruleset that requires signed commits and linear history, and [`docs/github/`](github/) ships a template for it ([ADR 0005](adr/0005-signed-fast-forward-landing-for-this-repository.md)).
 
 ### Agents
@@ -157,3 +159,4 @@ Angelia is in prerelease. No version numbers are cut until these milestones are 
 | [0048](adr/0048-token-themes-glyph-sets-and-command-registry.md) | Token themes, glyph sets and the command registry |
 | [0049](adr/0049-diff-viewer-library.md) | Diff viewer library |
 | [0050](adr/0050-passkeys-for-the-owner.md) | Passkeys for the owner |
+| [0052](adr/0052-forge-trait-and-github-client.md) | Forge trait and GitHub client |

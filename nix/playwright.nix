@@ -54,6 +54,12 @@
             ANGELIA_E2E_COORDINATOR = lib.getExe config.packages.angelia-coordinator-unwrapped;
             ANGELIA_E2E_WEB_DIR = "${config.packages.web}";
             CI = "1";
+          }
+          # The Linux sandbox mounts a tmpfs at `/dev/shm`, so each test's
+          # SQLite commits skip the disk the other checks write to. The macOS
+          # job builds without a sandbox and keeps the temporary directory.
+          // lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux {
+            ANGELIA_E2E_STATE_ROOT = "/dev/shm";
           };
 
           buildPhase = ''

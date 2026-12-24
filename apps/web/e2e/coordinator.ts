@@ -6,6 +6,12 @@
 // refuses an IP address as a relying party id, so those tests load the page
 // from `localUrl`. Without them the debug build in `target/` and `apps/web/dist`
 // are used, which `just apps::e2e` builds first.
+//
+// `ANGELIA_E2E_STATE_ROOT` names the directory that holds each coordinator's
+// state, and the system temporary directory is the default. The `web-e2e`
+// check points it at a tmpfs on Linux. SQLite syncs its write-ahead log at
+// every commit, and on a disk that other builds are filling, one sync of a
+// login's session row took 8 s and failed the 5 s wait for the shell.
 import { type ChildProcess, spawn } from "node:child_process";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { type AddressInfo, createServer } from "node:net";
@@ -22,6 +28,7 @@ const binary =
   resolve(import.meta.dirname, "../../../target/debug/angelia-coordinator");
 const webDir =
   process.env.ANGELIA_E2E_WEB_DIR ?? resolve(import.meta.dirname, "../dist");
+const stateRoot = process.env.ANGELIA_E2E_STATE_ROOT ?? tmpdir();
 
 async function freePort(): Promise<number> {
   const server = createServer();
@@ -52,7 +59,7 @@ export class Coordinator {
 
   /** A coordinator, with passkeys for `localUrl` when `passkeys` is set. */
   static async create({ passkeys = false } = {}): Promise<Coordinator> {
-    const dir = await mkdtemp(join(tmpdir(), "angelia-e2e-"));
+    const dir = await mkdtemp(join(stateRoot, "angelia-e2e-"));
     await writeFile(join(dir, "bootstrap-token"), `${BOOTSTRAP_TOKEN}\n`);
     return new Coordinator(dir, await freePort(), passkeys);
   }

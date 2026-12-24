@@ -18,6 +18,15 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: true
 
+# The numtide cache holds the `llm-agents` builds of `claude` and `codex`, per ADR 0032.
+# Without it every runner compiles `codex` from source. `cachix use` writes a user
+# `nix.conf` whose `substituters` and `trusted-public-keys` replace the lists from
+# `install-nix-action`, so the cache is added through `NIX_CONFIG`, which Nix reads last.
+env:
+  NIX_CONFIG: |
+    extra-substituters = https://cache.numtide.com
+    extra-trusted-public-keys = niks3.numtide.com-1:DTx8wZduET09hRmMtKdQDxNNthLQETkc/yaX7M4qK0g=
+
 jobs:
   flake-check:
     # The ruleset on main requires the two Linux names, so a rename here must change docs/github/ruleset-main.json too.
@@ -40,13 +49,7 @@ jobs:
         with:
           persist-credentials: false
 
-      # The numtide cache holds the `llm-agents` builds of `claude` and `codex`, per ADR 0032.
-      # Without it every runner compiles `codex` from source.
       - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
-        with:
-          extra_nix_config: |
-            extra-substituters = https://cache.numtide.com
-            extra-trusted-public-keys = niks3.numtide.com-1:DTx8wZduET09hRmMtKdQDxNNthLQETkc/yaX7M4qK0g=
 
       # Without the token, as on pull requests from forks, the action pulls from the cache and skips pushing.
       # The filter keeps the unfree `claude` binary out of the cache, along with every path whose closure holds it.
@@ -60,6 +63,15 @@ jobs:
 
       - if: vars.CACHIX_CACHE == ''
         run: echo "::notice::CACHIX_CACHE is not set, so this run uses no binary cache."
+
+      - name: Confirm the numtide cache is a substituter
+        run: |
+          substituters=$(nix config show substituters)
+          echo "$substituters"
+          case " $substituters " in
+            *" https://cache.numtide.com "*) ;;
+            *) echo "::error::cache.numtide.com is not a substituter, so codex would compile from source."; exit 1 ;;
+          esac
 
       - name: Confirm the runner matches the check name
         env:

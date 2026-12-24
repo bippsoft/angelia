@@ -44,6 +44,26 @@ pub enum Direction {
     ClientToCoordinator,
 }
 
+/// The direction of the method `name`, or `None` for a method this build
+/// does not know. The coordinator routes on it, since it reads only the
+/// routing kind of a message it passes on.
+pub fn direction(name: &str) -> Option<Direction> {
+    Some(match name {
+        ThreadRead::NAME => ThreadRead::DIRECTION,
+        TurnStart::NAME => TurnStart::DIRECTION,
+        TurnInterrupt::NAME => TurnInterrupt::DIRECTION,
+        TurnStarted::NAME => TurnStarted::DIRECTION,
+        TurnCompleted::NAME => TurnCompleted::DIRECTION,
+        ItemStarted::NAME => ItemStarted::DIRECTION,
+        ItemUpdated::NAME => ItemUpdated::DIRECTION,
+        ItemDelta::NAME => ItemDelta::DIRECTION,
+        ApprovalRequest::NAME => ApprovalRequest::DIRECTION,
+        AskRequest::NAME => AskRequest::DIRECTION,
+        AccountSessionRead::NAME => AccountSessionRead::DIRECTION,
+        _ => return None,
+    })
+}
+
 /// A method called with a request, which expects a response.
 pub trait RequestMethod {
     /// The method name, which is also the routing kind.
@@ -259,10 +279,9 @@ mod tests {
 
     fn routing(kind: &str) -> Routing {
         Routing {
-            tenant: "acme".into(),
             daemon: Some("devbox-1".into()),
             thread: Some("th-01".into()),
-            kind: kind.into(),
+            ..Routing::new("acme".into(), kind)
         }
     }
 
@@ -365,6 +384,10 @@ mod tests {
             request::<AskRequest>(),
             request::<AccountSessionRead>(),
         ];
+        for (name, _, bound) in bound {
+            assert_eq!(direction(name), Some(bound), "{name}");
+        }
+        assert_eq!(direction("landing/sign"), None);
         let bound: Vec<(String, String, String)> = bound
             .into_iter()
             .map(|(name, frame, direction)| {

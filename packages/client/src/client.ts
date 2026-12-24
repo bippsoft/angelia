@@ -484,7 +484,10 @@ export class ProtocolClient {
       method: pending.method,
     };
     if (pending.params !== undefined) frame.params = pending.params;
-    this.#send(this.#routing(pending.method, pending.target), frame);
+    const routing = this.#routing(pending.method, pending.target);
+    // The coordinator answers for a daemon it cannot reach with this id.
+    if (routing.daemon !== undefined) routing.request = id;
+    this.#send(routing, frame);
   }
 
   #routing(kind: string, target: Target): Routing {

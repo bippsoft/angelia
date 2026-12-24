@@ -1,8 +1,10 @@
 //! JSON-RPC over the v1 envelope of ADR 0008, for one authenticated client.
 //!
 //! Each WebSocket text message is one envelope. [`handle_text`] decodes it,
-//! continues the sender's trace from `traceparent`, answers the request when
-//! the coordinator handles its method, and returns the envelope to send back.
+//! hands a message for a daemon to the router of ADR 0051 without reading
+//! its payload, continues the sender's trace from `traceparent`, answers the
+//! request when the coordinator handles its method, and returns the envelope
+//! to send back.
 //!
 //! - **Version mismatch.** An envelope from another protocol version is
 //!   answered with [`error_code::UNSUPPORTED_VERSION`] and an
@@ -13,10 +15,10 @@
 //!   tenant are invalid requests. Each answer echoes the request id and the
 //!   kind when the text still names them, and `null` and an empty kind when
 //!   it does not.
-//! - **Methods.** The coordinator answers `account/session`. Every other
-//!   request is answered with method not found until daemons connect in #26
-//!   and #27. Notifications and responses from a client are ignored, since
-//!   the coordinator sends clients no requests yet.
+//! - **Methods.** The coordinator answers `account/session`. A method whose
+//!   direction is `client_to_daemon` or `daemon_to_client` is routed. Every
+//!   other request is answered with method not found, and other
+//!   notifications and responses from a client are ignored.
 
 use angelia_protocol::method::{
     AccountSession, AccountSessionParams, AccountSessionRead, RequestMethod as _,
@@ -31,10 +33,40 @@ use tracing::Span;
 use crate::tenant;
 use crate::trace_context;
 
-/// Handles one text message and returns the envelope to answer with, if any.
-pub fn handle_text(text: &str, session: &AccountSession) -> Option<Envelope> {
-    let envelope = match Envelope::from_json(text) {
+/// What to do with one message from a client.
+#[derive(Debug)]
+pub enum Handled {
+    /// Send this envelope back.
+    Answer(Envelope),
+    /// Hand this envelope to the router, which has not looked at its payload.
+    Route(Envelope),
+    /// Nothing.
+    Nothing,
+}
+
+impl From<Option<Envelope>> for Handled {
+    fn from(answer: Option<Envelope>) -> Self {
+        answer.map_or(Self::Nothing, Self::Answer)
+    }
+}
+
+/// Handles one text message from a client.
+pub fn handle_text(text: &str, session: &AccountSession) -> Handled {
+    let envelope = match decode(text) {
         Ok(envelope) => envelope,
+        Err(answer) => return answer.map(|answer| *answer).into(),
+    };
+    if super::router::routes(&envelope.routing.kind) {
+        return Handled::Route(envelope);
+    }
+    answer(text, envelope, session).into()
+}
+
+/// Decodes an envelope without reading its payload, or returns the error
+/// answer for text that is not one.
+pub fn decode(text: &str) -> Result<Envelope, Option<Box<Envelope>>> {
+    match Envelope::from_json(text) {
+        Ok(envelope) => Ok(envelope),
         Err(error) => {
             let echo = Echo::from_text(text);
             let reply = match error {
@@ -54,10 +86,13 @@ pub fn handle_text(text: &str, session: &AccountSession) -> Option<Envelope> {
                 _ => ErrorObject::new(error_code::INVALID_REQUEST, error.to_string()),
             };
             let id = echo.id.clone();
-            return reply_envelope(echo.routing(), Response::error(id, reply), None);
+            Err(reply_envelope(echo.routing(), Response::error(id, reply), None).map(Box::new))
         }
-    };
+    }
+}
 
+/// Answers a message for the coordinator itself.
+fn answer(text: &str, envelope: Envelope, session: &AccountSession) -> Option<Envelope> {
     let span = tracing::info_span!("rpc", kind = %envelope.routing.kind);
     if let Some(traceparent) = &envelope.traceparent
         && let Err(error) = trace_context::extract(&span, traceparent)
@@ -115,15 +150,12 @@ pub fn handle_text(text: &str, session: &AccountSession) -> Option<Envelope> {
 
 /// Answers a binary message, which ADR 0008 does not allow.
 pub fn handle_binary() -> Option<Envelope> {
+    let routing = Echo::default().routing();
     let error = ErrorObject::new(
         error_code::INVALID_REQUEST,
         "envelopes travel in WebSocket text messages, not binary ones",
     );
-    reply_envelope(
-        Echo::default().routing(),
-        Response::error(None, error),
-        None,
-    )
+    reply_envelope(routing, Response::error(None, error), None)
 }
 
 /// Runs a request the tenant check let through.
@@ -169,16 +201,18 @@ fn reply_envelope(routing: Routing, response: Response, span: Option<&Span>) -> 
     if let Outcome::Error(error) = &response.outcome {
         tracing::debug!(code = error.code, message = %error.message, "answered with an error");
     }
-    match Envelope::new(routing, &Message::Response(response)) {
-        Ok(envelope) => Some(match span.and_then(trace_context::inject) {
-            Some(traceparent) => envelope.with_traceparent(traceparent),
-            None => envelope,
-        }),
-        Err(error) => {
-            tracing::error!(%error, "cannot encode a response");
-            None
-        }
-    }
+    let envelope = envelope(routing, &Message::Response(response))?;
+    Some(match span.and_then(trace_context::inject) {
+        Some(traceparent) => envelope.with_traceparent(traceparent),
+        None => envelope,
+    })
+}
+
+/// Wraps `frame` in a current-version envelope.
+pub(super) fn envelope(routing: Routing, frame: &Message) -> Option<Envelope> {
+    Envelope::new(routing, frame)
+        .inspect_err(|error| tracing::error!(%error, "cannot encode a frame"))
+        .ok()
 }
 
 /// What an answer can echo from text that did not decode as an envelope.
@@ -219,10 +253,9 @@ impl Echo {
 
     fn routing(self) -> Routing {
         Routing {
-            tenant: tenant::single_tenant(),
             daemon: self.daemon,
             thread: self.thread,
-            kind: self.kind,
+            ..Routing::new(tenant::single_tenant(), self.kind)
         }
     }
 }
@@ -243,10 +276,16 @@ mod tests {
         }
     }
 
+    fn answer_to(text: &str) -> Envelope {
+        match handle_text(text, &session()) {
+            Handled::Answer(reply) => reply,
+            other => panic!("expected an answer, got {other:?}"),
+        }
+    }
+
     /// Sends `message` and returns the answer as JSON.
     fn answer(message: Value) -> Value {
-        let reply = handle_text(&message.to_string(), &session()).expect("an answer");
-        serde_json::to_value(reply).unwrap()
+        serde_json::to_value(answer_to(&message.to_string())).unwrap()
     }
 
     fn envelope(kind: &str, payload: Value) -> Value {
@@ -274,18 +313,35 @@ mod tests {
     fn other_methods_are_not_found() {
         let reply = answer(json!({
             "version": 1,
-            "routing": {"tenant": "default", "daemon": "devbox-1", "thread": "th-1", "kind": "turn/start"},
-            "payload": {"jsonrpc": "2.0", "id": "r1", "method": "turn/start", "params": {"text": "hi"}},
+            "routing": {"tenant": "default", "daemon": "devbox-1", "thread": "th-1", "kind": "landing/sign"},
+            "payload": {"jsonrpc": "2.0", "id": "r1", "method": "landing/sign", "params": {"text": "hi"}},
         }));
         assert_eq!(
             reply["routing"],
-            json!({"tenant": "default", "daemon": "devbox-1", "thread": "th-1", "kind": "turn/start"})
+            json!({"tenant": "default", "daemon": "devbox-1", "thread": "th-1", "kind": "landing/sign"})
         );
         assert_eq!(reply["payload"]["id"], "r1");
         assert_eq!(
             reply["payload"]["error"]["code"],
             error_code::METHOD_NOT_FOUND
         );
+    }
+
+    #[test]
+    fn daemon_methods_are_routed_without_reading_the_payload() {
+        for kind in ["turn/start", "approval/request"] {
+            // A payload that is no frame, as ciphertext would be.
+            let text = json!({
+                "version": 1,
+                "routing": {"tenant": "acme", "daemon": "devbox-1", "kind": kind},
+                "payload": "c2VhbGVk",
+            })
+            .to_string();
+            let Handled::Route(envelope) = handle_text(&text, &session()) else {
+                panic!("{kind} was not routed");
+            };
+            assert_eq!(envelope.payload.as_str(), r#""c2VhbGVk""#);
+        }
     }
 
     #[test]
@@ -317,8 +373,7 @@ mod tests {
 
     #[test]
     fn text_that_is_not_json_is_a_parse_error() {
-        let reply = handle_text("{not json", &session()).unwrap();
-        let reply = serde_json::to_value(reply).unwrap();
+        let reply = serde_json::to_value(answer_to("{not json")).unwrap();
         assert_eq!(reply["payload"]["error"]["code"], error_code::PARSE_ERROR);
         assert_eq!(reply["payload"]["id"], Value::Null);
     }
@@ -337,9 +392,10 @@ mod tests {
                 "m",
                 json!({"jsonrpc": "2.0", "id": 1, "method": "m", "extra": 1}),
             ),
-            // A kind that differs from the method.
+            // A kind that differs from the method. The daemon checks the
+            // kinds the coordinator routes.
             envelope(
-                "item/delta",
+                "account/session",
                 json!({"jsonrpc": "2.0", "id": 1, "method": "landing/sign"}),
             ),
             // Another tenant.
@@ -359,11 +415,11 @@ mod tests {
             );
         }
         let reply = answer(envelope(
-            "item/delta",
+            "account/session",
             json!({"jsonrpc": "2.0", "id": 4, "method": "landing/sign"}),
         ));
         assert_eq!(reply["payload"]["id"], 4);
-        assert_eq!(reply["routing"]["kind"], "item/delta");
+        assert_eq!(reply["routing"]["kind"], "account/session");
     }
 
     #[test]
@@ -384,7 +440,8 @@ mod tests {
             json!({"jsonrpc": "2.0", "method": "m"}),
             json!({"jsonrpc": "2.0", "id": 1, "result": null}),
         ] {
-            assert!(handle_text(&envelope("m", payload).to_string(), &session()).is_none());
+            let handled = handle_text(&envelope("m", payload).to_string(), &session());
+            assert!(matches!(handled, Handled::Nothing), "{handled:?}");
         }
     }
 
@@ -411,9 +468,8 @@ mod tests {
             json!({"jsonrpc": "2.0", "id": 1, "method": "account/session"}),
         );
         message["traceparent"] = json!(sent);
-        let reply = tracing::subscriber::with_default(subscriber, || {
-            handle_text(&message.to_string(), &session()).unwrap()
-        });
+        let reply =
+            tracing::subscriber::with_default(subscriber, || answer_to(&message.to_string()));
         let received = reply.traceparent.expect("the answer carries a traceparent");
         assert_eq!(received.split('-').nth(1), sent.split('-').nth(1));
         assert_ne!(received.split('-').nth(2), sent.split('-').nth(2));

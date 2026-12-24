@@ -82,6 +82,7 @@ describe("requests", () => {
       kind: "thread/read",
       daemon: "devbox",
       thread: "th-1",
+      request: 2,
     });
 
     // Answers may arrive in any order.

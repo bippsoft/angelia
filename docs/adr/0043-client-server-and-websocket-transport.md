@@ -4,6 +4,7 @@
 - Date: 2026-12-23
 - Amended: 2026-12-23, client addresses from the trusted proxies in `trustedProxies`
 - Amended: 2026-12-23, the web build served from `ANGELIA_WEB_DIR` under ADR 0046
+- Amended: 2026-12-23, daemon methods routed under ADR 0051
 
 ## Context
 
@@ -39,7 +40,7 @@ An upgrade without a valid session is refused with 401 and `WWW-Authenticate: Be
 
 **First-run setup.** `POST /api/v1/bootstrap` calls `Accounts::bootstrap_owner` with the token the coordinator logged or read at start, then logs in as the new owner and answers as a login does. A refused bootstrap answers 409 `owner_exists`, 403 with `no_bootstrap_token`, `invalid_bootstrap_token` or `bootstrap_token_expired`, or 400 `invalid_password`. The `angelia-coordinator owner bootstrap` subcommand stays for hosts without a browser, and it runs beside the server against the same SQLite database.
 
-**Envelopes.** Each WebSocket text message is one envelope. An envelope from another protocol version is answered, never dropped, with a current-version envelope whose payload is an error response with code -32000 and `{"found": <n>, "supported": [1]}` as data. Text that is not JSON is a parse error. An envelope of the wrong shape, a malformed frame, a kind that differs from the payload method, a binary message and a request naming another tenant are invalid requests. Each error echoes the request id and the routing kind when the text still names them, and `null` and an empty kind when it does not. The connection stays open after each error. A request for `account/session` is answered with the session. Every other request is answered with method not found until #26 and #27 route to daemons. Notifications and responses from a client are ignored, since the coordinator sends clients no requests yet. Each envelope gets a span whose parent is the envelope's `traceparent`, through `trace_context`, and the answer carries the `traceparent` of that span.
+**Envelopes.** Each WebSocket text message is one envelope. An envelope from another protocol version is answered, never dropped, with a current-version envelope whose payload is an error response with code -32000 and `{"found": <n>, "supported": [1]}` as data. Text that is not JSON is a parse error. An envelope of the wrong shape, a malformed frame, a kind that differs from the payload method, a binary message and a request naming another tenant are invalid requests. Each error echoes the request id and the routing kind when the text still names them, and `null` and an empty kind when it does not. The connection stays open after each error. A request for `account/session` is answered with the session. A message whose kind has the direction `client_to_daemon` or `daemon_to_client` is routed under [ADR 0051](0051-routing-between-clients-and-daemons.md). Every other request is answered with method not found, and other notifications and responses from a client are ignored. Each envelope gets a span whose parent is the envelope's `traceparent`, through `trace_context`, and the answer carries the `traceparent` of that span.
 
 **Tenant.** The single tenant's id is `default`. `angelia_coordinator::tenant::SINGLE_TENANT` is the one place it is defined, and the login answer and `account/session` return it, so clients do not hard-code it.
 
@@ -49,7 +50,7 @@ An upgrade without a valid session is refused with 401 and `WWW-Authenticate: Be
 
 ## Consequences
 
-The daemon connection of #26 and #27 can add its own upgrade path and its own enrollment token on this listener, and it reuses the envelope handling, the connection limit and the shutdown. Routing a request to a daemon replaces the method-not-found answer for the methods `method.rs` marks `client_to_daemon`. The coordinator does not yet send clients requests or notifications, so a connection writes only answers. Pushing daemon events needs an outgoing queue per connection.
+The daemon connection of #26 and #27 can add its own upgrade path and its own enrollment token on this listener, and it reuses the envelope handling, the connection limit and the shutdown. ADR 0051 routes the methods `method.rs` marks `client_to_daemon` and `daemon_to_client`, and it gives each client connection an outgoing queue for the messages of daemons.
 
 The web client of #51 can call `GET /api/v1/status` to choose between setup and login, post the bootstrap token and password to `/api/v1/bootstrap` or the credentials to `/api/v1/login`, and then open `/api/v1/ws`, which the cookie authenticates. It reads its tenant and the session expiry from the answer and logs in again when it sees close code 4001. The HTTP bodies other than `AccountSession` are not in the generated TypeScript, so the web client declares them until they move into `angelia-protocol`.
 

@@ -2,6 +2,7 @@
 
 - Status: Accepted
 - Date: 2026-12-23
+- Amended: 2026-12-23, the registry holds each daemon's tenant and unanswered requests under ADR 0051
 
 ## Context
 
@@ -25,7 +26,7 @@
 
 **Rotation.** Beyond the rotation at each start, the daemon asks `POST /api/v1/daemon/token` for a new token every 24 hours while it runs, without dropping its connection. ADR 0045 promotes a pending token the first time the daemon presents it. A daemon that stays connected presents it on its next reconnect or its next rotation, so an old token stops working at most one interval after it was replaced. A rotation that fails for a transient reason is tried again 10 minutes later.
 
-**Connection registry.** `server::connections::DaemonConnections` holds the daemon connections of one replica, one per daemon, and `Server::daemon_connections` exposes it. A connection registers when its upgrade completes and leaves when it ends. A newer connection of the same daemon replaces the older one, which closes with code 4004, so a daemon that reconnects before the coordinator noticed its dead connection is reachable at once. `send` queues a text message for a daemon's connection to write, and it waits while the queue of 64 messages is full. `is_connected` and `connected` report what the replica holds. Routing in #27 delivers through `send`. This is the in-process delivery of ADR 0009, and a delivery across replicas over Postgres `LISTEN/NOTIFY` or NATS can stand behind the same three methods in M5.
+**Connection registry.** `server::connections::DaemonConnections` holds the daemon connections of one replica, one per daemon, and `Server::daemon_connections` exposes it. A connection registers when its upgrade completes and leaves when it ends. A newer connection of the same daemon replaces the older one, which closes with code 4004, so a daemon that reconnects before the coordinator noticed its dead connection is reachable at once. `send` queues a text message for a daemon's connection to write, and it waits while the queue of 64 messages is full. `is_connected` and `connected` report what the replica holds. Each entry also holds the daemon's tenant and the client requests the connection carried and the daemon has not answered, and the router of [ADR 0051](0051-routing-between-clients-and-daemons.md) delivers through it. This is the in-process delivery of ADR 0009, and a delivery across replicas over Postgres `LISTEN/NOTIFY` or NATS can stand behind the same three methods in M5.
 
 **Modules.** With `coordinatorUrl` set, the NixOS unit and the Home Manager user unit run `angelia-daemon run` with the arguments they gave `enroll`, under `Restart=on-failure` and `RestartPreventExitStatus=2`. The launchd agents of nix-darwin and Home Manager run the script `angelia-daemon-run`, which replaces `angelia-daemon-enroll` and turns status 2 into status 0 as ADR 0045 describes.
 

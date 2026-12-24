@@ -38,6 +38,10 @@ pub mod error_code {
     /// The `data` member is an
     /// [`UnsupportedVersionData`](crate::UnsupportedVersionData).
     pub const UNSUPPORTED_VERSION: i64 = -32000;
+    /// The coordinator cannot reach the daemon a request names. The daemon
+    /// is not connected to the replica the client reached, or it
+    /// disconnected before it answered.
+    pub const DAEMON_UNAVAILABLE: i64 = -32001;
 }
 
 /// The `"jsonrpc": "2.0"` member every frame carries.

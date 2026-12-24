@@ -22,10 +22,13 @@ use tokio_tungstenite::tungstenite::protocol::{CloseFrame, Role, WebSocketConfig
 use tokio_tungstenite::tungstenite::{Message, Utf8Bytes};
 use tracing::Instrument as _;
 
+use super::connections::CLOSE_CLIENT_BEHIND;
 use super::http::{self, Body};
-use super::{Server, account_session, rpc};
+use super::rpc::Handled;
+use super::{Server, account_session, router, rpc};
 use crate::auth::Session;
 use crate::storage::TokenHash;
+use crate::tenant;
 
 /// The close code sent when the session expires, so the client logs in again.
 pub const CLOSE_SESSION_EXPIRED: u16 = 4001;
@@ -135,9 +138,11 @@ pub(super) fn has_token(headers: &HeaderMap, name: &HeaderName, token: &str) -> 
         .any(|item| item.trim().eq_ignore_ascii_case(token))
 }
 
-/// Answers envelopes until the client leaves, the session ends or the server stops.
+/// Answers and routes envelopes until the client leaves or falls behind,
+/// the session ends or the server stops.
 async fn run(server: &Server, mut socket: Socket, session: Session, hash: TokenHash) {
-    tracing::info!("client connected");
+    let mut registration = server.client_connections.register(tenant::single_tenant());
+    tracing::info!(client = %registration.id, "client connected");
     let described = account_session(&session.user, session.expires_at);
     let mut revoked = server.revoked.subscribe();
     let mut stopping = server.stopping.subscribe();
@@ -164,6 +169,15 @@ async fn run(server: &Server, mut socket: Socket, session: Session, hash: TokenH
             () = super::stopped(&mut stopping) => {
                 break Some((CloseCode::Away, "the coordinator is shutting down"));
             }
+            queued = registration.queue.recv() => match queued {
+                Some(text) => {
+                    if let Err(error) = socket.send(Message::Text(Utf8Bytes::from(text))).await {
+                        tracing::debug!(%error, "cannot write to the client");
+                        break None;
+                    }
+                }
+                None => break Some((CloseCode::from(CLOSE_CLIENT_BEHIND), "the client fell behind")),
+            },
             message = socket.next() => {
                 let reply = match message {
                     None => break None,
@@ -171,7 +185,13 @@ async fn run(server: &Server, mut socket: Socket, session: Session, hash: TokenH
                         tracing::debug!(%error, "the connection failed");
                         break None;
                     }
-                    Some(Ok(Message::Text(text))) => rpc::handle_text(text.as_str(), &described),
+                    Some(Ok(Message::Text(text))) => match rpc::handle_text(text.as_str(), &described) {
+                        Handled::Answer(reply) => Some(reply),
+                        Handled::Route(envelope) => {
+                            router::from_client(server, &registration.id, &session.user, envelope).await
+                        }
+                        Handled::Nothing => None,
+                    },
                     Some(Ok(Message::Binary(_))) => rpc::handle_binary(),
                     // tungstenite answers pings and closes itself.
                     Some(Ok(_)) => None,
@@ -192,6 +212,8 @@ async fn run(server: &Server, mut socket: Socket, session: Session, hash: TokenH
         }
     };
 
+    // Nothing more is queued for a connection that is closing.
+    drop(registration);
     if let Some((code, reason)) = close {
         tracing::info!(code = u16::from(code), reason, "closing the connection");
         let frame = CloseFrame {

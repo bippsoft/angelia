@@ -197,6 +197,9 @@ export interface Choice {
   label: string;
 }
 
+/** One client connection to the coordinator, which the coordinator names. */
+export type ClientId = string;
+
 /** The daemon a message comes from or goes to. */
 export type DaemonId = string;
 
@@ -498,6 +501,13 @@ export type Response = {
  */
 export interface Routing {
   /**
+   * The client connection the message comes from or goes to. The
+   * coordinator writes it on every message it passes from a client to a
+   * daemon, and the daemon names it again on its answer. A message from a
+   * daemon without it goes to every client of the tenant.
+   */
+  client?: ClientId | null;
+  /**
    * The daemon the message comes from or goes to, absent when the message
    * is between a client and the coordinator only.
    */
@@ -507,6 +517,13 @@ export interface Routing {
    * A response carries the method of the request it answers.
    */
   kind: string;
+  /**
+   * The JSON-RPC id of the request the message is or answers. A client
+   * sets it on each request for a daemon and the daemon keeps it on the
+   * answer, so the coordinator can answer for a daemon it cannot reach
+   * without reading the payload.
+   */
+  request?: Id | null;
   /**
    * The tenant the message belongs to. A single-tenant deployment uses one
    * fixed tenant id under ADR 0008.

@@ -20,12 +20,14 @@
 //! under ADR 0047, writes what is queued there, closes with
 //! [`CLOSE_DAEMON_REPLACED`] when a newer connection of the same daemon
 //! replaces it, and drops a daemon that sends nothing for
-//! [`DAEMON_SILENCE_LIMIT`]. Routing envelopes between clients and daemons
-//! is #27, so the connection ignores the messages a daemon sends until then.
+//! [`DAEMON_SILENCE_LIMIT`]. It hands each envelope the daemon sends to the
+//! router of ADR 0051, and when it ends the router answers the client
+//! requests it carried and the daemon had not answered.
 
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use angelia_protocol::TenantId;
 use futures_util::{SinkExt as _, StreamExt as _};
 use hyper::body::Incoming;
 use hyper::header::{
@@ -47,7 +49,7 @@ use tracing::Instrument as _;
 
 pub use super::connections::CLOSE_DAEMON_REPLACED;
 use super::http::{self, Body};
-use super::{Server, ws};
+use super::{Server, router, rpc, ws};
 use crate::daemons::{Enrollment, EnrollmentError, Permission, authorize};
 use crate::storage::{Daemon, DaemonId, RevokeOutcome, User};
 
@@ -399,7 +401,7 @@ async fn upgrade(
                         Some(config),
                     )
                     .await;
-                    run(&server, socket, daemon.id).await;
+                    run(&server, socket, daemon.id, daemon.tenant.into()).await;
                 }
                 Err(error) => tracing::debug!(%error, "the upgrade did not complete"),
             }
@@ -418,8 +420,9 @@ async fn upgrade(
 
 /// Holds a daemon connection until the daemon leaves, falls silent, is
 /// replaced or revoked, or the server stops.
-async fn run(server: &Server, mut socket: ws::Socket, daemon: DaemonId) {
-    let mut registration = server.daemon_connections.register(daemon);
+async fn run(server: &Server, mut socket: ws::Socket, daemon: DaemonId, tenant: TenantId) {
+    let mut registration = server.daemon_connections.register(daemon, tenant.clone());
+    let named = angelia_protocol::DaemonId::from(daemon.to_string());
     tracing::info!("daemon connected");
     let mut revoked = server.revoked_daemons.subscribe();
     let mut stopping = server.stopping.subscribe();
@@ -471,18 +474,36 @@ async fn run(server: &Server, mut socket: ws::Socket, daemon: DaemonId) {
                         tracing::debug!(%error, "the daemon connection failed");
                         break None;
                     }
-                    // tungstenite answers pings and closes itself, and #27 routes the rest.
-                    Some(Ok(Message::Text(_) | Message::Binary(_))) => {
-                        tracing::debug!("ignored a message from a daemon, since routing is not built yet");
+                    Some(Ok(Message::Text(text))) => match rpc::decode(text.as_str()) {
+                        Ok(envelope) => {
+                            router::from_daemon(server, &named, &tenant, &registration.pending, envelope).await;
+                        }
+                        Err(answer) => {
+                            tracing::warn!("answered a daemon message that is not a v1 envelope");
+                            let answer = answer.and_then(|answer| serde_json::to_string(&*answer).ok());
+                            if let Some(text) = answer
+                                && let Err(error) = socket.send(Message::Text(Utf8Bytes::from(text))).await
+                            {
+                                tracing::debug!(%error, "cannot write to the daemon");
+                                break None;
+                            }
+                        }
+                    },
+                    Some(Ok(Message::Binary(_))) => {
+                        tracing::debug!("ignored a binary message from a daemon");
                     }
+                    // tungstenite answers pings and closes itself.
                     Some(Ok(_)) => {}
                 }
             },
         }
     };
     // A replaced or revoked connection leaves the registry before its close
-    // handshake, so nothing more is queued for it.
+    // handshake, so nothing more is queued for it, and the requests it
+    // carried are answered for the daemon.
+    let pending = Arc::clone(&registration.pending);
     drop(registration);
+    router::daemon_gone(server, &pending).await;
 
     if let Some((code, reason)) = close {
         tracing::info!(

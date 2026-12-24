@@ -443,8 +443,11 @@ async fn a_session_upgrades_and_speaks_the_envelope() {
     assert_eq!(payload["id"], 1);
     assert_eq!(payload["result"], body["session"]);
 
-    let payload = call(&mut socket, request(2, "turn/start")).await;
+    let payload = call(&mut socket, request(2, "landing/sign")).await;
     assert_eq!(payload["error"]["code"], error_code::METHOD_NOT_FOUND);
+    // A daemon method is routed, and one that names no daemon is refused.
+    let payload = call(&mut socket, request(2, "turn/start")).await;
+    assert_eq!(payload["error"]["code"], error_code::INVALID_REQUEST);
 
     let v2 = json!({
         "version": 2,

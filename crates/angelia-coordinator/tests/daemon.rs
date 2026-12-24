@@ -1,6 +1,6 @@
-//! Drives daemon enrollment under ADR 0045 through the server in process,
-//! over plain HTTP with an HTTP/1.1 client written out here and
-//! tokio-tungstenite.
+//! Drives daemon enrollment under ADR 0045 and routing under ADR 0051
+//! through the server in process, over plain HTTP with an HTTP/1.1 client
+//! written out here and tokio-tungstenite.
 
 use std::net::SocketAddr;
 use std::path::PathBuf;
@@ -17,6 +17,7 @@ use angelia_coordinator::server::daemon::{
 };
 use angelia_coordinator::server::{self, Server};
 use angelia_coordinator::storage::{AuditAction, DaemonId, SqliteStorage, Storage};
+use angelia_protocol::error_code;
 use futures_util::{SinkExt as _, StreamExt as _};
 use secrecy::{ExposeSecret as _, SecretString};
 use serde_json::{Value, json};
@@ -162,6 +163,36 @@ impl Running {
         .unwrap_or_else(|_| panic!("the daemon never became connected = {connected}"));
     }
 
+    /// Waits until this replica holds `count` client connections.
+    async fn wait_clients(&self, count: usize) {
+        let clients = self.server.client_connections();
+        tokio::time::timeout(Duration::from_secs(10), async {
+            while clients.len() != count {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .unwrap_or_else(|_| panic!("the replica never held {count} clients"));
+    }
+
+    /// Opens a client connection with the owner's session.
+    async fn client(&self) -> WebSocketStream<TcpStream> {
+        let count = self.server.client_connections().len();
+        let socket = self
+            .connect(server::WEBSOCKET_PATH, &self.session)
+            .await
+            .unwrap();
+        self.wait_clients(count + 1).await;
+        socket
+    }
+
+    /// Connects the daemon `id` with `token` and waits until it is registered.
+    async fn daemon(&self, id: DaemonId, token: &str) -> WebSocketStream<TcpStream> {
+        let socket = self.connect(DAEMON_WEBSOCKET_PATH, token).await.unwrap();
+        self.wait_connected(id, true).await;
+        socket
+    }
+
     async fn http(
         &self,
         method: &str,
@@ -279,6 +310,56 @@ async fn ping(socket: &mut WebSocketStream<TcpStream>) {
     assert_eq!(&pong[..], b"angelia");
 }
 
+async fn send(socket: &mut WebSocketStream<TcpStream>, message: &Value) {
+    socket
+        .send(Message::Text(message.to_string().into()))
+        .await
+        .unwrap();
+}
+
+/// The next text message, as JSON.
+async fn receive(socket: &mut WebSocketStream<TcpStream>) -> Value {
+    let read = async {
+        loop {
+            match socket.next().await {
+                Some(Ok(Message::Text(text))) => return serde_json::from_str(&text).unwrap(),
+                Some(Ok(_)) => {}
+                other => panic!("the connection ended without a message: {other:?}"),
+            }
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(10), read)
+        .await
+        .expect("a message arrives")
+}
+
+/// A `thread/read` request for `daemon` with the id `id` in the frame and
+/// in `routing.request`.
+fn thread_read(daemon: &DaemonId, id: i64) -> Value {
+    json!({
+        "version": 1,
+        "routing": {"tenant": "default", "daemon": daemon.to_string(), "thread": "th-1", "kind": "thread/read", "request": id},
+        "payload": {"jsonrpc": "2.0", "id": id, "method": "thread/read"},
+    })
+}
+
+/// An `item/delta` notification carrying `text`, with `routing` merged in.
+fn delta(text: &str, routing: Value) -> Value {
+    let mut message = json!({
+        "version": 1,
+        "routing": {"tenant": "default", "thread": "th-1", "kind": "item/delta"},
+        "payload": {"jsonrpc": "2.0", "method": "item/delta", "params": {"turn": "tu-1", "item": "it-1", "text": text}},
+    });
+    for (key, value) in routing.as_object().unwrap() {
+        message["routing"][key] = value.clone();
+    }
+    message
+}
+
+fn error_of(answer: &Value) -> i64 {
+    answer["payload"]["error"]["code"].as_i64().unwrap()
+}
+
 async fn close_code(socket: &mut WebSocketStream<TcpStream>) -> u16 {
     let read = async {
         loop {
@@ -329,8 +410,12 @@ async fn a_join_token_enrolls_one_daemon_that_connects_and_pings() {
 
     let mut socket = server.connect(DAEMON_WEBSOCKET_PATH, &token).await.unwrap();
     ping(&mut socket).await;
-    // A message is ignored until #27 routes it, and the connection stays open.
+    // A message that is no envelope is answered, and the connection stays open.
     socket.send(Message::text("{}")).await.unwrap();
+    assert_eq!(
+        error_of(&receive(&mut socket).await),
+        error_code::INVALID_REQUEST
+    );
     ping(&mut socket).await;
 
     // Neither token opens the other's path.
@@ -569,4 +654,166 @@ async fn a_daemon_reconnects_to_another_replica_with_its_rotated_token() {
     assert!(!first.server.daemon_connections().is_connected(id));
     refused_with(second.connect(DAEMON_WEBSOCKET_PATH, &old).await, 401);
     second.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn requests_answers_and_notifications_travel_between_clients_and_daemons() {
+    let server = start().await;
+    let (id, token) = server.enrolled().await;
+    let mut daemon = server.daemon(id, &token).await;
+    let mut one = server.client().await;
+    let mut two = server.client().await;
+
+    // The request arrives with the sending client named and its payload untouched.
+    let request = thread_read(&id, 7);
+    send(&mut one, &request).await;
+    let arrived = receive(&mut daemon).await;
+    assert_eq!(arrived["payload"], request["payload"]);
+    assert_eq!(arrived["routing"]["daemon"], id.to_string());
+    assert_eq!(arrived["routing"]["request"], 7);
+    let client = arrived["routing"]["client"].as_str().unwrap().to_owned();
+
+    // The answer reaches the client that asked and no other.
+    let mut answer = arrived.clone();
+    answer["payload"] = json!({"jsonrpc": "2.0", "id": 7, "result": {"id": "th-1"}});
+    send(&mut daemon, &answer).await;
+    assert_eq!(receive(&mut one).await["payload"], answer["payload"]);
+
+    // A notification without a client reaches every client, naming the daemon.
+    send(&mut daemon, &delta("both", json!({}))).await;
+    for socket in [&mut one, &mut two] {
+        let note = receive(socket).await;
+        assert_eq!(note["payload"]["params"]["text"], "both");
+        assert_eq!(note["routing"]["daemon"], id.to_string());
+    }
+
+    // A request for one client reaches it alone, and its answer returns
+    // under the client the coordinator named, whatever the client wrote.
+    let approval = json!({
+        "version": 1,
+        "routing": {"tenant": "default", "thread": "th-1", "kind": "approval/request", "client": client},
+        "payload": {"jsonrpc": "2.0", "id": "a1", "method": "approval/request", "params": {}},
+    });
+    send(&mut daemon, &approval).await;
+    send(&mut daemon, &delta("after", json!({}))).await;
+    let asked = receive(&mut one).await;
+    assert_eq!(asked["payload"], approval["payload"]);
+    assert_eq!(
+        receive(&mut two).await["payload"]["params"]["text"],
+        "after"
+    );
+    assert_eq!(
+        receive(&mut one).await["payload"]["params"]["text"],
+        "after"
+    );
+    let mut reply = asked.clone();
+    reply["routing"]["client"] = json!("forged");
+    reply["payload"] = json!({"jsonrpc": "2.0", "id": "a1", "result": {"option": "allow", "scope": {"type": "once"}}});
+    send(&mut one, &reply).await;
+    let answered = receive(&mut daemon).await;
+    assert_eq!(answered["routing"]["client"], client);
+    assert_eq!(answered["payload"], reply["payload"]);
+    drop((daemon, one, two));
+    server.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn undeliverable_requests_are_answered_and_a_reconnect_resumes_routing() {
+    let server = start().await;
+    let (id, token) = server.enrolled().await;
+    let mut client = server.client().await;
+
+    // The daemon is enrolled and not connected.
+    send(&mut client, &thread_read(&id, 1)).await;
+    let answer = receive(&mut client).await;
+    assert_eq!(error_of(&answer), error_code::DAEMON_UNAVAILABLE);
+    assert_eq!(answer["payload"]["id"], 1);
+    assert_eq!(answer["routing"]["kind"], "thread/read");
+
+    // No daemon, a daemon id no daemon has, and another tenant.
+    let mut nameless = thread_read(&id, 2);
+    nameless["routing"]
+        .as_object_mut()
+        .unwrap()
+        .remove("daemon");
+    let mut unknown = thread_read(&id, 3);
+    unknown["routing"]["daemon"] = json!("devbox");
+    let mut foreign = thread_read(&id, 4);
+    foreign["routing"]["tenant"] = json!("acme");
+    for (message, code) in [
+        (nameless, error_code::INVALID_REQUEST),
+        (unknown, error_code::DAEMON_UNAVAILABLE),
+        (foreign, error_code::INVALID_REQUEST),
+    ] {
+        send(&mut client, &message).await;
+        let answer = receive(&mut client).await;
+        assert_eq!(error_of(&answer), code, "{message}");
+        assert_eq!(answer["payload"]["id"], message["routing"]["request"]);
+    }
+
+    // The daemon connects and leaves before it answers.
+    let mut daemon = server.daemon(id, &token).await;
+    send(&mut client, &thread_read(&id, 5)).await;
+    assert_eq!(receive(&mut daemon).await["routing"]["request"], 5);
+    daemon.close(None).await.unwrap();
+    let answer = receive(&mut client).await;
+    assert_eq!(error_of(&answer), error_code::DAEMON_UNAVAILABLE);
+    assert_eq!(answer["payload"]["id"], 5);
+    assert_eq!(answer["routing"]["daemon"], id.to_string());
+
+    // Once it reconnects, the same client connection reaches it again.
+    server.wait_connected(id, false).await;
+    let mut daemon = server.daemon(id, &token).await;
+    send(&mut client, &thread_read(&id, 6)).await;
+    assert_eq!(receive(&mut daemon).await["routing"]["request"], 6);
+
+    // A client on another replica does not reach it.
+    let replica = server.replica().await;
+    let mut far = replica.client().await;
+    send(&mut far, &thread_read(&id, 7)).await;
+    assert_eq!(
+        error_of(&receive(&mut far).await),
+        error_code::DAEMON_UNAVAILABLE
+    );
+    drop((daemon, client, far));
+    replica.stop().await;
+    server.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_daemon_speaks_only_for_itself_in_its_own_tenant() {
+    let server = start().await;
+    let (id, token) = server.enrolled().await;
+    let (other, _) = server.enrolled().await;
+    let mut daemon = server.daemon(id, &token).await;
+    let mut client = server.client().await;
+
+    for refused in [
+        delta("other daemon", json!({"daemon": other.to_string()})),
+        delta("other tenant", json!({"tenant": "acme"})),
+        // An answer to a client request that names no client.
+        json!({
+            "version": 1,
+            "routing": {"tenant": "default", "kind": "thread/read", "request": 1},
+            "payload": {"jsonrpc": "2.0", "id": 1, "result": {}},
+        }),
+    ] {
+        send(&mut daemon, &refused).await;
+    }
+    send(
+        &mut daemon,
+        &delta("own", json!({"daemon": id.to_string()})),
+    )
+    .await;
+    let note = receive(&mut client).await;
+    assert_eq!(note["payload"]["params"]["text"], "own");
+
+    // An envelope of another version is answered, not dropped.
+    send(&mut daemon, &json!({"version": 2})).await;
+    assert_eq!(
+        error_of(&receive(&mut daemon).await),
+        error_code::UNSUPPORTED_VERSION
+    );
+    drop((daemon, client));
+    server.stop().await;
 }

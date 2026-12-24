@@ -405,6 +405,10 @@
       ],
       "type": "object"
     },
+    "ClientId": {
+      "description": "One client connection to the coordinator, which the coordinator names.",
+      "type": "string"
+    },
     "DaemonId": {
       "description": "The daemon a message comes from or goes to.",
       "type": "string"
@@ -1019,6 +1023,17 @@
     "Routing": {
       "description": "The routing metadata of an envelope.\n\nThe coordinator routes, audits and enforces permissions from these fields\nalone, since under ADR 0013 it cannot read the payload once M5 encrypts\nit. Nothing in here may depend on payload content.",
       "properties": {
+        "client": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ClientId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The client connection the message comes from or goes to. The\ncoordinator writes it on every message it passes from a client to a\ndaemon, and the daemon names it again on its answer. A message from a\ndaemon without it goes to every client of the tenant."
+        },
         "daemon": {
           "anyOf": [
             {
@@ -1033,6 +1048,17 @@
         "kind": {
           "description": "The message kind, which is the JSON-RPC method of the payload frame.\nA response carries the method of the request it answers.",
           "type": "string"
+        },
+        "request": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Id"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The JSON-RPC id of the request the message is or answers. A client\nsets it on each request for a daemon and the daemon keeps it on the\nanswer, so the coordinator can answer for a daemon it cannot reach\nwithout reading the payload."
         },
         "tenant": {
           "$ref": "#/$defs/TenantId",

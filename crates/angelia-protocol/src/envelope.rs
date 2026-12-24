@@ -8,7 +8,7 @@ use serde::de::{self, Deserializer};
 use serde::{Deserialize, Serialize, Serializer};
 use serde_json::value::RawValue;
 
-use crate::{DecodeError, Message};
+use crate::{DecodeError, Id, Message};
 
 /// The protocol version an envelope declares in its `version` member.
 ///
@@ -157,6 +157,11 @@ string_id! {
     ThreadId
 }
 
+string_id! {
+    /// One client connection to the coordinator, which the coordinator names.
+    ClientId
+}
+
 /// The routing metadata of an envelope.
 ///
 /// The coordinator routes, audits and enforces permissions from these fields
@@ -177,6 +182,32 @@ pub struct Routing {
     /// The message kind, which is the JSON-RPC method of the payload frame.
     /// A response carries the method of the request it answers.
     pub kind: String,
+    /// The client connection the message comes from or goes to. The
+    /// coordinator writes it on every message it passes from a client to a
+    /// daemon, and the daemon names it again on its answer. A message from a
+    /// daemon without it goes to every client of the tenant.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub client: Option<ClientId>,
+    /// The JSON-RPC id of the request the message is or answers. A client
+    /// sets it on each request for a daemon and the daemon keeps it on the
+    /// answer, so the coordinator can answer for a daemon it cannot reach
+    /// without reading the payload.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub request: Option<Id>,
+}
+
+impl Routing {
+    /// Routing for `kind` in `tenant` that names nothing else.
+    pub fn new(tenant: TenantId, kind: impl Into<String>) -> Self {
+        Self {
+            tenant,
+            daemon: None,
+            thread: None,
+            kind: kind.into(),
+            client: None,
+            request: None,
+        }
+    }
 }
 
 /// The opaque body of an envelope.
@@ -297,10 +328,9 @@ mod tests {
 
     fn routing(kind: &str) -> Routing {
         Routing {
-            tenant: "acme".into(),
             daemon: Some("devbox-1".into()),
             thread: Some("th-01".into()),
-            kind: kind.into(),
+            ..Routing::new("acme".into(), kind)
         }
     }
 
@@ -366,12 +396,7 @@ mod tests {
     #[test]
     fn optional_routing_members_are_omitted() {
         let frame = Message::Request(Request::new(1, "daemon/list", None));
-        let routing = Routing {
-            tenant: "acme".into(),
-            daemon: None,
-            thread: None,
-            kind: "daemon/list".into(),
-        };
+        let routing = Routing::new("acme".into(), "daemon/list");
         let envelope = Envelope::new(routing, &frame).unwrap();
         let wire = serde_json::to_value(&envelope).unwrap();
         assert_eq!(
@@ -379,6 +404,21 @@ mod tests {
             json!({"tenant": "acme", "kind": "daemon/list"})
         );
         assert!(wire.get("traceparent").is_none());
+        round_trip(&envelope);
+    }
+
+    #[test]
+    fn the_correlation_members_round_trip() {
+        let frame = Message::Request(Request::new(7, "turn/start", None));
+        let routing = Routing {
+            client: Some("cl-1".into()),
+            request: Some(Id::Number(7)),
+            ..routing("turn/start")
+        };
+        let envelope = Envelope::new(routing, &frame).unwrap();
+        let wire = serde_json::to_value(&envelope).unwrap();
+        assert_eq!(wire["routing"]["client"], "cl-1");
+        assert_eq!(wire["routing"]["request"], 7);
         round_trip(&envelope);
     }
 

@@ -4,6 +4,7 @@
 - Date: 2026-12-19
 - Amended: 2026-12-23, TypeScript rendered from the JSON Schema under ADR 0037
 - Amended: 2026-12-23, single-tenant id and the version mismatch answer under ADR 0043
+- Amended: 2026-12-23, reply routing through `routing.client` and `routing.request` under ADR 0051
 
 ## Context
 
@@ -30,7 +31,7 @@ Each WebSocket text frame carries one envelope with the members `version`, `rout
 - **Tenant.** `routing.tenant` is required on every message. A single-tenant deployment uses one fixed tenant id, so routing and audit follow one path in both kinds of deployment and M5 adds tenants without a protocol change. That id is `default`, which `angelia_coordinator::tenant` defines and the coordinator returns at login, as [ADR 0043](0043-client-server-and-websocket-transport.md) records. `daemon` and `thread` are omitted when a message concerns no daemon or no thread.
 - **Version mismatch.** A receiver answers an envelope from a protocol version it does not speak and does not drop it. The answer is a current-version envelope whose payload is an error response with code -32000 and data naming the version found and the versions supported, so a client on another version can tell its user.
 - **Unknown members.** A reader ignores envelope members it does not know, so a later v1 build can add an optional member without breaking older peers. A member that older peers must not ignore, such as a marker that the payload is encrypted, needs a new protocol version. JSON-RPC frames reject members that JSON-RPC 2.0 does not define, since that specification fixes their shape.
-- **Reply routing.** Before M5 the coordinator matches a response to the requesting connection by the JSON-RPC id in the plaintext payload. Encryption hides that id, so a correlation member has to be added to `routing` before M5 encrypts payloads. Under the rule on unknown members that addition stays within v1.
+- **Reply routing.** The coordinator names the client connection in `routing.client` on every message it passes from a client to a daemon, and a client names the JSON-RPC id of each request for a daemon in `routing.request`. A daemon keeps both on its answer, so the coordinator routes the answer, and answers for a daemon it cannot reach, without reading the payload. [ADR 0051](0051-routing-between-clients-and-daemons.md) records the rules. Both members are optional, so under the rule on unknown members they stay within v1.
 - **Not in v1.** JSON-RPC batch arrays are not supported, so each envelope carries exactly one frame. A request with a `null` id is rejected, although JSON-RPC 2.0 only discourages it. Trace context is the W3C `traceparent` alone, and `tracestate` can follow as an optional member.
 
 ### Sessions in v1

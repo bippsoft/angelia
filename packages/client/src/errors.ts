@@ -9,6 +9,8 @@ export const errorCode = {
   internalError: -32603,
   /** A peer refused an envelope from a protocol version it does not speak. */
   unsupportedVersion: -32000,
+  /** The coordinator cannot reach the daemon a request names. */
+  daemonUnavailable: -32001,
 } as const;
 
 /**

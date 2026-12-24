@@ -51,6 +51,8 @@ pub const MAX_NAME_BYTES: usize = 255;
 pub enum Permission {
     /// Mint join tokens, list daemons and revoke them.
     ManageDaemons,
+    /// Send requests to the tenant's daemons and answer theirs, under ADR 0051.
+    UseDaemons,
 }
 
 /// Whether `user` holds `permission`.

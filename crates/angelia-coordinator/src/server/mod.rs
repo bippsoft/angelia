@@ -43,6 +43,7 @@ pub mod daemon;
 mod http;
 pub mod limits;
 pub mod passkey;
+pub mod router;
 pub mod rpc;
 pub mod tls;
 pub mod web;
@@ -77,8 +78,12 @@ pub struct Server {
     revoked: broadcast::Sender<TokenHash>,
     /// Daemons revoked, so their open connections close.
     revoked_daemons: broadcast::Sender<DaemonId>,
-    /// The open daemon connections, which #27 routes through.
-    daemon_connections: connections::DaemonConnections,
+    /// The open daemon connections of this replica.
+    daemon_connections: Arc<connections::DaemonConnections>,
+    /// The open client connections of this replica.
+    client_connections: Arc<connections::ClientConnections>,
+    /// Delivers routed envelopes under ADR 0051.
+    router: Arc<dyn router::Router>,
     /// Becomes `true` when the server stops.
     stopping: watch::Sender<bool>,
     /// One permit per open connection.
@@ -100,6 +105,12 @@ impl Server {
         tls: Option<TlsAcceptor>,
         trusted_proxies: client_address::TrustedProxies,
     ) -> Arc<Self> {
+        let daemon_connections = Arc::new(connections::DaemonConnections::default());
+        let client_connections = Arc::new(connections::ClientConnections::default());
+        let router = Arc::new(router::InProcess {
+            daemons: Arc::clone(&daemon_connections),
+            clients: Arc::clone(&client_connections),
+        });
         Arc::new(Self {
             storage,
             accounts,
@@ -108,7 +119,9 @@ impl Server {
             tls,
             revoked: broadcast::channel(64).0,
             revoked_daemons: broadcast::channel(64).0,
-            daemon_connections: connections::DaemonConnections::default(),
+            daemon_connections,
+            client_connections,
+            router,
             stopping: watch::Sender::new(false),
             connections: Arc::new(Semaphore::new(MAX_CONNECTIONS)),
             web: std::sync::OnceLock::new(),
@@ -219,6 +232,11 @@ impl Server {
     /// The daemons connected to this replica, under ADR 0047.
     pub fn daemon_connections(&self) -> &connections::DaemonConnections {
         &self.daemon_connections
+    }
+
+    /// The clients connected to this replica.
+    pub fn client_connections(&self) -> &connections::ClientConnections {
+        &self.client_connections
     }
 
     fn secure(&self) -> bool {

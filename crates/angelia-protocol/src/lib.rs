@@ -48,18 +48,21 @@
 //!   an optional member can arrive within v1. A member that older peers must
 //!   not ignore needs a new protocol version. JSON-RPC frames reject unknown
 //!   members, because JSON-RPC 2.0 fixes their shape.
-//! - **Reply routing.** The envelope names no reply address yet. A
-//!   correlation member has to be added to `routing` before M5 encrypts
-//!   payloads and hides the JSON-RPC id.
+//! - **Reply routing.** The coordinator names the sending client
+//!   connection in `routing.client`, and a client names its JSON-RPC id in
+//!   `routing.request`. A daemon keeps both on its answer, so the
+//!   coordinator routes replies without reading the payload, as ADR 0051
+//!   records.
 //! - **Not in v1.** Batch arrays, requests with a `null` id and W3C
 //!   `tracestate` are not supported.
 //! - **Version mismatch.** A receiver answers an envelope from a version it
 //!   does not speak with an [`error_code::UNSUPPORTED_VERSION`] error whose
 //!   data is an [`UnsupportedVersionData`], and does not drop it.
 //!
-//! Two details belong to this crate alone. [`TenantId`], [`DaemonId`] and
-//! [`ThreadId`] are strings with no format enforced, so storage under ADR 0010
-//! can choose a scheme later. A request id is an `i64` or a string.
+//! Two details belong to this crate alone. [`TenantId`], [`DaemonId`],
+//! [`ThreadId`] and [`ClientId`] are strings with no format enforced, so
+//! storage under ADR 0010 can choose a scheme later. A request id is an
+//! `i64` or a string.
 //!
 //! [ADR 0008]: https://github.com/bippsoft/angelia/blob/main/docs/adr/0008-wire-protocol.md
 //!
@@ -95,7 +98,7 @@ pub mod method;
 pub mod session;
 
 pub use envelope::{
-    DaemonId, Envelope, Payload, ProtocolVersion, Routing, TenantId, ThreadId,
+    ClientId, DaemonId, Envelope, Payload, ProtocolVersion, Routing, TenantId, ThreadId,
     UnsupportedVersionData,
 };
 pub use jsonrpc::{

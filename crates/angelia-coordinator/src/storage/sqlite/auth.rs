@@ -196,9 +196,12 @@ impl AuthStorage for SqliteStorage {
     }
 
     async fn delete_session(&self, hash: &TokenHash) -> Result<bool, StorageError> {
+        // A logout runs on the durable connection of ADR 0056, so the session
+        // it ends cannot come back after power loss.
+        let mut connection = self.durable_connection().await?;
         let result = sqlx::query("DELETE FROM sessions WHERE token_hash = ?")
             .bind(hash.as_bytes().as_slice())
-            .execute(&self.pool)
+            .execute(&mut *connection)
             .await?;
         Ok(result.rows_affected() > 0)
     }

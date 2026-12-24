@@ -3,6 +3,7 @@
 - Status: Accepted
 - Date: 2026-12-23
 - Amended: 2026-12-23, the Postgres backend landed under ADR 0042
+- Amended: 2026-12-24, SQLite connections run at `synchronous = NORMAL` under ADR 0056
 
 ## Context
 
@@ -22,7 +23,7 @@ Each user has a surrogate id that the coordinator generates when it creates the 
 
 Listing users orders them by issuer and then subject, each compared byte by byte as UTF-8. SQLite's default `BINARY` collation already does this. A Postgres backend has to request the `C` collation, since the database default is often a locale collation that orders case and accents differently, and a conformance case checks the order.
 
-The SQLite backend links the SQLite that `libsqlite3-sys` bundles, version 3.54.1 at the time of writing, so neither the build nor the host needs a system SQLite. It opens the database in WAL mode with foreign keys on, creates tables as `STRICT`, and creates a missing state directory with mode `0700`. The `users` table is also `WITHOUT ROWID`, which SQLite recommends for a non-integer primary key and rows under about 200 bytes on a 4 KiB page. That keeps the table to one b-tree keyed by the id beside the index on the identity, where a rowid table would add a third.
+The SQLite backend links the SQLite that `libsqlite3-sys` bundles, version 3.54.1 at the time of writing, so neither the build nor the host needs a system SQLite. It opens the database in WAL mode with foreign keys on, at `synchronous = NORMAL` with a few writes at `FULL` as [ADR 0056](0056-sqlite-synchronous-setting.md) sets out, creates tables as `STRICT`, and creates a missing state directory with mode `0700`. The `users` table is also `WITHOUT ROWID`, which SQLite recommends for a non-integer primary key and rows under about 200 bytes on a 4 KiB page. That keeps the table to one b-tree keyed by the id beside the index on the identity, where a rowid table would add a third.
 
 ## Consequences
 

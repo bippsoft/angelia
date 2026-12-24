@@ -167,10 +167,13 @@ impl PasskeyStorage for SqliteStorage {
         user: UserId,
         credential_id: &[u8],
     ) -> Result<bool, StorageError> {
+        // A removal runs on the durable connection of ADR 0056, so the passkey
+        // it removes cannot come back after power loss.
+        let mut connection = self.durable_connection().await?;
         let result = sqlx::query("DELETE FROM passkeys WHERE credential_id = ? AND user_id = ?")
             .bind(credential_id)
             .bind(user.as_uuid().hyphenated())
-            .execute(&self.pool)
+            .execute(&mut *connection)
             .await?;
         Ok(result.rows_affected() == 1)
     }

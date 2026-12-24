@@ -5,13 +5,22 @@
 //! the same as the `uuid` column of the Postgres backend. `sqlx` encodes a
 //! plain `Uuid` as a BLOB on SQLite, which a `STRICT` `TEXT` column rejects,
 //! so ids are bound and decoded as [`Hyphenated`].
+//!
+//! Every pooled connection runs at `synchronous = NORMAL` under ADR 0056,
+//! which keeps each commit through a crash of the coordinator and can lose
+//! the latest commits on power loss or an OS crash. A write that must
+//! survive those runs on `SqliteStorage::durable_connection`.
 
 use std::os::unix::fs::DirBuilderExt as _;
 use std::path::Path;
 
 use async_trait::async_trait;
 use sqlx::migrate::Migrator;
-use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePool, SqlitePoolOptions};
+use sqlx::pool::PoolConnection;
+use sqlx::sqlite::{
+    Sqlite, SqliteConnectOptions, SqliteJournalMode, SqlitePool, SqlitePoolOptions,
+    SqliteSynchronous,
+};
 use uuid::fmt::Hyphenated;
 
 use super::{
@@ -63,6 +72,7 @@ impl SqliteStorage {
             .filename(path)
             .create_if_missing(true)
             .journal_mode(SqliteJournalMode::Wal)
+            .synchronous(SqliteSynchronous::Normal)
             .foreign_keys(true);
         let pool = SqlitePoolOptions::new()
             .connect_with(options)
@@ -75,6 +85,27 @@ impl SqliteStorage {
         MIGRATOR.run(&pool).await?;
         tracing::info!(path = %path.display(), "opened SQLite storage and applied migrations");
         Ok(Self { pool })
+    }
+
+    /// Takes a connection out of the pool for a commit that must survive
+    /// power loss or an OS crash, under ADR 0056.
+    ///
+    /// The connection runs at `synchronous = FULL` with `fullfsync` on, so a
+    /// commit returns only after the write-ahead log reaches the disk, and on
+    /// macOS the drive's cache too. It closes when it drops, so the setting
+    /// never returns to the pool. SQLite refuses to change `synchronous`
+    /// inside a transaction, so the caller begins its transaction on this
+    /// connection.
+    pub(super) async fn durable_connection(&self) -> Result<PoolConnection<Sqlite>, StorageError> {
+        let mut connection = self.pool.acquire().await?;
+        connection.close_on_drop();
+        sqlx::query("PRAGMA synchronous = FULL")
+            .execute(&mut *connection)
+            .await?;
+        sqlx::query("PRAGMA fullfsync = ON")
+            .execute(&mut *connection)
+            .await?;
+        Ok(connection)
     }
 }
 
@@ -216,15 +247,63 @@ mod tests {
         storage.close().await;
     }
 
+    /// Holds every connection the pool may open at once and reads
+    /// `journal_mode` and `synchronous` back from each.
+    async fn pooled_settings(storage: &SqliteStorage) -> Vec<(String, i64)> {
+        let mut held = Vec::new();
+        let mut settings = Vec::new();
+        for _ in 0..storage.pool.options().get_max_connections() {
+            let mut connection = storage.pool.acquire().await.unwrap();
+            let mode: String = sqlx::query_scalar("PRAGMA journal_mode")
+                .fetch_one(&mut *connection)
+                .await
+                .unwrap();
+            let synchronous: i64 = sqlx::query_scalar("PRAGMA synchronous")
+                .fetch_one(&mut *connection)
+                .await
+                .unwrap();
+            settings.push((mode, synchronous));
+            held.push(connection);
+        }
+        settings
+    }
+
+    /// `PRAGMA synchronous` reads 1 for NORMAL and 2 for FULL.
+    const NORMAL: i64 = 1;
+    const FULL: i64 = 2;
+
     #[tokio::test]
-    async fn the_database_uses_write_ahead_logging() {
+    async fn every_connection_uses_write_ahead_logging_and_normal_synchronous() {
         let fixture = fixture().await;
         let storage = fixture.open().await;
-        let mode: String = sqlx::query_scalar("PRAGMA journal_mode")
-            .fetch_one(&storage.pool)
+        let settings = pooled_settings(&storage).await;
+        assert!(settings.len() > 1);
+        for setting in settings {
+            assert_eq!(setting, ("wal".to_owned(), NORMAL));
+        }
+        storage.close().await;
+    }
+
+    #[tokio::test]
+    async fn a_durable_connection_uses_full_synchronous_and_leaves_the_pool() {
+        let fixture = fixture().await;
+        let storage = fixture.open().await;
+
+        let mut connection = storage.durable_connection().await.unwrap();
+        let synchronous: i64 = sqlx::query_scalar("PRAGMA synchronous")
+            .fetch_one(&mut *connection)
             .await
             .unwrap();
-        assert_eq!(mode, "wal");
+        let fullfsync: i64 = sqlx::query_scalar("PRAGMA fullfsync")
+            .fetch_one(&mut *connection)
+            .await
+            .unwrap();
+        assert_eq!((synchronous, fullfsync), (FULL, 1));
+        drop(connection);
+
+        for setting in pooled_settings(&storage).await {
+            assert_eq!(setting, ("wal".to_owned(), NORMAL));
+        }
         storage.close().await;
     }
 }

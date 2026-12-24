@@ -59,7 +59,8 @@ in
         default = "/var/lib/angelia-coordinator";
         description = ''
           Directory holding the SQLite database. It must sit under
-          `/var/lib`, since the unit creates it through `StateDirectory`.
+          `/var/lib`, since the unit creates it through `StateDirectory`, on a
+          persistent local disk whose fsync reaches the disk.
         '';
       };
       secretNote = "The file is passed to the unit through systemd `LoadCredential`, so only the service manager needs to read it.";

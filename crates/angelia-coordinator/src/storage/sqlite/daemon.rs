@@ -5,10 +5,18 @@
 //! `BEGIN IMMEDIATE`, which takes the write lock before the first read, so
 //! two callers presenting the same join token or the same pending daemon
 //! token are serialized and only the first changes anything.
+//!
+//! Enrollment, a new pending token and revocation commit on the durable
+//! connection of ADR 0056. The first two hand the daemon a token it keeps in
+//! place of the one it held, and a revocation must not come back after power
+//! loss. Moving a pending token to the current slot stays at `NORMAL`, since
+//! a lost move leaves the daemon's token in the pending slot, where its next
+//! use moves it again.
 
 use std::time::SystemTime;
 
 use async_trait::async_trait;
+use sqlx::Connection as _;
 use uuid::fmt::Hyphenated;
 
 use super::SqliteStorage;
@@ -93,8 +101,9 @@ impl DaemonStorage for SqliteStorage {
         now: SystemTime,
         daemon: NewDaemon<'_>,
     ) -> Result<EnrollOutcome, StorageError> {
+        let mut connection = self.durable_connection().await?;
         // Dropping the transaction without a commit rolls it back.
-        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
+        let mut tx = connection.begin_with("BEGIN IMMEDIATE").await?;
         let pending: Option<(Hyphenated, Hyphenated, i64)> = sqlx::query_as(
             "SELECT id, created_by, expires_at FROM daemon_join_tokens WHERE token_hash = ?",
         )
@@ -193,7 +202,8 @@ impl DaemonStorage for SqliteStorage {
         hash: &TokenHash,
         now: SystemTime,
     ) -> Result<bool, StorageError> {
-        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
+        let mut connection = self.durable_connection().await?;
+        let mut tx = connection.begin_with("BEGIN IMMEDIATE").await?;
         let active: bool = sqlx::query_scalar(
             "SELECT EXISTS (SELECT 1 FROM daemons WHERE id = ? AND revoked_at IS NULL)",
         )
@@ -227,7 +237,8 @@ impl DaemonStorage for SqliteStorage {
         by: UserId,
         now: SystemTime,
     ) -> Result<RevokeOutcome, StorageError> {
-        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
+        let mut connection = self.durable_connection().await?;
+        let mut tx = connection.begin_with("BEGIN IMMEDIATE").await?;
         let Some(mut found) = select_daemon(&mut *tx, daemon).await? else {
             return Ok(RevokeOutcome::Unknown);
         };

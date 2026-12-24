@@ -10,7 +10,12 @@
 # `database.password`, in `$CREDENTIALS_DIRECTORY`. The credential wins when
 # both exist.
 
-# Defaults to `$STATE_DIRECTORY`, then to /var/lib/angelia-coordinator.
+# Defaults to `$STATE_DIRECTORY`, then to /var/lib/angelia-coordinator. It holds
+# the SQLite database when `database.url` is unset, so it belongs on a
+# persistent local disk whose fsync reaches the disk. A network filesystem
+# breaks WAL mode, and a tmpfs empties on reboot. Power loss or an OS crash
+# can undo the newest logins and audit events, while enrollment, token
+# rotation, revocation, logout and passkey removal are synced to disk.
 stateDir = "/var/lib/angelia-coordinator"
 listenAddress = "127.0.0.1:8470"
 # Reverse proxies whose `Forwarded` or `X-Forwarded-For` header names the

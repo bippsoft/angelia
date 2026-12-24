@@ -32,7 +32,9 @@ in
 
   stateDirDescription = ''
     Directory holding the SQLite database. The coordinator creates it with
-    mode `0700` when it is missing.
+    mode `0700` when it is missing. It belongs on a persistent local disk
+    whose fsync reaches the disk, since a network filesystem breaks WAL mode
+    and a tmpfs empties on reboot.
   '';
 
   # The keys both launchd agents carry. `KeepAlive` with `SuccessfulExit`

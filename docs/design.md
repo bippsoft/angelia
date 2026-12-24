@@ -161,3 +161,4 @@ Angelia is in prerelease. No version numbers are cut until these milestones are 
 | [0051](adr/0051-routing-between-clients-and-daemons.md) | Routing between clients and daemons |
 | [0052](adr/0052-forge-trait-and-github-client.md) | Forge trait and GitHub client |
 | [0053](adr/0053-desktop-app.md) | Desktop app |
+| [0056](adr/0056-sqlite-synchronous-setting.md) | SQLite synchronous setting |

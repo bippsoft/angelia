@@ -20,9 +20,9 @@
 //! [`rpc::answer`] in a task of its own, so a slow `jj` or `git` holds up
 //! neither the pings nor other requests. Answers still running when the
 //! connection ends are dropped, since the coordinator has already answered
-//! those requests with -32001 under ADR 0051. The registry of ADR 0055 is
-//! read from the state directory once at the start and kept across
-//! connections.
+//! those requests with -32001 under ADR 0051. The registry of ADR 0055 and
+//! the workspaces of ADR 0057 are read from the state directory once at the
+//! start and kept across connections.
 //!
 //! The run ends on SIGTERM or SIGINT with close code 1001, on a refused
 //! token, on close code 4003, and on a problem on this host such as an
@@ -45,8 +45,8 @@ use tokio_tungstenite::tungstenite::{Message, Utf8Bytes};
 
 use crate::client::{ClientError, Coordinator, Socket};
 use crate::enroll::{self, EnrollError, Options};
-use crate::repository::{Registry, Tools};
-use crate::rpc;
+use crate::repository::Tools;
+use crate::rpc::{self, Host};
 
 /// The close code the coordinator sends when the owner revokes the daemon.
 pub const CLOSE_DAEMON_REVOKED: u16 = 4003;
@@ -148,7 +148,7 @@ pub async fn run(
     let mut dialer = Dialer {
         coordinator: &options.coordinator,
         state: &options.state_dir,
-        registry: Arc::new(Registry::load(&options.state_dir, Tools::default())?),
+        host: Arc::new(Host::load(&options.state_dir, Tools::default())?),
         timing,
         backoff: Backoff::new(timing.backoff_first, timing.backoff_cap),
         token: SecretString::from(String::new()),
@@ -227,7 +227,7 @@ pub async fn run(
 struct Dialer<'a> {
     coordinator: &'a Coordinator,
     state: &'a Path,
-    registry: Arc<Registry>,
+    host: Arc<Host>,
     timing: Timing,
     backoff: Backoff,
     token: SecretString,
@@ -351,7 +351,7 @@ impl<'a> Dialer<'a> {
                             return closed_by_coordinator(self.state, frame);
                         }
                         Some(Ok(Message::Text(text))) => {
-                            answers.spawn(rpc::answer(self.registry.clone(), text.as_str().to_owned()));
+                            answers.spawn(rpc::answer(self.host.clone(), text.as_str().to_owned()));
                         }
                         Some(Ok(_)) => {}
                     }

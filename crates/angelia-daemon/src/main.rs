@@ -14,6 +14,7 @@ mod forge;
 mod repository;
 mod rpc;
 mod secret;
+mod workspace;
 
 /// State directory used when neither `--state-dir` nor `STATE_DIRECTORY` names one.
 const DEFAULT_STATE_DIR: &str = "/var/lib/angelia-daemon";

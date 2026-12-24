@@ -16,8 +16,9 @@ use std::process::Stdio;
 use std::sync::Mutex;
 use std::time::Duration;
 
-use angelia_protocol::repository::{Repository, RepositoryRefusedData, Vcs};
+use angelia_protocol::repository::{Repository, RepositoryId, RepositoryRefusedData, Vcs};
 use angelia_protocol::{ErrorObject, error_code};
+use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
 use crate::enroll::{self, EnrollError};
@@ -88,11 +89,13 @@ impl RegisterError {
 }
 
 /// The `jj` and `git` programs the daemon runs, found on `PATH` unless a
-/// test names others.
+/// test names others. A test also names the home directory they run in,
+/// since `jj` keeps the configuration of a workspace below it.
 #[derive(Debug, Clone)]
 pub struct Tools {
     pub jj: PathBuf,
     pub git: PathBuf,
+    pub home: Option<PathBuf>,
 }
 
 impl Default for Tools {
@@ -100,12 +103,24 @@ impl Default for Tools {
         Self {
             jj: PathBuf::from("jj"),
             git: PathBuf::from("git"),
+            home: None,
         }
     }
 }
 
 impl Tools {
     async fn run(&self, tool: &'static str, args: &[&str]) -> Result<String, RegisterError> {
+        self.run_for(tool, args, COMMAND_TIMEOUT).await
+    }
+
+    /// Runs `tool` with `args` and returns its trimmed standard output, or
+    /// fails when it exits with an error or runs longer than `timeout`.
+    pub(crate) async fn run_for(
+        &self,
+        tool: &'static str,
+        args: &[&str],
+        timeout: Duration,
+    ) -> Result<String, RegisterError> {
         let program = if tool == "jj" { &self.jj } else { &self.git };
         let mut command = tokio::process::Command::new(program);
         command
@@ -115,10 +130,15 @@ impl Tools {
             // The daemon's own environment must not point git elsewhere.
             .env_remove("GIT_DIR")
             .env_remove("GIT_WORK_TREE");
+        if let Some(home) = &self.home {
+            command
+                .env("HOME", home)
+                .env("XDG_CONFIG_HOME", home.join(".config"));
+        }
         let failed = |message: String| RegisterError::Tool { tool, message };
-        let output = tokio::time::timeout(COMMAND_TIMEOUT, command.output())
+        let output = tokio::time::timeout(timeout, command.output())
             .await
-            .map_err(|_| failed(format!("no answer in {} s", COMMAND_TIMEOUT.as_secs())))?
+            .map_err(|_| failed(format!("no answer in {} s", timeout.as_secs())))?
             .map_err(|error| failed(error.to_string()))?;
         if !output.status.success() {
             let stderr = String::from_utf8_lossy(&output.stderr);
@@ -245,7 +265,7 @@ fn parse_version(version: &str) -> Option<(u64, u64)> {
     Some((major, minor.parse().ok()?))
 }
 
-fn canonical(path: impl AsRef<Path>) -> Result<PathBuf, RegisterError> {
+pub(crate) fn canonical(path: impl AsRef<Path>) -> Result<PathBuf, RegisterError> {
     let path = path.as_ref();
     std::fs::canonicalize(path).map_err(|source| RegisterError::Unreadable {
         path: path.to_owned(),
@@ -253,7 +273,7 @@ fn canonical(path: impl AsRef<Path>) -> Result<PathBuf, RegisterError> {
     })
 }
 
-fn utf8(path: &Path) -> Result<&str, RegisterError> {
+pub(crate) fn utf8(path: &Path) -> Result<&str, RegisterError> {
     path.to_str().ok_or_else(|| RegisterError::Tool {
         tool: "angelia-daemon",
         message: format!("the path {} is not UTF-8", path.display()),
@@ -282,19 +302,28 @@ pub struct Registry {
     repositories: Mutex<Vec<Repository>>,
 }
 
+/// Reads the JSON file `name` in the state directory, and a missing file as
+/// the default value.
+pub(crate) fn read_state<T: Default + DeserializeOwned>(
+    state: &Path,
+    name: &str,
+) -> Result<T, EnrollError> {
+    let path = state.join(name);
+    match std::fs::read(&path) {
+        Ok(bytes) => serde_json::from_slice(&bytes).map_err(|error| EnrollError::State {
+            path,
+            source: std::io::Error::new(std::io::ErrorKind::InvalidData, error),
+        }),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(T::default()),
+        Err(source) => Err(EnrollError::State { path, source }),
+    }
+}
+
 impl Registry {
     /// Reads the registry from the state directory. A missing file is an
     /// empty registry.
     pub fn load(state: &Path, tools: Tools) -> Result<Self, EnrollError> {
-        let path = state.join(FILE);
-        let stored = match std::fs::read(&path) {
-            Ok(bytes) => serde_json::from_slice(&bytes).map_err(|error| EnrollError::State {
-                path: path.clone(),
-                source: std::io::Error::new(std::io::ErrorKind::InvalidData, error),
-            })?,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Stored::default(),
-            Err(source) => return Err(EnrollError::State { path, source }),
-        };
+        let stored: Stored = read_state(state, FILE)?;
         Ok(Self {
             state: state.to_owned(),
             tools,
@@ -304,6 +333,15 @@ impl Registry {
 
     pub fn list(&self) -> Vec<Repository> {
         self.lock().clone()
+    }
+
+    /// The registered repository with the id `id`.
+    pub fn get(&self, id: &RepositoryId) -> Option<Repository> {
+        self.lock().iter().find(|known| known.id == *id).cloned()
+    }
+
+    pub fn tools(&self) -> &Tools {
+        &self.tools
     }
 
     /// Registers the repository at `path`. A path registered before keeps

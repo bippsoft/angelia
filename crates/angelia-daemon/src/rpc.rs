@@ -1,26 +1,51 @@
 //! The envelopes the coordinator routes to the daemon under ADR 0051.
 //!
 //! The daemon answers `repository/register` and `repository/list` of
-//! ADR 0055 from its [`Registry`], and every other request with method not
-//! found. The answer keeps the routing of the request, which names the
+//! ADR 0055 from its [`Registry`], `workspace/create` and `workspace/remove`
+//! of ADR 0057 from its [`Workspaces`], and every other request with method
+//! not found. The answer keeps the routing of the request, which names the
 //! client in `routing.client` and the id in `routing.request`, so the
 //! coordinator returns it to the client that asked. A request whose payload
 //! method differs from its kind is an invalid request, as ADR 0008 requires
 //! of a receiver. Notifications and responses get no answer.
 
+use std::path::Path;
 use std::sync::Arc;
 
-use angelia_protocol::method::{RepositoryList, RepositoryRegister, RequestMethod};
+use angelia_protocol::method::{
+    RepositoryList, RepositoryRegister, RequestMethod, WorkspaceCreate, WorkspaceRemove,
+};
 use angelia_protocol::repository::{
     RepositoryListParams, RepositoryListResult, RepositoryRegisterParams, Vcs,
+};
+use angelia_protocol::workspace::{
+    WorkspaceCreateParams, WorkspaceRemoveParams, WorkspaceRemoveResult,
 };
 use angelia_protocol::{Envelope, ErrorObject, Message, Params, Request, Response, error_code};
 use serde_json::Value;
 
-use crate::repository::Registry;
+use crate::enroll::EnrollError;
+use crate::repository::{Registry, Tools};
+use crate::workspace::Workspaces;
+
+/// The state the daemon answers requests from, read from the state
+/// directory once at the start and kept across connections.
+pub struct Host {
+    pub registry: Registry,
+    pub workspaces: Workspaces,
+}
+
+impl Host {
+    pub fn load(state: &Path, tools: Tools) -> Result<Self, EnrollError> {
+        Ok(Self {
+            registry: Registry::load(state, tools)?,
+            workspaces: Workspaces::load(state)?,
+        })
+    }
+}
 
 /// The text to send back for the text message `text`, if any.
-pub async fn answer(registry: Arc<Registry>, text: String) -> Option<String> {
+pub async fn answer(host: Arc<Host>, text: String) -> Option<String> {
     let envelope = match Envelope::from_json(&text) {
         Ok(envelope) => envelope,
         Err(error) => {
@@ -31,7 +56,7 @@ pub async fn answer(registry: Arc<Registry>, text: String) -> Option<String> {
     let response = match envelope.frame() {
         Ok(Message::Request(request)) => {
             let id = request.id.clone();
-            match call(&registry, request).await {
+            match call(&host, request).await {
                 Ok(result) => Response::result(id, result),
                 Err(error) => Response::error(Some(id), error),
             }
@@ -47,7 +72,8 @@ pub async fn answer(registry: Arc<Registry>, text: String) -> Option<String> {
     serde_json::to_string(&envelope).ok()
 }
 
-async fn call(registry: &Registry, request: Request) -> Result<Value, ErrorObject> {
+async fn call(host: &Host, request: Request) -> Result<Value, ErrorObject> {
+    let registry = &host.registry;
     match request.method.as_str() {
         RepositoryRegister::NAME => {
             let params: RepositoryRegisterParams = params(request.params)?;
@@ -69,6 +95,37 @@ async fn call(registry: &Registry, request: Request) -> Result<Value, ErrorObjec
             let _: RepositoryListParams = params(request.params)?;
             let repositories = registry.list();
             result::<RepositoryList>(&RepositoryListResult { repositories })
+        }
+        WorkspaceCreate::NAME => {
+            let params: WorkspaceCreateParams = params(request.params)?;
+            let workspace = host
+                .workspaces
+                .create(registry, &params.task, &params.repository)
+                .await
+                .map_err(|error| {
+                    eprintln!("Refused the workspace of task {}: {error}.", params.task);
+                    error.to_error_object()
+                })?;
+            println!(
+                "Created the workspace of task {} at {} from {}.",
+                workspace.task, workspace.path, workspace.base
+            );
+            result::<WorkspaceCreate>(&workspace)
+        }
+        WorkspaceRemove::NAME => {
+            let params: WorkspaceRemoveParams = params(request.params)?;
+            let removed = host
+                .workspaces
+                .remove(registry, &params.task, params.force)
+                .await
+                .map_err(|error| {
+                    eprintln!("Kept the workspace of task {}: {error}.", params.task);
+                    error.to_error_object()
+                })?;
+            if removed {
+                println!("Removed the workspace of task {}.", params.task);
+            }
+            result::<WorkspaceRemove>(&WorkspaceRemoveResult { removed })
         }
         method => Err(ErrorObject::new(
             error_code::METHOD_NOT_FOUND,
@@ -103,7 +160,6 @@ mod tests {
     use serde_json::{Value, json};
 
     use super::*;
-    use crate::repository::Tools;
     use crate::repository::tests::TempDir;
 
     fn routed(kind: &str, payload: Value) -> String {
@@ -117,12 +173,12 @@ mod tests {
 
     /// Answers `text` with a registry in `temp`.
     fn answer_in(temp: &TempDir, text: String) -> Option<String> {
-        let registry = Arc::new(Registry::load(&temp.0.join("state"), Tools::default()).unwrap());
+        let host = Arc::new(Host::load(&temp.0.join("state"), Tools::default()).unwrap());
         tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()
             .unwrap()
-            .block_on(answer(registry, text))
+            .block_on(answer(host, text))
     }
 
     fn parse(text: Option<String>) -> Value {
@@ -218,6 +274,28 @@ mod tests {
                 error_code::INVALID_PARAMS
             );
         }
+    }
+
+    #[test]
+    fn workspace_requests_are_answered() {
+        let temp = TempDir::new();
+        let request = |method: &str, params: Value| {
+            routed(
+                method,
+                json!({"jsonrpc": "2.0", "id": 7, "method": method, "params": params}),
+            )
+        };
+        let create = json!({"task": "ta-1", "repository": "re-unknown"});
+        let answer = parse(answer_in(&temp, request("workspace/create", create)));
+        assert_eq!(
+            answer["payload"]["error"]["code"],
+            error_code::INVALID_PARAMS
+        );
+        let answer = parse(answer_in(
+            &temp,
+            request("workspace/remove", json!({"task": "ta-1"})),
+        ));
+        assert_eq!(answer["payload"]["result"], json!({"removed": false}));
     }
 
     #[test]

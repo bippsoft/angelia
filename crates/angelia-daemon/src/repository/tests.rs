@@ -174,6 +174,7 @@ fn tools_older_than_the_floors_are_refused() {
     let old_jj = Tools {
         jj: temp.fake_tool("old-jj", "jj 0.46.0"),
         git: PathBuf::from("git"),
+        home: None,
     };
     // A git repository needs no jj.
     assert_eq!(block_on(old_jj.detect(path(&git))).unwrap().1, Vcs::Git);
@@ -186,6 +187,7 @@ fn tools_older_than_the_floors_are_refused() {
     let old_git = Tools {
         jj: PathBuf::from("jj"),
         git: temp.fake_tool("old-git", "git version 2.39.5 (Apple Git-154)"),
+        home: None,
     };
     let error = block_on(old_git.detect(path(&git))).unwrap_err();
     assert_eq!(
@@ -196,6 +198,7 @@ fn tools_older_than_the_floors_are_refused() {
     let missing = Tools {
         jj: temp.0.join("no-such-jj"),
         git: PathBuf::from("git"),
+        home: None,
     };
     let error = block_on(missing.detect(path(&jj))).unwrap_err();
     assert!(

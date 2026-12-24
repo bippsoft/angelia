@@ -431,6 +431,54 @@ pkgs.testers.runNixOSTest {
           ).strip()
           assert rows == f"{daemon_id}|preparing|2", rows
 
+      with subtest("a client creates and removes task workspaces on the daemon"):
+          def as_daemon(directory, command):
+              return machine.succeed(
+                  f"cd {directory} && runuser -u angelia-daemon -- env HOME=${daemonState}"
+                  f" PATH=${testTools}/bin:$PATH {command}"
+              ).strip()
+
+          identity = "user.name=Test --config user.email=test@example.com"
+          as_daemon(f"{repos}/app", f"sh -c 'echo one > README && jj --config {identity} commit -m one'")
+          as_daemon(f"{repos}/lib", "git -c user.name=Test -c user.email=test@example.com commit -q --allow-empty -m one")
+
+          def new_task(request_id, repository):
+              answer = call(json.dumps({
+                  "version": 1,
+                  "routing": {"tenant": "default", "kind": "task/create"},
+                  "payload": {"jsonrpc": "2.0", "id": request_id, "method": "task/create",
+                              "params": {"daemon": daemon_id, "repository": repository, "agent": "fake"}},
+              }))
+              return answer["payload"]["result"]["id"]
+
+          app_task = new_task(20, app["id"])
+          answer = daemon_call(21, "workspace/create", {"task": app_task, "repository": app["id"]})
+          workspace = answer["payload"]["result"]
+          app_workspace = f"${daemonState}/workspaces/{app_task}"
+          assert workspace["path"] == app_workspace and workspace["repository"] == app["id"], answer
+          assert workspace["base"] == as_daemon(f"{repos}/app", "git rev-parse HEAD"), answer
+          assert as_daemon(app_workspace, "git status --porcelain") == "", workspace
+          assert as_daemon(app_workspace, "git config --get commit.gpgsign") == "false", workspace
+          assert as_daemon(app_workspace, "jj config get signing.behavior") == "drop", workspace
+          machine.succeed("test \"$(stat -c '%U %a' ${daemonState}/workspaces.json)\" = 'angelia-daemon 600'")
+
+          lib_task = new_task(22, lib["id"])
+          answer = daemon_call(23, "workspace/create", {"task": lib_task, "repository": lib["id"]})
+          lib_workspace = answer["payload"]["result"]["path"]
+          as_daemon(lib_workspace, "touch draft")
+          answer = daemon_call(24, "workspace/remove", {"task": lib_task})
+          assert answer["payload"]["error"]["code"] == -32005, answer
+          answer = daemon_call(25, "workspace/remove", {"task": lib_task, "force": True})
+          assert answer["payload"]["result"] == {"removed": True}, answer
+          machine.fail(f"test -e {lib_workspace}")
+
+          answer = daemon_call(26, "workspace/remove", {"task": app_task})
+          assert answer["payload"]["result"] == {"removed": True}, answer
+          machine.fail(f"test -e {app_workspace}")
+          assert as_daemon(f"{repos}/app", "jj workspace list -T 'name'") == "default"
+          answer = daemon_call(27, "workspace/remove", {"task": app_task})
+          assert answer["payload"]["result"] == {"removed": False}, answer
+
       with subtest("a restart rotates the daemon token and the old one is refused"):
           before = show(daemon_unit, "InvocationID")
           machine.succeed(f"systemctl restart {daemon_unit}")

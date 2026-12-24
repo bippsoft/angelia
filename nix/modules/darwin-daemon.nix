@@ -1,8 +1,8 @@
 # `services.angelia-daemon`, the nix-darwin module of ADR 0027 for the daemon.
 # It runs the daemon as a launchd agent of `system.primaryUser`, per ADR 0006
 # and ADR 0041, so agents run as that user in that user's home with the
-# user's own `claude` and `codex` logins. The NixOS options `user`, `group`
-# and `stateDir` have no counterpart here. With `coordinatorUrl` set, the
+# user's own `claude` and `codex` logins. The NixOS options `user`, `group`,
+# `developerUser` and `stateDir` have no counterpart here. With `coordinatorUrl` set, the
 # agent runs `angelia-daemon run` under ADR 0045 and ADR 0047 with its token
 # in `~/Library/Application Support/angelia-daemon`.
 #

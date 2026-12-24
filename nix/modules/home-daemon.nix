@@ -2,7 +2,7 @@
 # daemon. It runs the daemon as a launchd agent on macOS and as a systemd
 # user unit on Linux, per ADR 0041, so agents run as the user in the user's
 # home with the user's own `claude` and `codex` logins. The NixOS options
-# `user`, `group` and `stateDir` have no counterpart here. With
+# `user`, `group`, `developerUser` and `stateDir` have no counterpart here. With
 # `coordinatorUrl` set, the service runs `angelia-daemon run` under ADR 0045
 # and ADR 0047 with its token in `~/Library/Application Support/angelia-daemon`
 # on macOS and in `$XDG_STATE_HOME/angelia-daemon` on Linux.

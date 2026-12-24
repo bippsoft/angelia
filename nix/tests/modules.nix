@@ -25,6 +25,12 @@
 # and `angelia-coordinator-owner-bootstrap` then sets the owner password with
 # it once, under ADR 0039.
 #
+# Last, the daemon switches to the `developer` specialisation, which runs it
+# as the developer user `alice` under ADR 0036. The state directory passes to
+# `alice` with the registry in it, the daemon enrolls again, a client
+# registers a repository under `/home/alice` through the coordinator, and the
+# unit can write that home while the home of `bob` stays hidden.
+#
 # `testTools` stands in for `daemon-tools`, so the test closure holds no
 # unfree `claude` binary and needs no Cachix filter, per ADR 0036.
 {
@@ -93,6 +99,14 @@ pkgs.testers.runNixOSTest {
       # starts the daemon itself.
       systemd.services.angelia-daemon.wantedBy = lib.mkForce [ ];
 
+      # The developer user the `developer` specialisation runs the daemon as,
+      # and a second user whose home the daemon must not see.
+      users.users.alice.isNormalUser = true;
+      users.users.bob.isNormalUser = true;
+      specialisation.developer.configuration = {
+        services.angelia-daemon.developerUser = "alice";
+      };
+
       environment.systemPackages = [
         pkgs.curl
         pkgs.sqlite
@@ -104,6 +118,7 @@ pkgs.testers.runNixOSTest {
     { nodes, ... }:
     let
       inherit (nodes.machine.services.angelia-coordinator) configFile;
+      developerSystem = "${nodes.machine.system.build.toplevel}/specialisation/developer";
     in
     ''
       import json
@@ -555,6 +570,71 @@ pkgs.testers.runNixOSTest {
       # fails here. ADR 0036 says why the daemon scores higher.
       with subtest("units are hardened"):
           machine.succeed("systemd-analyze security --no-pager --threshold=20 angelia-coordinator.service")
+          machine.succeed("systemd-analyze security --no-pager --threshold=50 angelia-daemon.service")
+
+      with subtest("the daemon runs as a developer user and registers a repository in that home"):
+          home = "/home/alice"
+          site = f"{home}/src/site"
+          machine.succeed(f"runuser -u alice -- mkdir -p {home}/src")
+          machine.succeed(f"cd {home}/src && runuser -u alice -- env HOME={home} ${testTools}/bin/jj git init --colocate site")
+          machine.succeed("runuser -u bob -- touch /home/bob/private")
+
+          # The owner revoked this daemon, so the host enrolls again with a
+          # new join token. The registry stays.
+          machine.succeed("rm ${daemonState}/daemon-token ${daemonState}/enrollment.json")
+          machine.succeed("test \"$(stat -c '%U' ${daemonState}/repositories.json)\" = angelia-daemon")
+          machine.succeed("${developerSystem}/bin/switch-to-configuration test")
+          status, minted = request("POST", "/api/v1/daemons/join-tokens", session)
+          assert status == 201, minted
+          machine.succeed(f"printf '%s' '{minted['token']}' | install -m 0400 /dev/stdin ${joinTokenFile}")
+
+          machine.succeed(f"systemctl start {daemon_unit}")
+          invocation = show(daemon_unit, "InvocationID")
+          machine.wait_until_succeeds(
+              f"journalctl -b -o cat _SYSTEMD_INVOCATION_ID={invocation} | grep -qF 'Connected to ${base}/.'"
+          )
+          print(machine.succeed(f"journalctl -b -o cat _SYSTEMD_INVOCATION_ID={invocation}"))
+          developer_id = json.loads(machine.succeed("cat ${daemonState}/enrollment.json"))["daemon_id"]
+          assert developer_id != daemon_id, developer_id
+
+          assert show(daemon_unit, "User") == "alice", show(daemon_unit, "User")
+          assert show(daemon_unit, "Group") == "users", show(daemon_unit, "Group")
+          assert show(daemon_unit, "ProtectHome") == "tmpfs", show(daemon_unit, "ProtectHome")
+          assert home in show(daemon_unit, "BindPaths"), show(daemon_unit, "BindPaths")
+          environment = show(daemon_unit, "Environment").split()
+          assert f"HOME={home}" in environment, environment
+          pid = show(daemon_unit, "MainPID")
+          assert machine.succeed(f"stat -c %U /proc/{pid}").strip() == "alice"
+
+          # systemd handed the state directory and everything in it to `alice`.
+          machine.succeed("test \"$(stat -c '%U %a' ${daemonState})\" = 'alice 700'")
+          for name in ["daemon-token", "enrollment.json", "repositories.json"]:
+              machine.succeed(f"test \"$(stat -c '%U %a' ${daemonState}/{name})\" = 'alice 600'")
+          machine.fail("find ${daemonState} ! -user alice | grep -q .")
+
+          # Inside the unit's mount namespace the home is writable, `/home`
+          # itself is not, and the other user's home is hidden.
+          inside = f"nsenter --target {pid} --mount --"
+          machine.succeed(f"{inside} setpriv --reuid=alice --regid=users --clear-groups touch {home}/written-by-the-unit")
+          machine.succeed(f"test \"$(stat -c '%U' {home}/written-by-the-unit)\" = alice")
+          machine.fail(f"{inside} touch /home/written-by-the-unit")
+          machine.fail(f"{inside} test -e /home/bob")
+          machine.succeed("test -e /home/bob/private")
+
+          def developer_call(request_id, method, params):
+              return call(json.dumps({
+                  "version": 1,
+                  "routing": {"tenant": "default", "daemon": developer_id, "kind": method, "request": request_id},
+                  "payload": {"jsonrpc": "2.0", "id": request_id, "method": method, "params": params},
+              }))
+
+          answer = developer_call(20, "repository/register", {"path": site})
+          registered = answer["payload"]["result"]
+          assert registered["vcs"] == "jj" and registered["path"] == site, answer
+          answer = developer_call(21, "repository/list", {})
+          assert answer["payload"]["result"] == {"repositories": [app, lib, registered]}, answer
+
+          print(machine.succeed("systemd-analyze security --no-pager angelia-daemon.service"))
           machine.succeed("systemd-analyze security --no-pager --threshold=50 angelia-daemon.service")
     '';
 }

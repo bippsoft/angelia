@@ -2,6 +2,7 @@
 
 - Status: Accepted
 - Date: 2026-12-24
+- Amended: 2026-12-24, a NixOS daemon run as a developer user registers repositories in that user's home under ADR 0036
 
 ## Context
 
@@ -35,7 +36,7 @@ The pinned `jj` 0.48.0 prints the git directory a repository uses with `jj git r
 
 A client can register a repository and list the repositories of a daemon through the coordinator, and the NixOS VM test of [ADR 0036](0036-nixos-modules.md) does both. The registry outlives a restart of the daemon. Issue #31 creates workspaces in a registered repository and reads its `vcs` from the registry.
 
-The NixOS unit sets `ProtectHome`, so the daemon cannot read repositories under `/home`. git refuses a repository owned by another user unless `safe.directory` allows it. Until the task environments of [ADR 0018](0018-task-environments.md) settle where repositories live, a repository on a NixOS host belongs to the daemon's user and sits where its unit can read, such as below the state directory.
+git refuses a repository owned by another user unless `safe.directory` allows it, so a registered repository belongs to the user the daemon runs as. The dedicated NixOS user has no home under `/home` and its unit sets `ProtectHome`, so its repositories sit where the unit can read, such as below the state directory. With `developerUser` set, [ADR 0036](0036-nixos-modules.md) runs the NixOS daemon as that user with the user's home bound into the unit, so the daemon registers the repositories that user owns there. The nix-darwin and Home Manager daemons of [ADR 0041](0041-nix-darwin-and-home-manager-modules.md) already run as the user. Other homes stay hidden from the NixOS unit in both cases. The task environments of [ADR 0018](0018-task-environments.md) can still settle where repositories live.
 
 A repository is detected once, at registration. A repository whose colocation is disabled later keeps `jj` in the registry until it is registered again, and workspace creation under issue #31 fails on it. No method removes a repository yet.
 

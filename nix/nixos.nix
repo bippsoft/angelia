@@ -2,8 +2,8 @@
 #
 # `nixosModules.angelia-coordinator` and `nixosModules.angelia-daemon` take
 # their default packages from this flake for the host's system.
-# `checks.nixos-module-assertions` evaluates host configurations and fails
-# evaluation when an assertion does not fire as expected.
+# `checks.nixos-module-assertions` evaluates host configurations of both
+# modules and fails evaluation when an assertion does not fire as expected.
 # `checks.nixos-modules` is the VM test in `nix/tests/modules.nix`.
 { lib, moduleWithSystem, ... }:
 let
@@ -70,6 +70,51 @@ in
 
       storePath = "${builtins.storeDir}/00000000000000000000000000000000-secret/secret";
 
+      # The option name opening each failed assertion from the daemon module,
+      # on a host that declares the user `alice`.
+      failedDaemonOptions =
+        options:
+        let
+          host = pkgs.nixos {
+            imports = [ daemon ];
+            services.angelia-daemon = {
+              enable = true;
+            }
+            // options;
+            users.users.alice.isNormalUser = true;
+            boot.loader.grub.enable = false;
+            fileSystems."/" = {
+              device = "none";
+              fsType = "tmpfs";
+            };
+            system.stateVersion = lib.trivial.release;
+          };
+        in
+        map (assertion: lib.head (lib.splitString " " assertion.message)) (
+          lib.filter (
+            assertion: !assertion.assertion && lib.hasPrefix "services.angelia-daemon." assertion.message
+          ) host.config.assertions
+        );
+
+      expectDaemonFailed =
+        name: options: expected:
+        let
+          actual = failedDaemonOptions options;
+        in
+        lib.assertMsg (
+          actual == map (option: "services.angelia-daemon.${option}") expected
+        ) "${name}: expected assertions on ${builtins.toJSON expected}, got ${builtins.toJSON actual}";
+
+      daemonAssertionsHold =
+        expectDaemonFailed "a declared developer user" { developerUser = "alice"; } [ ]
+        && expectDaemonFailed "an undeclared developer user" { developerUser = "mallory"; } [
+          "developerUser"
+        ]
+        && expectDaemonFailed "another user beside the developer user" {
+          developerUser = "alice";
+          user = "angelia-daemon";
+        } [ "user" ];
+
       assertionsHold =
         expectFailed "secret files outside the store" {
           bootstrapTokenFile = "/run/secrets/bootstrap-token";
@@ -120,7 +165,7 @@ in
     {
       checks = lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux {
         nixos-module-assertions =
-          assert assertionsHold;
+          assert assertionsHold && daemonAssertionsHold;
           pkgs.runCommandLocal "angelia-nixos-module-assertions" { } "touch $out";
 
         nixos-modules = import ./tests/modules.nix {

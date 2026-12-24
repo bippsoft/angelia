@@ -1,7 +1,7 @@
 # The `services.angelia-daemon` options and assertions the NixOS, nix-darwin
 # and Home Manager modules share, per ADR 0036 and ADR 0041. The NixOS module
-# adds the dedicated user and state directory, which a user's own agent does
-# not have. With `coordinatorUrl` set, each module runs `angelia-daemon
+# adds the dedicated user, `developerUser` and the state directory, which a
+# user's own agent does not need. With `coordinatorUrl` set, each module runs `angelia-daemon
 # run` under ADR 0045 and ADR 0047.
 { config, lib, ... }:
 let

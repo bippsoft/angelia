@@ -13,6 +13,12 @@ import type {
   RepositoryListParams,
   RepositoryListResult,
   RepositoryRegisterParams,
+  Task,
+  TaskChanged,
+  TaskCreateParams,
+  TaskListParams,
+  TaskListResult,
+  TaskUpdateParams,
   Thread,
   ThreadReadParams,
   TurnInterruptParams,
@@ -63,6 +69,21 @@ export interface RequestMethods {
     params: RepositoryListParams;
     result: RepositoryListResult;
   };
+  "task/create": {
+    direction: "client_to_coordinator";
+    params: TaskCreateParams;
+    result: Task;
+  };
+  "task/list": {
+    direction: "client_to_coordinator";
+    params: TaskListParams;
+    result: TaskListResult;
+  };
+  "task/update": {
+    direction: "client_to_coordinator";
+    params: TaskUpdateParams;
+    result: Task;
+  };
 }
 
 /** The notification methods by name, with their params. */
@@ -87,6 +108,10 @@ export interface NotificationMethods {
     direction: "daemon_to_client";
     params: ItemDeltaParams;
   };
+  "task/changed": {
+    direction: "coordinator_to_client";
+    params: TaskChanged;
+  };
 }
 
 /** A request method name, which is also `routing.kind` of its envelope. */
@@ -108,6 +133,9 @@ export const requestMethods = [
   "account/session",
   "repository/register",
   "repository/list",
+  "task/create",
+  "task/list",
+  "task/update",
 ] as const satisfies readonly RequestMethod[];
 
 /** Every notification method, in the order of `method.rs`. */
@@ -117,6 +145,7 @@ export const notificationMethods = [
   "item/started",
   "item/updated",
   "item/delta",
+  "task/changed",
 ] as const satisfies readonly NotificationMethod[];
 
 /** Every method whose request or notification a client sends to a daemon, in the order of `method.rs`. */
@@ -142,4 +171,12 @@ export const daemonToClientMethods = [
 /** Every method a client calls on the coordinator itself, in the order of `method.rs`. */
 export const clientToCoordinatorMethods = [
   "account/session",
+  "task/create",
+  "task/list",
+  "task/update",
+] as const satisfies readonly Method[];
+
+/** Every method the coordinator sends to clients on its own account, in the order of `method.rs`. */
+export const coordinatorToClientMethods = [
+  "task/changed",
 ] as const satisfies readonly Method[];

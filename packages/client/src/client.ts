@@ -34,7 +34,10 @@ export const CLOSE_SESSION_EXPIRED = 4001;
 /** The close code the coordinator sends when the session is logged out. */
 export const CLOSE_LOGGED_OUT = 4002;
 
-type ClientSent = Exclude<Direction, "daemon_to_client">;
+type ClientSent = Exclude<
+  Direction,
+  "daemon_to_client" | "coordinator_to_client"
+>;
 
 /** A request method the client sends, to a daemon or to the coordinator. */
 export type ClientRequestMethod = {
@@ -50,11 +53,12 @@ export type IncomingRequestMethod = {
   ]: RequestMethods[M]["direction"] extends "daemon_to_client" ? M : never;
 }[RequestMethod];
 
-/** A notification method the daemon sends. */
+/** A notification method the daemon or the coordinator sends. */
 export type IncomingNotificationMethod = {
-  [
-    N in NotificationMethod
-  ]: NotificationMethods[N]["direction"] extends "daemon_to_client" ? N : never;
+  [N in NotificationMethod]: NotificationMethods[N]["direction"] extends
+    "daemon_to_client" | "coordinator_to_client"
+    ? N
+    : never;
 }[NotificationMethod];
 
 export type Params<M extends RequestMethod> = RequestMethods[M]["params"];

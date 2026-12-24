@@ -453,6 +453,11 @@
           "const": "client_to_coordinator",
           "description": "A client sends it and the coordinator answers it without a daemon.",
           "type": "string"
+        },
+        {
+          "const": "coordinator_to_client",
+          "description": "The coordinator sends it to clients on its own account. The\ncoordinator never passes one on from a daemon.",
+          "type": "string"
         }
       ]
     },
@@ -1231,6 +1236,229 @@
           "type": "object"
         }
       ]
+    },
+    "Task": {
+      "description": "One task.",
+      "properties": {
+        "agent": {
+          "description": "The agent the daemon runs for the task.",
+          "type": "string"
+        },
+        "created_at": {
+          "description": "When the coordinator created the task, in milliseconds since the Unix epoch.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "daemon": {
+          "$ref": "#/$defs/DaemonId",
+          "description": "The daemon that holds the repository."
+        },
+        "id": {
+          "$ref": "#/$defs/TaskId"
+        },
+        "repository": {
+          "description": "The repository on that daemon.",
+          "type": "string"
+        },
+        "revision": {
+          "description": "1 when the task is created, and one more after each change.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "state": {
+          "$ref": "#/$defs/TaskState"
+        },
+        "updated_at": {
+          "description": "When the task last changed, in milliseconds since the Unix epoch.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "workspace": {
+          "description": "The workspace the daemon made, absent until it reports one.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "daemon",
+        "repository",
+        "agent",
+        "state",
+        "revision",
+        "created_at",
+        "updated_at"
+      ],
+      "type": "object"
+    },
+    "TaskChanged": {
+      "description": "The params of `task/changed`.",
+      "properties": {
+        "task": {
+          "$ref": "#/$defs/Task",
+          "description": "The task as it is after the change."
+        }
+      },
+      "required": [
+        "task"
+      ],
+      "type": "object"
+    },
+    "TaskCreateParams": {
+      "description": "The params of `task/create`.",
+      "properties": {
+        "agent": {
+          "description": "The agent to run. It must not be empty.",
+          "type": "string"
+        },
+        "daemon": {
+          "$ref": "#/$defs/DaemonId",
+          "description": "An enrolled daemon of the session's tenant that is not revoked."
+        },
+        "repository": {
+          "description": "The repository on that daemon. It must not be empty.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "daemon",
+        "repository",
+        "agent"
+      ],
+      "type": "object"
+    },
+    "TaskId": {
+      "description": "A task, which the coordinator names when it creates it.",
+      "type": "string"
+    },
+    "TaskListParams": {
+      "description": "The params of `task/list`.",
+      "properties": {
+        "subscribe": {
+          "description": "Also send `task/changed` to this connection for every later change of\na task in the tenant, until the connection closes.",
+          "type": "boolean"
+        }
+      },
+      "type": "object"
+    },
+    "TaskListResult": {
+      "description": "The result of `task/list`.",
+      "properties": {
+        "tasks": {
+          "description": "Every task of the tenant, oldest first.",
+          "items": {
+            "$ref": "#/$defs/Task"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "tasks"
+      ],
+      "type": "object"
+    },
+    "TaskState": {
+      "description": "Where a task is in its lifecycle.",
+      "oneOf": [
+        {
+          "const": "created",
+          "description": "Recorded by the coordinator and not yet taken up by the daemon.",
+          "type": "string"
+        },
+        {
+          "const": "preparing",
+          "description": "The daemon is creating the workspace and building the environment.",
+          "type": "string"
+        },
+        {
+          "const": "running",
+          "description": "The agent is working.",
+          "type": "string"
+        },
+        {
+          "const": "waiting",
+          "description": "The agent waits on the user, for an approval or an answer.",
+          "type": "string"
+        },
+        {
+          "const": "review",
+          "description": "The agent stopped and the change waits for the user's review.",
+          "type": "string"
+        },
+        {
+          "const": "landing",
+          "description": "A landing is in progress, from signing to the fast-forward push.",
+          "type": "string"
+        },
+        {
+          "const": "landed",
+          "description": "The signed commit reached its target branch.",
+          "type": "string"
+        },
+        {
+          "const": "failed",
+          "description": "The task cannot continue.",
+          "type": "string"
+        },
+        {
+          "const": "archived",
+          "description": "The user put the task away. No state follows it.",
+          "type": "string"
+        }
+      ]
+    },
+    "TaskTransitionRefused": {
+      "description": "The `data` member of a [`TASK_TRANSITION_REFUSED`] error.\n\n[`TASK_TRANSITION_REFUSED`]: crate::error_code::TASK_TRANSITION_REFUSED",
+      "properties": {
+        "from": {
+          "$ref": "#/$defs/TaskState",
+          "description": "The task's current state."
+        },
+        "to": {
+          "$ref": "#/$defs/TaskState",
+          "description": "The state the request asked for."
+        }
+      },
+      "required": [
+        "from",
+        "to"
+      ],
+      "type": "object"
+    },
+    "TaskUpdateParams": {
+      "description": "The params of `task/update`. It names a new state, a workspace or both.",
+      "properties": {
+        "state": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TaskState"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The state to move to, which the transition table must allow from the\ncurrent one."
+        },
+        "task": {
+          "$ref": "#/$defs/TaskId"
+        },
+        "workspace": {
+          "description": "The workspace to record. It must not be empty.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "task"
+      ],
+      "type": "object"
     },
     "TenantId": {
       "description": "The tenant a message belongs to. Each daemon belongs to exactly one.",

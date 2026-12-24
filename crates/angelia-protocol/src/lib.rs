@@ -70,9 +70,10 @@
 //!
 //! Inside the frames, a session follows the Thread, Turn and Item model of
 //! ADR 0008. [`session`] holds the model, [`approval`] the tool approvals the
-//! daemon requests under ADR 0019, [`ask`] the agent's questions, and
-//! [`method`] the JSON-RPC methods that carry them, and [`repository`] the
-//! repositories a daemon holds under ADR 0055. The section "Sessions in
+//! daemon requests under ADR 0019, [`ask`] the agent's questions,
+//! [`method`] the JSON-RPC methods that carry them, [`repository`] the
+//! repositories a daemon holds under ADR 0055, and [`task`] the tasks the
+//! coordinator stores and pushes to clients. The section "Sessions in
 //! v1" of [ADR 0008] records the rules these modules follow.
 //!
 //! - **Unknown members.** Params and results ignore members they do not
@@ -98,6 +99,7 @@ pub mod jsonrpc;
 pub mod method;
 pub mod repository;
 pub mod session;
+pub mod task;
 
 pub use envelope::{
     ClientId, DaemonId, Envelope, Payload, ProtocolVersion, Routing, TenantId, ThreadId,

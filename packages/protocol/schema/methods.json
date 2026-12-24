@@ -129,6 +129,47 @@
       "result": {
         "$ref": "protocol.schema.json#/$defs/RepositoryListResult"
       }
+    },
+    {
+      "direction": "client_to_coordinator",
+      "frame": "request",
+      "method": "task/create",
+      "params": {
+        "$ref": "protocol.schema.json#/$defs/TaskCreateParams"
+      },
+      "result": {
+        "$ref": "protocol.schema.json#/$defs/Task"
+      }
+    },
+    {
+      "direction": "client_to_coordinator",
+      "frame": "request",
+      "method": "task/list",
+      "params": {
+        "$ref": "protocol.schema.json#/$defs/TaskListParams"
+      },
+      "result": {
+        "$ref": "protocol.schema.json#/$defs/TaskListResult"
+      }
+    },
+    {
+      "direction": "client_to_coordinator",
+      "frame": "request",
+      "method": "task/update",
+      "params": {
+        "$ref": "protocol.schema.json#/$defs/TaskUpdateParams"
+      },
+      "result": {
+        "$ref": "protocol.schema.json#/$defs/Task"
+      }
+    },
+    {
+      "direction": "coordinator_to_client",
+      "frame": "notification",
+      "method": "task/changed",
+      "params": {
+        "$ref": "protocol.schema.json#/$defs/TaskChanged"
+      }
     }
   ]
 }

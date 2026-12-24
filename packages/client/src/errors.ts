@@ -13,6 +13,10 @@ export const errorCode = {
   daemonUnavailable: -32001,
   /** The daemon refused to register a repository, such as a jj repository that is not colocated. */
   repositoryRefused: -32002,
+  /** No task of the session's tenant has the id a request names. */
+  taskNotFound: -32003,
+  /** The task's transition table refused the requested state. */
+  taskTransitionRefused: -32004,
 } as const;
 
 /**

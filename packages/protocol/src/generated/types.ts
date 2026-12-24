@@ -221,7 +221,12 @@ export type Direction =
   /** The daemon sends it and every client on the thread receives it. */
   | "daemon_to_client"
   /** A client sends it and the coordinator answers it without a daemon. */
-  | "client_to_coordinator";
+  | "client_to_coordinator"
+  /**
+   * The coordinator sends it to clients on its own account. The
+   * coordinator never passes one on from a daemon.
+   */
+  | "coordinator_to_client";
 
 /**
  * One message on the wire.
@@ -608,6 +613,105 @@ export type RuleTarget =
       tool: string;
       type: "directory";
     };
+
+/** One task. */
+export interface Task {
+  /** The agent the daemon runs for the task. */
+  agent: string;
+  /** When the coordinator created the task, in milliseconds since the Unix epoch. */
+  created_at: number;
+  /** The daemon that holds the repository. */
+  daemon: DaemonId;
+  id: TaskId;
+  /** The repository on that daemon. */
+  repository: string;
+  /** 1 when the task is created, and one more after each change. */
+  revision: number;
+  state: TaskState;
+  /** When the task last changed, in milliseconds since the Unix epoch. */
+  updated_at: number;
+  /** The workspace the daemon made, absent until it reports one. */
+  workspace?: string | null;
+}
+
+/** The params of `task/changed`. */
+export interface TaskChanged {
+  /** The task as it is after the change. */
+  task: Task;
+}
+
+/** The params of `task/create`. */
+export interface TaskCreateParams {
+  /** The agent to run. It must not be empty. */
+  agent: string;
+  /** An enrolled daemon of the session's tenant that is not revoked. */
+  daemon: DaemonId;
+  /** The repository on that daemon. It must not be empty. */
+  repository: string;
+}
+
+/** A task, which the coordinator names when it creates it. */
+export type TaskId = string;
+
+/** The params of `task/list`. */
+export interface TaskListParams {
+  /**
+   * Also send `task/changed` to this connection for every later change of
+   * a task in the tenant, until the connection closes.
+   */
+  subscribe?: boolean;
+}
+
+/** The result of `task/list`. */
+export interface TaskListResult {
+  /** Every task of the tenant, oldest first. */
+  tasks: Task[];
+}
+
+/** Where a task is in its lifecycle. */
+export type TaskState =
+  /** Recorded by the coordinator and not yet taken up by the daemon. */
+  | "created"
+  /** The daemon is creating the workspace and building the environment. */
+  | "preparing"
+  /** The agent is working. */
+  | "running"
+  /** The agent waits on the user, for an approval or an answer. */
+  | "waiting"
+  /** The agent stopped and the change waits for the user's review. */
+  | "review"
+  /** A landing is in progress, from signing to the fast-forward push. */
+  | "landing"
+  /** The signed commit reached its target branch. */
+  | "landed"
+  /** The task cannot continue. */
+  | "failed"
+  /** The user put the task away. No state follows it. */
+  | "archived";
+
+/**
+ * The `data` member of a [`TASK_TRANSITION_REFUSED`] error.
+ *
+ * [`TASK_TRANSITION_REFUSED`]: crate::error_code::TASK_TRANSITION_REFUSED
+ */
+export interface TaskTransitionRefused {
+  /** The task's current state. */
+  from: TaskState;
+  /** The state the request asked for. */
+  to: TaskState;
+}
+
+/** The params of `task/update`. It names a new state, a workspace or both. */
+export interface TaskUpdateParams {
+  /**
+   * The state to move to, which the transition table must allow from the
+   * current one.
+   */
+  state?: TaskState | null;
+  task: TaskId;
+  /** The workspace to record. It must not be empty. */
+  workspace?: string | null;
+}
 
 /** The tenant a message belongs to. Each daemon belongs to exactly one. */
 export type TenantId = string;

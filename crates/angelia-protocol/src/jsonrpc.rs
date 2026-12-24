@@ -46,6 +46,12 @@ pub mod error_code {
     /// that is not colocated with git. The `data` member is a
     /// [`RepositoryRefusedData`](crate::repository::RepositoryRefusedData).
     pub const REPOSITORY_REFUSED: i64 = -32002;
+    /// No task of the session's tenant has the id a request names.
+    pub const TASK_NOT_FOUND: i64 = -32003;
+    /// The task's transition table does not allow the move from its current
+    /// state to the requested one. The `data` member is a
+    /// [`TaskTransitionRefused`](crate::task::TaskTransitionRefused).
+    pub const TASK_TRANSITION_REFUSED: i64 = -32004;
 }
 
 /// The `"jsonrpc": "2.0"` member every frame carries.

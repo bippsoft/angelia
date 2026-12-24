@@ -14,9 +14,10 @@ use angelia_protocol::ask::{Answer, AskParams, AskResponse, Choice, Question};
 use angelia_protocol::method::{
     AccountSession, AccountSessionParams, AccountSessionRead, ApprovalRequest, AskRequest,
     Direction, ItemDelta, ItemDeltaParams, ItemNotification, ItemStarted, ItemUpdated,
-    NotificationMethod, RepositoryList, RepositoryRegister, RequestMethod, ThreadRead,
-    ThreadReadParams, TurnCompleted, TurnInterrupt, TurnInterruptParams, TurnNotification,
-    TurnStart, TurnStartParams, TurnStartResult, TurnStarted,
+    NotificationMethod, RepositoryList, RepositoryRegister, RequestMethod, TaskChangedNotice,
+    TaskCreate, TaskList, TaskUpdate, ThreadRead, ThreadReadParams, TurnCompleted, TurnInterrupt,
+    TurnInterruptParams, TurnNotification, TurnStart, TurnStartParams, TurnStartResult,
+    TurnStarted,
 };
 use angelia_protocol::repository::{
     Repository, RepositoryId, RepositoryListParams, RepositoryListResult, RepositoryRefusedData,
@@ -25,6 +26,10 @@ use angelia_protocol::repository::{
 use angelia_protocol::session::{
     Approval, AskForm, Diff, FileChange, FileChangeKind, Item, ItemContent, ItemId, ItemStatus,
     Thread, TodoEntry, TodoList, TodoStatus, ToolCall, ToolKind, Turn, TurnId, TurnStatus, Usage,
+};
+use angelia_protocol::task::{
+    Task, TaskChanged, TaskCreateParams, TaskId, TaskListParams, TaskListResult, TaskState,
+    TaskTransitionRefused, TaskUpdateParams,
 };
 use angelia_protocol::{
     DaemonId, Envelope, ErrorObject, Id, JsonRpcVersion, Message, Notification, Outcome, Params,
@@ -151,6 +156,10 @@ fn methods(generator: &mut SchemaGenerator) -> Vec<Method> {
         request::<AccountSessionRead>(generator),
         request::<RepositoryRegister>(generator),
         request::<RepositoryList>(generator),
+        request::<TaskCreate>(generator),
+        request::<TaskList>(generator),
+        request::<TaskUpdate>(generator),
+        notification::<TaskChangedNotice>(generator),
     ]
 }
 
@@ -188,6 +197,9 @@ fn definitions(generator: &mut SchemaGenerator) -> Result<(), String> {
         // Repositories on a daemon.
         Repository, RepositoryId, Vcs, RepositoryRegisterParams, RepositoryListParams,
         RepositoryListResult, RepositoryRefusedData,
+        // Tasks.
+        TaskId, TaskState, Task, TaskCreateParams, TaskListParams, TaskListResult,
+        TaskUpdateParams, TaskChanged, TaskTransitionRefused,
     );
     Ok(())
 }
@@ -400,6 +412,7 @@ fn methods_ts(methods: &[Method]) -> Result<String, String> {
         Direction::ClientToDaemon,
         Direction::DaemonToClient,
         Direction::ClientToCoordinator,
+        Direction::CoordinatorToClient,
     ] {
         let (name, doc) = match sender {
             Direction::ClientToDaemon => (
@@ -413,6 +426,10 @@ fn methods_ts(methods: &[Method]) -> Result<String, String> {
             Direction::ClientToCoordinator => (
                 "clientToCoordinatorMethods",
                 "Every method a client calls on the coordinator itself, in the order of `method.rs`.",
+            ),
+            Direction::CoordinatorToClient => (
+                "coordinatorToClientMethods",
+                "Every method the coordinator sends to clients on its own account, in the order of `method.rs`.",
             ),
         };
         let methods: Vec<&Method> = methods

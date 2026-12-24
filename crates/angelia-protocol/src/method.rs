@@ -24,6 +24,10 @@
 //! | `account/session` | request | client to coordinator | [`AccountSessionParams`] | [`AccountSession`] |
 //! | `repository/register` | request | client to daemon | [`RepositoryRegisterParams`] | [`Repository`] |
 //! | `repository/list` | request | client to daemon | [`RepositoryListParams`] | [`RepositoryListResult`] |
+//! | `task/create` | request | client to coordinator | [`TaskCreateParams`] | [`Task`] |
+//! | `task/list` | request | client to coordinator | [`TaskListParams`] | [`TaskListResult`] |
+//! | `task/update` | request | client to coordinator | [`TaskUpdateParams`] | [`Task`] |
+//! | `task/changed` | notification | coordinator to client | [`TaskChanged`] | |
 
 use schemars::JsonSchema;
 use serde::de::DeserializeOwned;
@@ -35,6 +39,9 @@ use crate::repository::{
     Repository, RepositoryListParams, RepositoryListResult, RepositoryRegisterParams,
 };
 use crate::session::{Item, ItemId, Thread, Turn, TurnId};
+use crate::task::{
+    Task, TaskChanged, TaskCreateParams, TaskListParams, TaskListResult, TaskUpdateParams,
+};
 use crate::{Id, Notification, Params, Request, TenantId};
 
 /// Which peer sends the request or notification of a method. For a
@@ -48,6 +55,9 @@ pub enum Direction {
     DaemonToClient,
     /// A client sends it and the coordinator answers it without a daemon.
     ClientToCoordinator,
+    /// The coordinator sends it to clients on its own account. The
+    /// coordinator never passes one on from a daemon.
+    CoordinatorToClient,
 }
 
 /// The direction of the method `name`, or `None` for a method this build
@@ -68,6 +78,10 @@ pub fn direction(name: &str) -> Option<Direction> {
         AccountSessionRead::NAME => AccountSessionRead::DIRECTION,
         RepositoryRegister::NAME => RepositoryRegister::DIRECTION,
         RepositoryList::NAME => RepositoryList::DIRECTION,
+        TaskCreate::NAME => TaskCreate::DIRECTION,
+        TaskList::NAME => TaskList::DIRECTION,
+        TaskUpdate::NAME => TaskUpdate::DIRECTION,
+        TaskChangedNotice::NAME => TaskChangedNotice::DIRECTION,
         _ => return None,
     })
 }
@@ -214,6 +228,27 @@ method! {
     RepositoryList = "repository/list", request RepositoryListParams => RepositoryListResult, ClientToDaemon
 }
 
+method! {
+    /// Records a task for a repository on a daemon, in the `created` state.
+    TaskCreate = "task/create", request TaskCreateParams => Task, ClientToCoordinator
+}
+
+method! {
+    /// Lists the tenant's tasks, and with `subscribe` asks for `task/changed`.
+    TaskList = "task/list", request TaskListParams => TaskListResult, ClientToCoordinator
+}
+
+method! {
+    /// Moves a task to another state or records its workspace.
+    TaskUpdate = "task/update", request TaskUpdateParams => Task, ClientToCoordinator
+}
+
+method! {
+    /// Reports a task after it was created or changed, to each connection
+    /// that subscribed with `task/list`.
+    TaskChangedNotice = "task/changed", notification TaskChanged, CoordinatorToClient
+}
+
 /// The params of `thread/read`. The thread is `routing.thread`.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct ThreadReadParams {}
@@ -347,6 +382,10 @@ mod tests {
             AccountSessionRead::NAME,
             RepositoryRegister::NAME,
             RepositoryList::NAME,
+            TaskCreate::NAME,
+            TaskList::NAME,
+            TaskUpdate::NAME,
+            TaskChangedNotice::NAME,
         ];
         assert_eq!(
             names,
@@ -364,6 +403,10 @@ mod tests {
                 "account/session",
                 "repository/register",
                 "repository/list",
+                "task/create",
+                "task/list",
+                "task/update",
+                "task/changed",
             ]
         );
     }
@@ -409,6 +452,10 @@ mod tests {
             request::<AccountSessionRead>(),
             request::<RepositoryRegister>(),
             request::<RepositoryList>(),
+            request::<TaskCreate>(),
+            request::<TaskList>(),
+            request::<TaskUpdate>(),
+            notification::<TaskChangedNotice>(),
         ];
         for (name, _, bound) in bound {
             assert_eq!(direction(name), Some(bound), "{name}");
@@ -421,6 +468,7 @@ mod tests {
                     Direction::ClientToDaemon => "client to daemon",
                     Direction::DaemonToClient => "daemon to client",
                     Direction::ClientToCoordinator => "client to coordinator",
+                    Direction::CoordinatorToClient => "coordinator to client",
                 };
                 (name.to_owned(), frame.to_owned(), direction.to_owned())
             })
@@ -441,6 +489,10 @@ mod tests {
         assert_eq!(
             serde_json::to_value(Direction::ClientToCoordinator).unwrap(),
             json!("client_to_coordinator")
+        );
+        assert_eq!(
+            serde_json::to_value(Direction::CoordinatorToClient).unwrap(),
+            json!("coordinator_to_client")
         );
     }
 
@@ -493,6 +545,37 @@ mod tests {
         assert_eq!(
             request_round_trip::<RepositoryList>(&RepositoryListParams {}),
             RepositoryListParams {}
+        );
+        let create = TaskCreateParams {
+            daemon: "devbox-1".into(),
+            repository: "angelia".into(),
+            agent: "claude".into(),
+        };
+        assert_eq!(request_round_trip::<TaskCreate>(&create), create);
+        let list = TaskListParams { subscribe: true };
+        assert_eq!(request_round_trip::<TaskList>(&list), list);
+        let update = TaskUpdateParams {
+            task: "ta-1".into(),
+            state: Some(crate::task::TaskState::Archived),
+            workspace: None,
+        };
+        assert_eq!(request_round_trip::<TaskUpdate>(&update), update);
+        let changed = TaskChanged {
+            task: Task {
+                id: "ta-1".into(),
+                daemon: "devbox-1".into(),
+                repository: "angelia".into(),
+                agent: "claude".into(),
+                workspace: Some("ws-1".into()),
+                state: crate::task::TaskState::Running,
+                revision: 3,
+                created_at: 1_800_000_000_000,
+                updated_at: 1_800_000_001_000,
+            },
+        };
+        assert_eq!(
+            notification_round_trip::<TaskChangedNotice>(&changed),
+            changed
         );
 
         let started = TurnNotification {
@@ -596,6 +679,11 @@ mod tests {
         generator.subschema_for::<Repository>();
         generator.subschema_for::<RepositoryListParams>();
         generator.subschema_for::<RepositoryListResult>();
+        generator.subschema_for::<TaskCreateParams>();
+        generator.subschema_for::<TaskListParams>();
+        generator.subschema_for::<TaskListResult>();
+        generator.subschema_for::<TaskUpdateParams>();
+        generator.subschema_for::<TaskChanged>();
         let expected = [
             "AccountSession = {display_name?, expires_at, tenant, user_id, username}",
             "AccountSessionParams = object",
@@ -612,6 +700,7 @@ mod tests {
             "AskParams = {item, questions, turn}",
             "AskResponse = {answers}",
             "Choice = {description?, id, label}",
+            "DaemonId = string",
             "Diff = {changes, output?}",
             "FileChange = {change, diff, new_path?, path}",
             "FileChangeKind = add | delete | update",
@@ -629,6 +718,14 @@ mod tests {
             "RepositoryRegisterParams = {path}",
             "RuleId = string",
             "RuleTarget = call {input, tool} | file {path, tool} | directory {path, tool}",
+            "Task = {agent, created_at, daemon, id, repository, revision, state, updated_at, workspace?}",
+            "TaskChanged = {task}",
+            "TaskCreateParams = {agent, daemon, repository}",
+            "TaskId = string",
+            "TaskListParams = {subscribe?}",
+            "TaskListResult = {tasks}",
+            "TaskState = created | preparing | running | waiting | review | landing | landed | failed | archived",
+            "TaskUpdateParams = {state?, task, workspace?}",
             "TenantId = string",
             "Thread = {id, model?, turns?}",
             "ThreadId = string",

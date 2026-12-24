@@ -26,7 +26,7 @@ All three programs speak one protocol, JSON-RPC 2.0 over WebSocket. Its types ar
 
 1. A user creates a task in a client, naming a repository, an agent and a prompt.
 2. The coordinator records the task and forwards it to the daemon that holds the repository. The task's state moves only along the coordinator's transition table, and each change reaches the clients that subscribed to task changes ([ADR 0054](adr/0054-tasks-and-their-lifecycle.md)).
-3. The daemon creates a workspace. A jj repository gets a colocated `jj workspace add --colocate`, which is also a git worktree. A git repository gets a `git worktree`. jj is the default ([ADR 0017](adr/0017-jj-default-version-control.md)).
+3. The daemon creates a workspace. A jj repository gets a colocated `jj workspace add --colocate`, which is also a git worktree. A git repository gets a `git worktree`. jj is the default ([ADR 0017](adr/0017-jj-default-version-control.md)). Each workspace lives at `workspaces/<task>` in the daemon's state directory, records the commit it started from as the task base, and keeps intermediate commits unsigned. Its removal refuses changes since the base unless the client forces it ([ADR 0057](adr/0057-task-workspaces.md)).
 4. The daemon resolves and builds the environment, in order from an approved `.envrc`, the flake `devShell`, `devenv.nix`, or a generated fallback flake ([ADR 0018](adr/0018-task-environments.md)).
 5. The daemon starts the agent inside that environment through its structured protocol and streams Items to the coordinator.
 6. Tool approvals arrive in the client as an approval dock. Approval rules stored in the coordinator can answer them, and every automatic answer is audited ([ADR 0019](adr/0019-agent-permissions-and-approval-rules.md)).
@@ -164,3 +164,4 @@ Angelia is in prerelease. No version numbers are cut until these milestones are 
 | [0054](adr/0054-tasks-and-their-lifecycle.md) | Tasks and their lifecycle |
 | [0055](adr/0055-repository-registration-and-version-control-detection.md) | Repository registration and version control detection |
 | [0056](adr/0056-sqlite-synchronous-setting.md) | SQLite synchronous setting |
+| [0057](adr/0057-task-workspaces.md) | Task workspaces |

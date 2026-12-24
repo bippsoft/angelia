@@ -170,6 +170,28 @@
       "params": {
         "$ref": "protocol.schema.json#/$defs/TaskChanged"
       }
+    },
+    {
+      "direction": "client_to_daemon",
+      "frame": "request",
+      "method": "workspace/create",
+      "params": {
+        "$ref": "protocol.schema.json#/$defs/WorkspaceCreateParams"
+      },
+      "result": {
+        "$ref": "protocol.schema.json#/$defs/Workspace"
+      }
+    },
+    {
+      "direction": "client_to_daemon",
+      "frame": "request",
+      "method": "workspace/remove",
+      "params": {
+        "$ref": "protocol.schema.json#/$defs/WorkspaceRemoveParams"
+      },
+      "result": {
+        "$ref": "protocol.schema.json#/$defs/WorkspaceRemoveResult"
+      }
     }
   ]
 }

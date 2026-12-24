@@ -25,6 +25,10 @@ import type {
   TurnNotification,
   TurnStartParams,
   TurnStartResult,
+  Workspace,
+  WorkspaceCreateParams,
+  WorkspaceRemoveParams,
+  WorkspaceRemoveResult,
 } from "./types.ts";
 
 /** The request methods by name, with their params and result. */
@@ -84,6 +88,16 @@ export interface RequestMethods {
     params: TaskUpdateParams;
     result: Task;
   };
+  "workspace/create": {
+    direction: "client_to_daemon";
+    params: WorkspaceCreateParams;
+    result: Workspace;
+  };
+  "workspace/remove": {
+    direction: "client_to_daemon";
+    params: WorkspaceRemoveParams;
+    result: WorkspaceRemoveResult;
+  };
 }
 
 /** The notification methods by name, with their params. */
@@ -136,6 +150,8 @@ export const requestMethods = [
   "task/create",
   "task/list",
   "task/update",
+  "workspace/create",
+  "workspace/remove",
 ] as const satisfies readonly RequestMethod[];
 
 /** Every notification method, in the order of `method.rs`. */
@@ -155,6 +171,8 @@ export const clientToDaemonMethods = [
   "turn/interrupt",
   "repository/register",
   "repository/list",
+  "workspace/create",
+  "workspace/remove",
 ] as const satisfies readonly Method[];
 
 /** Every method whose request or notification the daemon sends, in the order of `method.rs`. */

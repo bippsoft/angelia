@@ -17,6 +17,8 @@ export const errorCode = {
   taskNotFound: -32003,
   /** The task's transition table refused the requested state. */
   taskTransitionRefused: -32004,
+  /** The daemon refused to create or remove a task workspace. */
+  workspaceRefused: -32005,
 } as const;
 
 /**

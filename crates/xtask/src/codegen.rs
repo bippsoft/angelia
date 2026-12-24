@@ -17,7 +17,7 @@ use angelia_protocol::method::{
     NotificationMethod, RepositoryList, RepositoryRegister, RequestMethod, TaskChangedNotice,
     TaskCreate, TaskList, TaskUpdate, ThreadRead, ThreadReadParams, TurnCompleted, TurnInterrupt,
     TurnInterruptParams, TurnNotification, TurnStart, TurnStartParams, TurnStartResult,
-    TurnStarted,
+    TurnStarted, WorkspaceCreate, WorkspaceRemove,
 };
 use angelia_protocol::repository::{
     Repository, RepositoryId, RepositoryListParams, RepositoryListResult, RepositoryRefusedData,
@@ -30,6 +30,9 @@ use angelia_protocol::session::{
 use angelia_protocol::task::{
     Task, TaskChanged, TaskCreateParams, TaskId, TaskListParams, TaskListResult, TaskState,
     TaskTransitionRefused, TaskUpdateParams,
+};
+use angelia_protocol::workspace::{
+    Workspace, WorkspaceCreateParams, WorkspaceRemoveParams, WorkspaceRemoveResult,
 };
 use angelia_protocol::{
     DaemonId, Envelope, ErrorObject, Id, JsonRpcVersion, Message, Notification, Outcome, Params,
@@ -160,6 +163,8 @@ fn methods(generator: &mut SchemaGenerator) -> Vec<Method> {
         request::<TaskList>(generator),
         request::<TaskUpdate>(generator),
         notification::<TaskChangedNotice>(generator),
+        request::<WorkspaceCreate>(generator),
+        request::<WorkspaceRemove>(generator),
     ]
 }
 
@@ -200,6 +205,8 @@ fn definitions(generator: &mut SchemaGenerator) -> Result<(), String> {
         // Tasks.
         TaskId, TaskState, Task, TaskCreateParams, TaskListParams, TaskListResult,
         TaskUpdateParams, TaskChanged, TaskTransitionRefused,
+        // Task workspaces on a daemon.
+        Workspace, WorkspaceCreateParams, WorkspaceRemoveParams, WorkspaceRemoveResult,
     );
     Ok(())
 }

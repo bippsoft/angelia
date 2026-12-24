@@ -1,6 +1,6 @@
 //! The JSON-RPC methods of a session, the methods that register
-//! repositories on a daemon, and the methods a client calls on the
-//! coordinator itself.
+//! repositories and make task workspaces on a daemon, and the methods a
+//! client calls on the coordinator itself.
 //!
 //! Each method is a marker type that names the method and its params and
 //! result types, so a sender and a receiver agree on both from one place.
@@ -28,6 +28,8 @@
 //! | `task/list` | request | client to coordinator | [`TaskListParams`] | [`TaskListResult`] |
 //! | `task/update` | request | client to coordinator | [`TaskUpdateParams`] | [`Task`] |
 //! | `task/changed` | notification | coordinator to client | [`TaskChanged`] | |
+//! | `workspace/create` | request | client to daemon | [`WorkspaceCreateParams`] | [`Workspace`] |
+//! | `workspace/remove` | request | client to daemon | [`WorkspaceRemoveParams`] | [`WorkspaceRemoveResult`] |
 
 use schemars::JsonSchema;
 use serde::de::DeserializeOwned;
@@ -41,6 +43,9 @@ use crate::repository::{
 use crate::session::{Item, ItemId, Thread, Turn, TurnId};
 use crate::task::{
     Task, TaskChanged, TaskCreateParams, TaskListParams, TaskListResult, TaskUpdateParams,
+};
+use crate::workspace::{
+    Workspace, WorkspaceCreateParams, WorkspaceRemoveParams, WorkspaceRemoveResult,
 };
 use crate::{Id, Notification, Params, Request, TenantId};
 
@@ -82,6 +87,8 @@ pub fn direction(name: &str) -> Option<Direction> {
         TaskList::NAME => TaskList::DIRECTION,
         TaskUpdate::NAME => TaskUpdate::DIRECTION,
         TaskChangedNotice::NAME => TaskChangedNotice::DIRECTION,
+        WorkspaceCreate::NAME => WorkspaceCreate::DIRECTION,
+        WorkspaceRemove::NAME => WorkspaceRemove::DIRECTION,
         _ => return None,
     })
 }
@@ -249,6 +256,18 @@ method! {
     TaskChangedNotice = "task/changed", notification TaskChanged, CoordinatorToClient
 }
 
+method! {
+    /// Creates the workspace of a task in a registered repository, or
+    /// returns the one the task already has there.
+    WorkspaceCreate = "workspace/create", request WorkspaceCreateParams => Workspace, ClientToDaemon
+}
+
+method! {
+    /// Removes the workspace of a task. Without `force` the daemon refuses
+    /// a workspace that holds changes since its base.
+    WorkspaceRemove = "workspace/remove", request WorkspaceRemoveParams => WorkspaceRemoveResult, ClientToDaemon
+}
+
 /// The params of `thread/read`. The thread is `routing.thread`.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct ThreadReadParams {}
@@ -386,6 +405,8 @@ mod tests {
             TaskList::NAME,
             TaskUpdate::NAME,
             TaskChangedNotice::NAME,
+            WorkspaceCreate::NAME,
+            WorkspaceRemove::NAME,
         ];
         assert_eq!(
             names,
@@ -407,6 +428,8 @@ mod tests {
                 "task/list",
                 "task/update",
                 "task/changed",
+                "workspace/create",
+                "workspace/remove",
             ]
         );
     }
@@ -456,6 +479,8 @@ mod tests {
             request::<TaskList>(),
             request::<TaskUpdate>(),
             notification::<TaskChangedNotice>(),
+            request::<WorkspaceCreate>(),
+            request::<WorkspaceRemove>(),
         ];
         for (name, _, bound) in bound {
             assert_eq!(direction(name), Some(bound), "{name}");
@@ -577,6 +602,16 @@ mod tests {
             notification_round_trip::<TaskChangedNotice>(&changed),
             changed
         );
+        let create = WorkspaceCreateParams {
+            task: "ta-1".into(),
+            repository: "re-1".into(),
+        };
+        assert_eq!(request_round_trip::<WorkspaceCreate>(&create), create);
+        let remove = WorkspaceRemoveParams {
+            task: "ta-1".into(),
+            force: true,
+        };
+        assert_eq!(request_round_trip::<WorkspaceRemove>(&remove), remove);
 
         let started = TurnNotification {
             turn: Turn {
@@ -684,6 +719,10 @@ mod tests {
         generator.subschema_for::<TaskListResult>();
         generator.subschema_for::<TaskUpdateParams>();
         generator.subschema_for::<TaskChanged>();
+        generator.subschema_for::<WorkspaceCreateParams>();
+        generator.subschema_for::<Workspace>();
+        generator.subschema_for::<WorkspaceRemoveParams>();
+        generator.subschema_for::<WorkspaceRemoveResult>();
         let expected = [
             "AccountSession = {display_name?, expires_at, tenant, user_id, username}",
             "AccountSessionParams = object",
@@ -744,6 +783,10 @@ mod tests {
             "TurnStatus = in_progress | completed | interrupted | failed",
             "Usage = {cached_input_tokens?, context_tokens?, context_window?, cost_usd?, input_tokens, output_tokens}",
             "Vcs = jj | git",
+            "Workspace = {base, path, repository, task, vcs}",
+            "WorkspaceCreateParams = {repository, task}",
+            "WorkspaceRemoveParams = {force?, task}",
+            "WorkspaceRemoveResult = {removed}",
         ];
         assert_eq!(shape(generator.definitions()), expected);
     }

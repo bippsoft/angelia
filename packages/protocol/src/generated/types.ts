@@ -922,3 +922,42 @@ export type Vcs =
   | "jj"
   /** A git repository without jj. */
   | "git";
+
+/** The workspace of one task. */
+export interface Workspace {
+  /** The full hexadecimal id of the git commit the workspace started from. */
+  base: string;
+  /** The absolute path of the workspace on the daemon host. */
+  path: string;
+  /** The registered repository the workspace belongs to. */
+  repository: RepositoryId;
+  /** The task the workspace belongs to. A task has at most one. */
+  task: TaskId;
+  /** The version control the workspace was made with. */
+  vcs: Vcs;
+}
+
+/** The params of `workspace/create`. */
+export interface WorkspaceCreateParams {
+  /** A repository registered on the daemon. */
+  repository: RepositoryId;
+  /**
+   * The task, whose id names the workspace. It holds only ASCII letters,
+   * digits and `-`, starts with a letter or digit, and has at most 64
+   * characters.
+   */
+  task: TaskId;
+}
+
+/** The params of `workspace/remove`. */
+export interface WorkspaceRemoveParams {
+  /** Remove the workspace even though it holds changes since its base. */
+  force?: boolean;
+  task: TaskId;
+}
+
+/** The result of `workspace/remove`. */
+export interface WorkspaceRemoveResult {
+  /** False when the task had no workspace, so a repeated removal succeeds. */
+  removed: boolean;
+}

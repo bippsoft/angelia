@@ -1890,6 +1890,86 @@
           "type": "string"
         }
       ]
+    },
+    "Workspace": {
+      "description": "The workspace of one task.",
+      "properties": {
+        "base": {
+          "description": "The full hexadecimal id of the git commit the workspace started from.",
+          "type": "string"
+        },
+        "path": {
+          "description": "The absolute path of the workspace on the daemon host.",
+          "type": "string"
+        },
+        "repository": {
+          "$ref": "#/$defs/RepositoryId",
+          "description": "The registered repository the workspace belongs to."
+        },
+        "task": {
+          "$ref": "#/$defs/TaskId",
+          "description": "The task the workspace belongs to. A task has at most one."
+        },
+        "vcs": {
+          "$ref": "#/$defs/Vcs",
+          "description": "The version control the workspace was made with."
+        }
+      },
+      "required": [
+        "task",
+        "repository",
+        "vcs",
+        "path",
+        "base"
+      ],
+      "type": "object"
+    },
+    "WorkspaceCreateParams": {
+      "description": "The params of `workspace/create`.",
+      "properties": {
+        "repository": {
+          "$ref": "#/$defs/RepositoryId",
+          "description": "A repository registered on the daemon."
+        },
+        "task": {
+          "$ref": "#/$defs/TaskId",
+          "description": "The task, whose id names the workspace. It holds only ASCII letters,\ndigits and `-`, starts with a letter or digit, and has at most 64\ncharacters."
+        }
+      },
+      "required": [
+        "task",
+        "repository"
+      ],
+      "type": "object"
+    },
+    "WorkspaceRemoveParams": {
+      "description": "The params of `workspace/remove`.",
+      "properties": {
+        "force": {
+          "description": "Remove the workspace even though it holds changes since its base.",
+          "type": "boolean"
+        },
+        "task": {
+          "$ref": "#/$defs/TaskId"
+        }
+      },
+      "required": [
+        "task"
+      ],
+      "type": "object"
+    },
+    "WorkspaceRemoveResult": {
+      "description": "The result of `workspace/remove`.",
+      "properties": {
+        "removed": {
+          "description": "False when the task had no workspace, so a repeated removal succeeds.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "removed"
+      ],
+      "type": "object"
     }
   },
   "$ref": "#/$defs/Envelope",

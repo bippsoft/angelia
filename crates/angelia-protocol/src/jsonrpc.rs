@@ -52,6 +52,9 @@ pub mod error_code {
     /// state to the requested one. The `data` member is a
     /// [`TaskTransitionRefused`](crate::task::TaskTransitionRefused).
     pub const TASK_TRANSITION_REFUSED: i64 = -32004;
+    /// The daemon refused to create or remove a task workspace, such as a
+    /// removal without `force` of a workspace that holds changes.
+    pub const WORKSPACE_REFUSED: i64 = -32005;
 }
 
 /// The `"jsonrpc": "2.0"` member every frame carries.

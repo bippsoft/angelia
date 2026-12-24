@@ -4,14 +4,21 @@
 //! `bytea`. Taking a challenge is one `DELETE ... RETURNING`. A second
 //! caller with the same challenge waits on the row lock the first one holds
 //! and then finds the row gone, so at most one receives it.
+//!
+//! A registration and a removal each commit with their audit event in one
+//! transaction.
 
+use std::net::IpAddr;
 use std::time::SystemTime;
 
 use async_trait::async_trait;
 use uuid::Uuid;
 
+use super::audit::insert_event;
 use super::{PostgresStorage, USER_COLUMNS};
-use crate::storage::audit::{micros_at_or_after, time_from_micros};
+use crate::storage::audit::{
+    AuditAction, AuditActor, AuditSubject, micros_at_or_after, time_from_micros,
+};
 use crate::storage::passkey::{
     ChallengePurpose, PASSKEY_COLUMNS, Passkey, PasskeyChallenge, PasskeyRow, PasskeyStorage,
     passkey_from_row, passkey_insert_error,
@@ -76,7 +83,8 @@ impl PasskeyStorage for PostgresStorage {
         }))
     }
 
-    async fn add_passkey(&self, passkey: &Passkey) -> Result<(), StorageError> {
+    async fn add_passkey(&self, passkey: &Passkey, client: IpAddr) -> Result<(), StorageError> {
+        let mut tx = self.pool.begin().await?;
         sqlx::query(
             "INSERT INTO passkeys \
              (credential_id, user_id, public_key, sign_count, created_at, last_used_at) \
@@ -88,9 +96,18 @@ impl PasskeyStorage for PostgresStorage {
         .bind(i64::from(passkey.sign_count))
         .bind(micros_at_or_after(passkey.created_at))
         .bind(passkey.last_used_at.map(micros_at_or_after))
-        .execute(&self.pool)
+        .execute(&mut *tx)
         .await
         .map_err(passkey_insert_error)?;
+        insert_event(
+            &mut *tx,
+            &AuditActor::User(passkey.user),
+            AuditAction::PasskeyRegistered,
+            &AuditSubject::Passkey(passkey.credential_id.clone()),
+            Some(client),
+        )
+        .await?;
+        tx.commit().await?;
         Ok(())
     }
 
@@ -143,13 +160,28 @@ impl PasskeyStorage for PostgresStorage {
         &self,
         user: UserId,
         credential_id: &[u8],
+        client: IpAddr,
     ) -> Result<bool, StorageError> {
+        // Dropping the transaction without a commit rolls it back.
+        let mut tx = self.pool.begin().await?;
         let result = sqlx::query("DELETE FROM passkeys WHERE credential_id = $1 AND user_id = $2")
             .bind(credential_id)
             .bind(user.as_uuid())
-            .execute(&self.pool)
+            .execute(&mut *tx)
             .await?;
-        Ok(result.rows_affected() == 1)
+        if result.rows_affected() != 1 {
+            return Ok(false);
+        }
+        insert_event(
+            &mut *tx,
+            &AuditActor::User(user),
+            AuditAction::PasskeyRemoved,
+            &AuditSubject::Passkey(credential_id.to_vec()),
+            Some(client),
+        )
+        .await?;
+        tx.commit().await?;
+        Ok(true)
     }
 
     async fn use_passkey(

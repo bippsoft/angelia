@@ -2,7 +2,7 @@
 
 - Status: Accepted
 - Date: 2026-12-23
-- Amended: 2026-12-24, client addresses, the `client` actor and the login and credential events of ADR 0050
+- Amended: 2026-12-24, client addresses, the `client` actor and the login and credential events of ADR 0050, and the passkey events in the transaction of their change
 
 ## Context
 
@@ -29,7 +29,7 @@ An event has an id, the time it was recorded, an actor, an action and a subject.
 
 The database itself refuses to change an audit row. On SQLite, triggers abort every `UPDATE` and `DELETE` on `audit_events`. A third trigger aborts an insert whose id is already taken, since `INSERT OR REPLACE` removes the old row without firing delete triggers while recursive triggers are off. A Postgres backend must likewise reject `UPDATE`, `DELETE` and `TRUNCATE` in the database. The shared case runs raw statements through a test-only `RawStatement` trait that each backend implements. These guards stop application code. They do not stop a database role that may drop the triggers.
 
-ADR 0014 also asks each row to name the tenant and the daemon. Neither has a table yet, so this schema leaves them out. Daemon enrollment adds a daemon column and its action, and tenants add theirs in M5. [ADR 0045](0045-daemon-enrollment-and-join-tokens.md) added `daemon_id`, the `daemon` actor kind, the `daemon` and `join_token` subject kinds, and the enrollment, rotation and revocation actions. Migration `0007_login_audit.sql` added `client_address`, the `client` actor kind, the `tenant` and `passkey` subject kinds, and the login and credential actions of [ADR 0050](0050-passkeys-for-the-owner.md). A passkey subject stores its credential id in unpadded base64url, and a tenant subject stores the tenant id.
+ADR 0014 also asks each row to name the tenant and the daemon. Neither has a table yet, so this schema leaves them out. Daemon enrollment adds a daemon column and its action, and tenants add theirs in M5. [ADR 0045](0045-daemon-enrollment-and-join-tokens.md) added `daemon_id`, the `daemon` actor kind, the `daemon` and `join_token` subject kinds, and the enrollment, rotation and revocation actions. Migration `0007_login_audit.sql` added `client_address`, the `client` actor kind, the `tenant` and `passkey` subject kinds, and the login and credential actions of [ADR 0050](0050-passkeys-for-the-owner.md). A passkey subject stores its credential id in unpadded base64url, and a tenant subject stores the tenant id. The registration and removal of a passkey write their events in the same transaction as the change, as the events of ADR 0045 do, so neither the change nor its event commits without the other.
 
 ## Consequences
 

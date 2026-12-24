@@ -4,6 +4,7 @@
 //! and checks no signature itself. Every time comes from the caller, and a
 //! challenge arrives as the [`TokenHash`] of its base64url text.
 
+use std::net::IpAddr;
 use std::time::SystemTime;
 
 use async_trait::async_trait;
@@ -102,10 +103,12 @@ pub trait PasskeyStorage: Send + Sync {
         now: SystemTime,
     ) -> Result<Option<PasskeyChallenge>, StorageError>;
 
-    /// Stores a new passkey. Fails with [`StorageError::PasskeyExists`] when
-    /// its credential id is registered already, and with
-    /// [`StorageError::Query`] when the user does not exist.
-    async fn add_passkey(&self, passkey: &Passkey) -> Result<(), StorageError>;
+    /// Stores a new passkey and appends its `passkey_registered` event for a
+    /// request from `client` in the same transaction, so neither commits
+    /// without the other. Fails with [`StorageError::PasskeyExists`] when its
+    /// credential id is registered already, and with [`StorageError::Query`]
+    /// when the user does not exist or the event cannot be appended.
+    async fn add_passkey(&self, passkey: &Passkey, client: IpAddr) -> Result<(), StorageError>;
 
     /// The passkey with `credential_id` and the user it belongs to.
     async fn passkey(&self, credential_id: &[u8]) -> Result<Option<(User, Passkey)>, StorageError>;
@@ -113,13 +116,16 @@ pub trait PasskeyStorage: Send + Sync {
     /// The passkeys of `user`, oldest first.
     async fn passkeys(&self, user: UserId) -> Result<Vec<Passkey>, StorageError>;
 
-    /// Deletes the passkey with `credential_id` when it belongs to `user`.
-    /// Returns whether a passkey was deleted, so another user's passkey and
-    /// an unknown id both return `false` and change nothing.
+    /// Deletes the passkey with `credential_id` when it belongs to `user`, and
+    /// appends its `passkey_removed` event for a request from `client` in the
+    /// same transaction. Returns whether a passkey was deleted, so another
+    /// user's passkey and an unknown id both return `false`, change nothing
+    /// and append nothing. A failed append leaves the passkey in place.
     async fn remove_passkey(
         &self,
         user: UserId,
         credential_id: &[u8],
+        client: IpAddr,
     ) -> Result<bool, StorageError>;
 
     /// Records a login with the passkey, storing `sign_count` and `now` as

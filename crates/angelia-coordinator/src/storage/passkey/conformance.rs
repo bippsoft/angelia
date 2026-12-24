@@ -2,14 +2,17 @@
 //!
 //! [`storage_tests!`](crate::storage::conformance::storage_tests) expands
 //! [`passkey_tests!`] into a nested `passkey` module, so a backend that runs
-//! the storage cases runs these too.
+//! the storage cases runs these too. The backend type must also implement
+//! [`RawStatement`], which lets a case make the audit write fail.
 
+use std::net::{IpAddr, Ipv4Addr};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use crate::storage::audit::conformance::RawStatement;
 use crate::storage::conformance::Fixture;
 use crate::storage::{
-    ChallengePurpose, Identity, Passkey, PasskeyChallenge, PasskeyStorage as _, Storage,
-    StorageError, TokenHash, User, UserId,
+    AuditAction, AuditActor, AuditSubject, ChallengePurpose, Identity, Passkey, PasskeyChallenge,
+    PasskeyStorage as _, Storage, StorageError, TokenHash, User, UserId,
 };
 
 /// Expands to one test per case, each against a fresh fixture.
@@ -28,6 +31,8 @@ macro_rules! passkey_tests {
                 use_of_an_unknown_passkey_changes_nothing,
                 a_use_may_be_recorded_before_the_creation_time,
                 a_passkey_is_removed_only_by_its_own_user,
+                registration_and_removal_append_their_events,
+                a_failed_audit_write_rolls_back_registration_and_removal,
                 challenge_is_taken_once_with_its_purpose,
                 expired_challenge_is_not_returned_and_is_deleted,
                 putting_a_challenge_deletes_expired_ones_and_honors_the_limit,
@@ -68,6 +73,9 @@ macro_rules! passkey_tests {
 }
 
 pub(crate) use passkey_tests;
+
+/// The address every request in these cases comes from.
+const CLIENT: IpAddr = IpAddr::V4(Ipv4Addr::new(192, 0, 2, 7));
 
 /// A fixed start time in whole seconds, so every derived time is whole microseconds.
 fn at(offset: u64) -> SystemTime {
@@ -119,7 +127,7 @@ pub async fn passkey_is_found_with_its_user(storage: &dyn Storage) {
     let mut stored = passkey(owner.id, b"credential", at(0));
     stored.sign_count = u32::MAX;
     stored.public_key = (0..=255).collect();
-    storage.add_passkey(&stored).await.unwrap();
+    storage.add_passkey(&stored, CLIENT).await.unwrap();
 
     assert_eq!(
         storage.passkey(b"credential").await.unwrap(),
@@ -134,10 +142,10 @@ pub async fn duplicate_credential_id_is_rejected_and_left_unchanged(storage: &dy
     let owner = user(storage, "owner").await;
     let other = user(storage, "other").await;
     let first = passkey(owner.id, b"credential", at(0));
-    storage.add_passkey(&first).await.unwrap();
+    storage.add_passkey(&first, CLIENT).await.unwrap();
 
     let error = storage
-        .add_passkey(&passkey(other.id, b"credential", at(1)))
+        .add_passkey(&passkey(other.id, b"credential", at(1)), CLIENT)
         .await
         .unwrap_err();
     assert!(matches!(error, StorageError::PasskeyExists), "{error}");
@@ -150,7 +158,7 @@ pub async fn duplicate_credential_id_is_rejected_and_left_unchanged(storage: &dy
 
 pub async fn passkey_for_an_unknown_user_is_rejected(storage: &dyn Storage) {
     let error = storage
-        .add_passkey(&passkey(UserId::generate(), b"credential", at(0)))
+        .add_passkey(&passkey(UserId::generate(), b"credential", at(0)), CLIENT)
         .await
         .unwrap_err();
     assert!(matches!(error, StorageError::Query(_)), "{error}");
@@ -161,14 +169,14 @@ pub async fn credential_id_is_between_1_and_1023_bytes(storage: &dyn Storage) {
     let owner = user(storage, "owner").await;
     for id in [vec![0u8; 1], vec![7u8; 1023]] {
         storage
-            .add_passkey(&passkey(owner.id, &id, at(0)))
+            .add_passkey(&passkey(owner.id, &id, at(0)), CLIENT)
             .await
             .unwrap();
         assert!(storage.passkey(&id).await.unwrap().is_some());
     }
     for id in [Vec::new(), vec![9u8; 1024]] {
         let error = storage
-            .add_passkey(&passkey(owner.id, &id, at(0)))
+            .add_passkey(&passkey(owner.id, &id, at(0)), CLIENT)
             .await
             .unwrap_err();
         assert!(matches!(error, StorageError::Query(_)), "{error}");
@@ -185,10 +193,10 @@ pub async fn passkeys_are_listed_oldest_first_for_their_user(storage: &dyn Stora
     let tie_b = passkey(owner.id, b"tie-b", at(15));
     let tie_a = passkey(owner.id, b"tie-a", at(15));
     for stored in [&newer, &older, &tie_b, &tie_a] {
-        storage.add_passkey(stored).await.unwrap();
+        storage.add_passkey(stored, CLIENT).await.unwrap();
     }
     storage
-        .add_passkey(&passkey(other.id, b"elsewhere", at(0)))
+        .add_passkey(&passkey(other.id, b"elsewhere", at(0)), CLIENT)
         .await
         .unwrap();
 
@@ -201,11 +209,11 @@ pub async fn passkeys_are_listed_oldest_first_for_their_user(storage: &dyn Stora
 pub async fn use_needs_the_counter_to_advance_unless_both_are_zero(storage: &dyn Storage) {
     let owner = user(storage, "owner").await;
     storage
-        .add_passkey(&passkey(owner.id, b"zero", at(0)))
+        .add_passkey(&passkey(owner.id, b"zero", at(0)), CLIENT)
         .await
         .unwrap();
     storage
-        .add_passkey(&passkey(owner.id, b"counting", at(0)))
+        .add_passkey(&passkey(owner.id, b"counting", at(0)), CLIENT)
         .await
         .unwrap();
 
@@ -249,7 +257,7 @@ pub async fn use_of_an_unknown_passkey_changes_nothing(storage: &dyn Storage) {
 pub async fn a_use_may_be_recorded_before_the_creation_time(storage: &dyn Storage) {
     let owner = user(storage, "owner").await;
     storage
-        .add_passkey(&passkey(owner.id, b"key", at(10)))
+        .add_passkey(&passkey(owner.id, b"key", at(10)), CLIENT)
         .await
         .unwrap();
     assert!(storage.use_passkey(b"key", 1, at(9)).await.unwrap());
@@ -262,17 +270,32 @@ pub async fn a_passkey_is_removed_only_by_its_own_user(storage: &dyn Storage) {
     let other = user(storage, "other").await;
     for id in [b"first", b"other"] {
         storage
-            .add_passkey(&passkey(owner.id, id, at(0)))
+            .add_passkey(&passkey(owner.id, id, at(0)), CLIENT)
             .await
             .unwrap();
     }
 
     // Another user's id and an unknown id change nothing.
-    assert!(!storage.remove_passkey(other.id, b"first").await.unwrap());
-    assert!(!storage.remove_passkey(owner.id, b"missing").await.unwrap());
+    assert!(
+        !storage
+            .remove_passkey(other.id, b"first", CLIENT)
+            .await
+            .unwrap()
+    );
+    assert!(
+        !storage
+            .remove_passkey(owner.id, b"missing", CLIENT)
+            .await
+            .unwrap()
+    );
     assert_eq!(storage.passkeys(owner.id).await.unwrap().len(), 2);
 
-    assert!(storage.remove_passkey(owner.id, b"first").await.unwrap());
+    assert!(
+        storage
+            .remove_passkey(owner.id, b"first", CLIENT)
+            .await
+            .unwrap()
+    );
     assert_eq!(storage.passkey(b"first").await.unwrap(), None);
     assert!(!storage.use_passkey(b"first", 1, at(1)).await.unwrap());
     let left: Vec<_> = storage
@@ -283,7 +306,123 @@ pub async fn a_passkey_is_removed_only_by_its_own_user(storage: &dyn Storage) {
         .map(|passkey| passkey.credential_id)
         .collect();
     assert_eq!(left, vec![b"other".to_vec()]);
-    assert!(!storage.remove_passkey(owner.id, b"first").await.unwrap());
+    assert!(
+        !storage
+            .remove_passkey(owner.id, b"first", CLIENT)
+            .await
+            .unwrap()
+    );
+}
+
+/// The `(actor, action, client)` of every event whose subject is the passkey `id`.
+async fn passkey_events(
+    storage: &dyn Storage,
+    id: &[u8],
+) -> Vec<(AuditActor, AuditAction, Option<IpAddr>)> {
+    let subject = AuditSubject::Passkey(id.to_vec());
+    let events = storage.audit_events_for_subject(&subject).await.unwrap();
+    events
+        .into_iter()
+        .map(|event| (event.actor, event.action, event.client))
+        .collect()
+}
+
+pub async fn registration_and_removal_append_their_events(storage: &dyn Storage) {
+    let owner = user(storage, "owner").await;
+    let other = user(storage, "other").await;
+    let actor = AuditActor::User(owner.id);
+    storage
+        .add_passkey(&passkey(owner.id, b"key", at(0)), CLIENT)
+        .await
+        .unwrap();
+    let registered = (actor.clone(), AuditAction::PasskeyRegistered, Some(CLIENT));
+    assert_eq!(
+        passkey_events(storage, b"key").await,
+        vec![registered.clone()]
+    );
+
+    // A refused registration and a removal that deletes nothing append nothing.
+    let duplicate = storage
+        .add_passkey(&passkey(other.id, b"key", at(1)), CLIENT)
+        .await;
+    assert!(matches!(duplicate, Err(StorageError::PasskeyExists)));
+    assert!(
+        !storage
+            .remove_passkey(other.id, b"key", CLIENT)
+            .await
+            .unwrap()
+    );
+    assert!(
+        !storage
+            .remove_passkey(owner.id, b"missing", CLIENT)
+            .await
+            .unwrap()
+    );
+    assert_eq!(
+        passkey_events(storage, b"key").await,
+        vec![registered.clone()]
+    );
+    assert_eq!(passkey_events(storage, b"missing").await, Vec::new());
+
+    assert!(
+        storage
+            .remove_passkey(owner.id, b"key", CLIENT)
+            .await
+            .unwrap()
+    );
+    let removed = (actor, AuditAction::PasskeyRemoved, Some(CLIENT));
+    assert_eq!(
+        passkey_events(storage, b"key").await,
+        vec![registered, removed]
+    );
+}
+
+/// Removes `action` from the lookup table that `audit_events.action`
+/// references, so appending an event with it fails on every backend.
+async fn refuse_action(storage: &impl RawStatement, action: AuditAction) {
+    let sql = format!(
+        "DELETE FROM audit_actions WHERE name = '{}'",
+        action.as_str()
+    );
+    assert_eq!(storage.execute_raw(&sql).await.unwrap(), 1);
+}
+
+pub async fn a_failed_audit_write_rolls_back_registration_and_removal(
+    storage: &(impl Storage + RawStatement),
+) {
+    let owner = user(storage, "owner").await;
+    refuse_action(storage, AuditAction::PasskeyRegistered).await;
+    let refused = storage
+        .add_passkey(&passkey(owner.id, b"lost", at(0)), CLIENT)
+        .await;
+    assert!(
+        matches!(refused, Err(StorageError::Query(_))),
+        "{refused:?}"
+    );
+    assert_eq!(storage.passkey(b"lost").await.unwrap(), None);
+    assert_eq!(passkey_events(storage, b"lost").await, Vec::new());
+
+    let sql = "INSERT INTO audit_actions (name) VALUES ('passkey_registered')";
+    assert_eq!(storage.execute_raw(sql).await.unwrap(), 1);
+    let kept = passkey(owner.id, b"kept", at(0));
+    storage.add_passkey(&kept, CLIENT).await.unwrap();
+
+    refuse_action(storage, AuditAction::PasskeyRemoved).await;
+    let refused = storage.remove_passkey(owner.id, b"kept", CLIENT).await;
+    assert!(
+        matches!(refused, Err(StorageError::Query(_))),
+        "{refused:?}"
+    );
+    assert_eq!(
+        storage.passkey(b"kept").await.unwrap(),
+        Some((owner.clone(), kept))
+    );
+    let registered = (
+        AuditActor::User(owner.id),
+        AuditAction::PasskeyRegistered,
+        Some(CLIENT),
+    );
+    assert_eq!(passkey_events(storage, b"kept").await, vec![registered]);
 }
 
 pub async fn challenge_is_taken_once_with_its_purpose(storage: &dyn Storage) {
@@ -432,7 +571,7 @@ pub async fn passkeys_survive_reopen(fixture: &impl Fixture) {
     let first = fixture.open().await;
     let owner = user(&first, "owner").await;
     let stored = passkey(owner.id, b"credential", at(0));
-    first.add_passkey(&stored).await.unwrap();
+    first.add_passkey(&stored, CLIENT).await.unwrap();
     let pending = challenge("login", ChallengePurpose::Authentication, at(0));
     assert!(first.put_passkey_challenge(&pending, 10).await.unwrap());
     first.close().await;

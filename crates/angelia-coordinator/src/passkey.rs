@@ -15,7 +15,9 @@
 //!
 //! A registration, a removal, a login and a refused login each append an
 //! audit event under ADR 0038 with the client address the caller resolved.
-//! A refused login names neither a user nor the credential id it presented.
+//! Storage writes the events of a registration and a removal in the same
+//! transaction as the change. A refused login names neither a user nor the
+//! credential id it presented.
 
 use std::net::IpAddr;
 use std::sync::Arc;
@@ -275,12 +277,14 @@ impl Passkeys {
         credential_id: &[u8],
         client: IpAddr,
     ) -> Result<(), PasskeyError> {
-        if !self.storage.remove_passkey(user.id, credential_id).await? {
+        if !self
+            .storage
+            .remove_passkey(user.id, credential_id, client)
+            .await?
+        {
             return Err(PasskeyError::UnknownCredential);
         }
-        let subject = AuditSubject::Passkey(credential_id.to_vec());
-        self.audit(user, AuditAction::PasskeyRemoved, &subject, client)
-            .await
+        Ok(())
     }
 
     /// Appends an event that `user` caused from `client`.
@@ -402,10 +406,7 @@ impl Passkeys {
             created_at: stored_time(now),
             last_used_at: None,
         };
-        self.storage.add_passkey(&passkey).await?;
-        let subject = AuditSubject::Passkey(passkey.credential_id.clone());
-        self.audit(user, AuditAction::PasskeyRegistered, &subject, client)
-            .await?;
+        self.storage.add_passkey(&passkey, client).await?;
         Ok(passkey)
     }
 

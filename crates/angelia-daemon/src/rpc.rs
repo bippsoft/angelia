@@ -1,47 +1,101 @@
 //! The envelopes the coordinator routes to the daemon under ADR 0051.
 //!
-//! The daemon hosts no sessions yet, so it answers each request with method
-//! not found. The answer keeps the routing of the request, which names the
+//! The daemon answers `repository/register` and `repository/list` of
+//! ADR 0055 from its [`Registry`], and every other request with method not
+//! found. The answer keeps the routing of the request, which names the
 //! client in `routing.client` and the id in `routing.request`, so the
 //! coordinator returns it to the client that asked. A request whose payload
 //! method differs from its kind is an invalid request, as ADR 0008 requires
 //! of a receiver. Notifications and responses get no answer.
 
-use angelia_protocol::{Envelope, ErrorObject, Id, Message, Response, Routing, error_code};
+use std::sync::Arc;
+
+use angelia_protocol::method::{RepositoryList, RepositoryRegister, RequestMethod};
+use angelia_protocol::repository::{
+    RepositoryListParams, RepositoryListResult, RepositoryRegisterParams, Vcs,
+};
+use angelia_protocol::{Envelope, ErrorObject, Message, Params, Request, Response, error_code};
+use serde_json::Value;
+
+use crate::repository::Registry;
 
 /// The text to send back for the text message `text`, if any.
-pub fn answer(text: &str) -> Option<String> {
-    let envelope = match Envelope::from_json(text) {
+pub async fn answer(registry: Arc<Registry>, text: String) -> Option<String> {
+    let envelope = match Envelope::from_json(&text) {
         Ok(envelope) => envelope,
         Err(error) => {
             eprintln!("Ignored a message from the coordinator: {error}.");
             return None;
         }
     };
-    let (id, error) = match envelope.frame() {
-        Ok(Message::Request(request)) => (
-            Some(request.id),
-            ErrorObject::new(
-                error_code::METHOD_NOT_FOUND,
-                format!(
-                    "the method `{}` is not available on this daemon",
-                    request.method
-                ),
-            ),
-        ),
+    let response = match envelope.frame() {
+        Ok(Message::Request(request)) => {
+            let id = request.id.clone();
+            match call(&registry, request).await {
+                Ok(result) => Response::result(id, result),
+                Err(error) => Response::error(Some(id), error),
+            }
+        }
         Ok(Message::Notification(_) | Message::Response(_)) => return None,
         // A frame that did not decode has no id to read.
-        Err(error) => (
+        Err(error) => Response::error(
             envelope.routing.request.clone(),
             ErrorObject::new(error_code::INVALID_REQUEST, error.to_string()),
         ),
     };
-    reply(envelope.routing, id, error)
+    let envelope = Envelope::new(envelope.routing, &Message::Response(response)).ok()?;
+    serde_json::to_string(&envelope).ok()
 }
 
-fn reply(routing: Routing, id: Option<Id>, error: ErrorObject) -> Option<String> {
-    let envelope = Envelope::new(routing, &Message::Response(Response::error(id, error))).ok()?;
-    serde_json::to_string(&envelope).ok()
+async fn call(registry: &Registry, request: Request) -> Result<Value, ErrorObject> {
+    match request.method.as_str() {
+        RepositoryRegister::NAME => {
+            let params: RepositoryRegisterParams = params(request.params)?;
+            let repository = registry.register(&params.path).await.map_err(|error| {
+                eprintln!("Refused to register {}: {error}.", params.path);
+                error.to_error_object()
+            })?;
+            let vcs = match repository.vcs {
+                Vcs::Jj => "jj",
+                Vcs::Git => "git",
+            };
+            println!(
+                "Registered the {vcs} repository {} at {}.",
+                repository.id, repository.path
+            );
+            result::<RepositoryRegister>(&repository)
+        }
+        RepositoryList::NAME => {
+            let _: RepositoryListParams = params(request.params)?;
+            let repositories = registry.list();
+            result::<RepositoryList>(&RepositoryListResult { repositories })
+        }
+        method => Err(ErrorObject::new(
+            error_code::METHOD_NOT_FOUND,
+            format!("the method `{method}` is not available on this daemon"),
+        )),
+    }
+}
+
+/// Decodes named params, treating absent params as an empty object.
+fn params<P: serde::de::DeserializeOwned>(params: Option<Params>) -> Result<P, ErrorObject> {
+    let object = match params {
+        None => serde_json::Map::new(),
+        Some(Params::Object(object)) => object,
+        Some(Params::Array(_)) => {
+            return Err(ErrorObject::new(
+                error_code::INVALID_PARAMS,
+                "this method takes named params",
+            ));
+        }
+    };
+    serde_json::from_value(Value::Object(object))
+        .map_err(|error| ErrorObject::new(error_code::INVALID_PARAMS, error.to_string()))
+}
+
+fn result<M: RequestMethod>(result: &M::Result) -> Result<Value, ErrorObject> {
+    serde_json::to_value(result)
+        .map_err(|error| ErrorObject::new(error_code::INTERNAL_ERROR, error.to_string()))
 }
 
 #[cfg(test)]
@@ -49,6 +103,8 @@ mod tests {
     use serde_json::{Value, json};
 
     use super::*;
+    use crate::repository::Tools;
+    use crate::repository::tests::TempDir;
 
     fn routed(kind: &str, payload: Value) -> String {
         json!({
@@ -59,16 +115,30 @@ mod tests {
         .to_string()
     }
 
+    /// Answers `text` with a registry in `temp`.
+    fn answer_in(temp: &TempDir, text: String) -> Option<String> {
+        let registry = Arc::new(Registry::load(&temp.0.join("state"), Tools::default()).unwrap());
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap()
+            .block_on(answer(registry, text))
+    }
+
     fn parse(text: Option<String>) -> Value {
         serde_json::from_str(&text.expect("an answer")).unwrap()
     }
 
     #[test]
     fn a_request_is_answered_under_its_own_routing() {
-        let answer = parse(answer(&routed(
-            "thread/read",
-            json!({"jsonrpc": "2.0", "id": 7, "method": "thread/read"}),
-        )));
+        let temp = TempDir::new();
+        let answer = parse(answer_in(
+            &temp,
+            routed(
+                "thread/read",
+                json!({"jsonrpc": "2.0", "id": 7, "method": "thread/read"}),
+            ),
+        ));
         assert_eq!(
             answer["routing"],
             json!({"tenant": "default", "daemon": "d-1", "kind": "thread/read", "client": "cl-1", "request": 7})
@@ -82,10 +152,14 @@ mod tests {
 
     #[test]
     fn a_kind_that_differs_from_the_method_is_an_invalid_request() {
-        let answer = parse(answer(&routed(
-            "thread/read",
-            json!({"jsonrpc": "2.0", "id": 7, "method": "landing/sign"}),
-        )));
+        let temp = TempDir::new();
+        let answer = parse(answer_in(
+            &temp,
+            routed(
+                "repository/list",
+                json!({"jsonrpc": "2.0", "id": 7, "method": "repository/register"}),
+            ),
+        ));
         assert_eq!(answer["payload"]["id"], 7);
         assert_eq!(
             answer["payload"]["error"]["code"],
@@ -94,7 +168,61 @@ mod tests {
     }
 
     #[test]
+    fn a_registered_repository_is_answered_and_listed() {
+        let temp = TempDir::new();
+        let git = temp.repository("lib", "git", &["init", "-q"]);
+        let path = git.to_str().unwrap();
+        let register = routed(
+            "repository/register",
+            json!({"jsonrpc": "2.0", "id": 7, "method": "repository/register", "params": {"path": path}}),
+        );
+        let answer = parse(answer_in(&temp, register));
+        assert_eq!(answer["routing"]["kind"], "repository/register");
+        let repository = &answer["payload"]["result"];
+        assert_eq!(repository["path"], path, "{answer}");
+        assert_eq!(repository["vcs"], "git", "{answer}");
+
+        let list = routed(
+            "repository/list",
+            json!({"jsonrpc": "2.0", "id": 7, "method": "repository/list"}),
+        );
+        let answer = parse(answer_in(&temp, list));
+        assert_eq!(
+            answer["payload"]["result"],
+            json!({"repositories": [repository]})
+        );
+    }
+
+    #[test]
+    fn a_refused_repository_and_bad_params_are_errors() {
+        let temp = TempDir::new();
+        let empty = temp.dir("empty");
+        let register = |params: Value| {
+            routed(
+                "repository/register",
+                json!({"jsonrpc": "2.0", "id": 7, "method": "repository/register", "params": params}),
+            )
+        };
+        let answer = parse(answer_in(
+            &temp,
+            register(json!({"path": empty.to_str().unwrap()})),
+        ));
+        assert_eq!(
+            answer["payload"]["error"]["code"],
+            error_code::REPOSITORY_REFUSED
+        );
+        for params in [json!({}), json!(["/srv/app"])] {
+            let answer = parse(answer_in(&temp, register(params)));
+            assert_eq!(
+                answer["payload"]["error"]["code"],
+                error_code::INVALID_PARAMS
+            );
+        }
+    }
+
+    #[test]
     fn notifications_responses_and_other_text_get_no_answer() {
+        let temp = TempDir::new();
         for text in [
             routed(
                 "approval/request",
@@ -106,7 +234,7 @@ mod tests {
             ),
             "not json".to_owned(),
         ] {
-            assert_eq!(answer(&text), None, "{text}");
+            assert_eq!(answer_in(&temp, text.clone()), None, "{text}");
         }
     }
 }

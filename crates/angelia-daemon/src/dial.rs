@@ -17,7 +17,12 @@
 //! on a reconnect or on the next rotation.
 //!
 //! Each envelope the coordinator routes to the daemon is answered by
-//! [`rpc::answer`].
+//! [`rpc::answer`] in a task of its own, so a slow `jj` or `git` holds up
+//! neither the pings nor other requests. Answers still running when the
+//! connection ends are dropped, since the coordinator has already answered
+//! those requests with -32001 under ADR 0051. The registry of ADR 0055 is
+//! read from the state directory once at the start and kept across
+//! connections.
 //!
 //! The run ends on SIGTERM or SIGINT with close code 1001, on a refused
 //! token, on close code 4003, and on a problem on this host such as an
@@ -27,10 +32,12 @@ use std::fmt::Display;
 use std::future::Future;
 use std::path::Path;
 use std::pin::Pin;
+use std::sync::Arc;
 use std::time::Duration;
 
 use futures_util::{SinkExt as _, StreamExt as _};
 use secrecy::{ExposeSecret as _, SecretString};
+use tokio::task::JoinSet;
 use tokio::time::Instant;
 use tokio_tungstenite::tungstenite::protocol::CloseFrame;
 use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
@@ -38,6 +45,7 @@ use tokio_tungstenite::tungstenite::{Message, Utf8Bytes};
 
 use crate::client::{ClientError, Coordinator, Socket};
 use crate::enroll::{self, EnrollError, Options};
+use crate::repository::{Registry, Tools};
 use crate::rpc;
 
 /// The close code the coordinator sends when the owner revokes the daemon.
@@ -140,6 +148,7 @@ pub async fn run(
     let mut dialer = Dialer {
         coordinator: &options.coordinator,
         state: &options.state_dir,
+        registry: Arc::new(Registry::load(&options.state_dir, Tools::default())?),
         timing,
         backoff: Backoff::new(timing.backoff_first, timing.backoff_cap),
         token: SecretString::from(String::new()),
@@ -218,6 +227,7 @@ pub async fn run(
 struct Dialer<'a> {
     coordinator: &'a Coordinator,
     state: &'a Path,
+    registry: Arc<Registry>,
     timing: Timing,
     backoff: Backoff,
     token: SecretString,
@@ -279,6 +289,7 @@ impl<'a> Dialer<'a> {
         ping.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         let mut heard = Instant::now();
         let mut rotation: Option<Rotation<'a>> = None;
+        let mut answers: JoinSet<Option<String>> = JoinSet::new();
 
         loop {
             tokio::select! {
@@ -317,6 +328,17 @@ impl<'a> Dialer<'a> {
                         return Ended::Failed(error);
                     }
                 }
+                answered = answers.join_next(), if !answers.is_empty() => {
+                    match answered {
+                        Some(Ok(Some(answer))) => {
+                            if let Err(error) = socket.send(Message::Text(answer.into())).await {
+                                return Ended::Lost(error.to_string());
+                            }
+                        }
+                        Some(Err(error)) => eprintln!("A request failed on this daemon: {error}."),
+                        Some(Ok(None)) | None => {}
+                    }
+                }
                 message = socket.next() => {
                     heard = Instant::now();
                     match message {
@@ -329,11 +351,7 @@ impl<'a> Dialer<'a> {
                             return closed_by_coordinator(self.state, frame);
                         }
                         Some(Ok(Message::Text(text))) => {
-                            if let Some(answer) = rpc::answer(text.as_str())
-                                && let Err(error) = socket.send(Message::Text(answer.into())).await
-                            {
-                                return Ended::Lost(error.to_string());
-                            }
+                            answers.spawn(rpc::answer(self.registry.clone(), text.as_str().to_owned()));
                         }
                         Some(Ok(_)) => {}
                     }

@@ -275,7 +275,7 @@ pub fn read_token(state: &Path) -> Result<Option<SecretString>, EnrollError> {
 
 /// Writes `contents` to `name` in `dir` with mode 0600, replacing the file
 /// in one rename so a reader sees the old contents or the new ones.
-fn write_private(dir: &Path, name: &str, contents: &[u8]) -> Result<(), EnrollError> {
+pub fn write_private(dir: &Path, name: &str, contents: &[u8]) -> Result<(), EnrollError> {
     let state_error = |path: &Path| {
         let path = path.to_owned();
         move |source| EnrollError::State { path, source }

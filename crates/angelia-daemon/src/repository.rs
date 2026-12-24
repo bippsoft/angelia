@@ -1,0 +1,349 @@
+//! The repositories registered on this daemon, under ADR 0017 and ADR 0055.
+//!
+//! A path registers when its root holds a jj repository colocated with git
+//! or a git working tree. `.jj` at the root makes it a jj repository, which
+//! is colocated when `git` run at the root finds the same git directory
+//! that `jj git root` names. A jj repository that is not colocated is
+//! refused with the command that enables colocation. Each registration
+//! first checks that `git` is 2.42 or later, and for jj that `jj` is 0.47 or
+//! later, since `jj workspace add --colocate` needs both.
+//!
+//! The registry lives in `repositories.json` in the state directory, mode
+//! 0600, and is written whole on every change.
+
+use std::path::{Path, PathBuf};
+use std::process::Stdio;
+use std::sync::Mutex;
+use std::time::Duration;
+
+use angelia_protocol::repository::{Repository, RepositoryRefusedData, Vcs};
+use angelia_protocol::{ErrorObject, error_code};
+use serde::{Deserialize, Serialize};
+
+use crate::enroll::{self, EnrollError};
+
+/// The file in the state directory holding the registry.
+pub const FILE: &str = "repositories.json";
+
+/// The oldest `jj` and `git` the daemon accepts, as ADR 0017 pins them.
+pub const JJ_FLOOR: (u64, u64) = (0, 47);
+pub const GIT_FLOOR: (u64, u64) = (2, 42);
+
+/// How long one `jj` or `git` command may run.
+const COMMAND_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// Why a path did not register.
+#[derive(Debug, thiserror::Error)]
+pub enum RegisterError {
+    #[error("the path `{0}` is not absolute")]
+    Relative(String),
+
+    #[error("cannot open {}: {source}", path.display())]
+    Unreadable {
+        path: PathBuf,
+        #[source]
+        source: std::io::Error,
+    },
+
+    #[error("{} holds no jj repository or git working tree at its root", .0.display())]
+    NotARepository(PathBuf),
+
+    #[error("{} is inside the repository at {}, so register that root instead", path.display(), root.display())]
+    NotRoot { path: PathBuf, root: PathBuf },
+
+    #[error("the jj repository at {} is not colocated with git, so run `{command}` and register it again", path.display())]
+    NotColocated { path: PathBuf, command: String },
+
+    #[error("{tool} {found} is older than {}.{}, the oldest this daemon accepts", floor.0, floor.1)]
+    Outdated {
+        tool: &'static str,
+        found: String,
+        floor: (u64, u64),
+    },
+
+    #[error("`{tool}` failed: {message}")]
+    Tool { tool: &'static str, message: String },
+
+    #[error(transparent)]
+    State(#[from] EnrollError),
+}
+
+impl RegisterError {
+    /// The JSON-RPC error a client receives for this refusal.
+    pub fn to_error_object(&self) -> ErrorObject {
+        let code = match self {
+            RegisterError::Relative(_) => error_code::INVALID_PARAMS,
+            RegisterError::State(_) => error_code::INTERNAL_ERROR,
+            _ => error_code::REPOSITORY_REFUSED,
+        };
+        let mut error = ErrorObject::new(code, self.to_string());
+        if let RegisterError::NotColocated { command, .. } = self {
+            let data = RepositoryRefusedData {
+                command: Some(command.clone()),
+            };
+            error.data = serde_json::to_value(data).ok();
+        }
+        error
+    }
+}
+
+/// The `jj` and `git` programs the daemon runs, found on `PATH` unless a
+/// test names others.
+#[derive(Debug, Clone)]
+pub struct Tools {
+    pub jj: PathBuf,
+    pub git: PathBuf,
+}
+
+impl Default for Tools {
+    fn default() -> Self {
+        Self {
+            jj: PathBuf::from("jj"),
+            git: PathBuf::from("git"),
+        }
+    }
+}
+
+impl Tools {
+    async fn run(&self, tool: &'static str, args: &[&str]) -> Result<String, RegisterError> {
+        let program = if tool == "jj" { &self.jj } else { &self.git };
+        let mut command = tokio::process::Command::new(program);
+        command
+            .args(args)
+            .stdin(Stdio::null())
+            .kill_on_drop(true)
+            // The daemon's own environment must not point git elsewhere.
+            .env_remove("GIT_DIR")
+            .env_remove("GIT_WORK_TREE");
+        let failed = |message: String| RegisterError::Tool { tool, message };
+        let output = tokio::time::timeout(COMMAND_TIMEOUT, command.output())
+            .await
+            .map_err(|_| failed(format!("no answer in {} s", COMMAND_TIMEOUT.as_secs())))?
+            .map_err(|error| failed(error.to_string()))?;
+        if !output.status.success() {
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            return Err(failed(stderr.trim().to_owned()));
+        }
+        String::from_utf8(output.stdout)
+            .map(|stdout| stdout.trim().to_owned())
+            .map_err(|_| failed("the output is not UTF-8".to_owned()))
+    }
+
+    /// Fails unless `tool --version` reports `floor` or later.
+    async fn check_version(
+        &self,
+        tool: &'static str,
+        floor: (u64, u64),
+    ) -> Result<(), RegisterError> {
+        let output = self.run(tool, &["--version"]).await?;
+        let found = output
+            .split_whitespace()
+            .find(|word| word.starts_with(|c: char| c.is_ascii_digit()))
+            .unwrap_or(&output);
+        match parse_version(found) {
+            Some(version) if version >= floor => Ok(()),
+            _ => Err(RegisterError::Outdated {
+                tool,
+                found: found.to_owned(),
+                floor,
+            }),
+        }
+    }
+
+    /// The working tree root and the common git directory `git` finds from
+    /// `dir`, both with symbolic links resolved.
+    async fn git_dirs(&self, dir: &Path) -> Result<(PathBuf, PathBuf), RegisterError> {
+        let dir = utf8(dir)?;
+        let output = self
+            .run(
+                "git",
+                &[
+                    "-C",
+                    dir,
+                    "rev-parse",
+                    "--path-format=absolute",
+                    "--show-toplevel",
+                    "--git-common-dir",
+                ],
+            )
+            .await?;
+        let mut lines = output.lines().map(canonical);
+        match (lines.next(), lines.next()) {
+            (Some(top), Some(common)) => Ok((top?, common?)),
+            _ => Err(RegisterError::Tool {
+                tool: "git",
+                message: format!("unexpected output `{output}`"),
+            }),
+        }
+    }
+
+    /// Finds the root and version control of the repository at `path`.
+    pub async fn detect(&self, path: &str) -> Result<(PathBuf, Vcs), RegisterError> {
+        if !Path::new(path).is_absolute() {
+            return Err(RegisterError::Relative(path.to_owned()));
+        }
+        let root = canonical(path)?;
+        if !root.is_dir() {
+            return Err(RegisterError::NotARepository(root));
+        }
+        self.check_version("git", GIT_FLOOR).await?;
+        let has_git = root.join(".git").exists();
+
+        if root.join(".jj").is_dir() {
+            self.check_version("jj", JJ_FLOOR).await?;
+            let jj_git = self
+                .run(
+                    "jj",
+                    &[
+                        "--color=never",
+                        "--no-pager",
+                        "--ignore-working-copy",
+                        "-R",
+                        utf8(&root)?,
+                        "git",
+                        "root",
+                    ],
+                )
+                .await
+                .and_then(canonical)?;
+            let colocated = match self.git_dirs(&root).await {
+                Ok((top, common)) => top == root && common == jj_git,
+                Err(error) if has_git => return Err(error),
+                Err(_) => false,
+            };
+            if !colocated {
+                let command = format!("jj -R {} git colocation enable", shell_quote(utf8(&root)?));
+                return Err(RegisterError::NotColocated {
+                    path: root,
+                    command,
+                });
+            }
+            return Ok((root, Vcs::Jj));
+        }
+
+        match self.git_dirs(&root).await {
+            Ok((top, _)) if top == root => Ok((root, Vcs::Git)),
+            Ok((top, _)) => Err(RegisterError::NotRoot {
+                path: root,
+                root: top,
+            }),
+            Err(error) if has_git => Err(error),
+            Err(_) => Err(RegisterError::NotARepository(root)),
+        }
+    }
+}
+
+/// `major.minor` from a version such as `0.48.0` or `2.39.5`.
+fn parse_version(version: &str) -> Option<(u64, u64)> {
+    let mut parts = version.split('.');
+    let major = parts.next()?.parse().ok()?;
+    let minor: String = parts
+        .next()?
+        .chars()
+        .take_while(char::is_ascii_digit)
+        .collect();
+    Some((major, minor.parse().ok()?))
+}
+
+fn canonical(path: impl AsRef<Path>) -> Result<PathBuf, RegisterError> {
+    let path = path.as_ref();
+    std::fs::canonicalize(path).map_err(|source| RegisterError::Unreadable {
+        path: path.to_owned(),
+        source,
+    })
+}
+
+fn utf8(path: &Path) -> Result<&str, RegisterError> {
+    path.to_str().ok_or_else(|| RegisterError::Tool {
+        tool: "angelia-daemon",
+        message: format!("the path {} is not UTF-8", path.display()),
+    })
+}
+
+/// `text` as one word for a POSIX shell.
+fn shell_quote(text: &str) -> String {
+    let plain = |c: char| c.is_ascii_alphanumeric() || "/._-+:@%".contains(c);
+    if !text.is_empty() && text.chars().all(plain) {
+        text.to_owned()
+    } else {
+        format!("'{}'", text.replace('\'', r"'\''"))
+    }
+}
+
+#[derive(Default, Serialize, Deserialize)]
+struct Stored {
+    repositories: Vec<Repository>,
+}
+
+/// The repositories of this daemon and the file that keeps them.
+pub struct Registry {
+    state: PathBuf,
+    tools: Tools,
+    repositories: Mutex<Vec<Repository>>,
+}
+
+impl Registry {
+    /// Reads the registry from the state directory. A missing file is an
+    /// empty registry.
+    pub fn load(state: &Path, tools: Tools) -> Result<Self, EnrollError> {
+        let path = state.join(FILE);
+        let stored = match std::fs::read(&path) {
+            Ok(bytes) => serde_json::from_slice(&bytes).map_err(|error| EnrollError::State {
+                path: path.clone(),
+                source: std::io::Error::new(std::io::ErrorKind::InvalidData, error),
+            })?,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Stored::default(),
+            Err(source) => return Err(EnrollError::State { path, source }),
+        };
+        Ok(Self {
+            state: state.to_owned(),
+            tools,
+            repositories: Mutex::new(stored.repositories),
+        })
+    }
+
+    pub fn list(&self) -> Vec<Repository> {
+        self.lock().clone()
+    }
+
+    /// Registers the repository at `path`. A path registered before keeps
+    /// its id and takes the version control detected now.
+    pub async fn register(&self, path: &str) -> Result<Repository, RegisterError> {
+        let (root, vcs) = self.tools.detect(path).await?;
+        let path = utf8(&root)?.to_owned();
+        let mut repositories = self.lock();
+        let mut updated = repositories.clone();
+        let repository = match updated.iter_mut().find(|known| known.path == path) {
+            Some(known) => {
+                known.vcs = vcs;
+                known.clone()
+            }
+            None => {
+                let repository = Repository {
+                    id: format!("re-{}", uuid::Uuid::now_v7()).into(),
+                    path,
+                    vcs,
+                };
+                updated.push(repository.clone());
+                repository
+            }
+        };
+        let text = serde_json::to_vec_pretty(&Stored {
+            repositories: updated.clone(),
+        })
+        .expect("the registry serializes");
+        enroll::write_private(&self.state, FILE, &text)?;
+        *repositories = updated;
+        Ok(repository)
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, Vec<Repository>> {
+        // A panic while holding the lock leaves the list as it was.
+        self.repositories
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+}
+
+#[cfg(test)]
+pub(crate) mod tests;

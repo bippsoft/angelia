@@ -11,8 +11,12 @@
 # listens on no port. It dials again in the same process after the
 # coordinator restarts, which is a coordinator replica with nothing in memory.
 # A client request for the daemon reaches it through the coordinator under
-# ADR 0051, and the daemon's answer returns to the client. A second use of
-# the join token is refused, a restart of the daemon rotates its token, and
+# ADR 0051, and the daemon's answer returns to the client. Under ADR 0055 a
+# client registers a colocated jj repository and a git repository on the
+# daemon, a jj repository without colocation is refused with the command
+# that enables it, and the registry outlives a restart of the daemon. A
+# second use of the join token is refused, a restart of the daemon rotates
+# its token, and
 # once the owner revokes the daemon the coordinator closes its connection,
 # the unit stops with status 2 and a request for it is answered with -32001.
 #
@@ -370,6 +374,39 @@ pkgs.testers.runNixOSTest {
           assert answer["payload"]["error"]["code"] == -32601, answer
           assert "on this daemon" in answer["payload"]["error"]["message"], answer
 
+      def daemon_call(request_id, method, params):
+          return call(json.dumps({
+              "version": 1,
+              "routing": {"tenant": "default", "daemon": daemon_id, "kind": method, "request": request_id},
+              "payload": {"jsonrpc": "2.0", "id": request_id, "method": method, "params": params},
+          }))
+
+      repos = "${daemonState}/repos"
+
+      with subtest("a client registers repositories on the daemon"):
+          # The repositories belong to the daemon's user, as git requires of
+          # a repository it opens.
+          machine.succeed(f"install -d -o angelia-daemon -g angelia-daemon {repos}")
+          for command in ["jj git init --colocate app", "jj git init --no-colocate plain", "git init -q lib"]:
+              machine.succeed(f"cd {repos} && runuser -u angelia-daemon -- env HOME=${daemonState} ${testTools}/bin/{command}")
+
+          answer = daemon_call(5, "repository/register", {"path": f"{repos}/app"})
+          app = answer["payload"]["result"]
+          assert app["vcs"] == "jj" and app["path"] == f"{repos}/app", answer
+          assert answer["routing"]["request"] == 5, answer
+          answer = daemon_call(6, "repository/register", {"path": f"{repos}/lib/"})
+          lib = answer["payload"]["result"]
+          assert lib["vcs"] == "git" and lib["path"] == f"{repos}/lib", answer
+
+          answer = daemon_call(7, "repository/register", {"path": f"{repos}/plain"})
+          error = answer["payload"]["error"]
+          assert error["code"] == -32002, answer
+          assert error["data"] == {"command": f"jj -R {repos}/plain git colocation enable"}, answer
+
+          answer = daemon_call(8, "repository/list", {})
+          assert answer["payload"]["result"] == {"repositories": [app, lib]}, answer
+          machine.succeed(f"test \"$(stat -c '%U %a' {repos}/../repositories.json)\" = 'angelia-daemon 600'")
+
       with subtest("a restart rotates the daemon token and the old one is refused"):
           before = show(daemon_unit, "InvocationID")
           machine.succeed(f"systemctl restart {daemon_unit}")
@@ -388,6 +425,10 @@ pkgs.testers.runNixOSTest {
           # The daemon's connection with the new token retired the old one.
           assert daemon_upgrade(first) == "401"
           assert daemon_upgrade("agd_" + "A" * 43) == "401"
+
+          # The new process read the registry from the state directory.
+          answer = daemon_call(9, "repository/list", {})
+          assert answer["payload"]["result"] == {"repositories": [app, lib]}, answer
 
       with subtest("revoking the daemon closes its connection and stops the unit"):
           status, _ = request("POST", f"/api/v1/daemons/{daemon_id}/revoke", session)

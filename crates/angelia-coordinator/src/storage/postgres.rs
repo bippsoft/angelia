@@ -38,6 +38,8 @@ mod auth;
 mod daemon;
 // `PasskeyStorage` for this backend, under ADR 0050.
 mod passkey;
+// `TaskStorage` for this backend, under ADR 0054.
+mod task;
 
 /// The Postgres migrations, embedded at compile time from `migrations/postgres/`.
 static MIGRATOR: Migrator = sqlx::migrate!("./migrations/postgres");

@@ -444,7 +444,7 @@ pub(super) fn audit_event_from_row(
 }
 
 /// A row this build cannot represent, such as an action a newer migration added.
-fn undecodable(what: String) -> StorageError {
+pub(super) fn undecodable(what: String) -> StorageError {
     StorageError::Query(sqlx::Error::Decode(
         format!("this coordinator cannot read the {what}").into(),
     ))

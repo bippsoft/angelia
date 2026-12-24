@@ -2,6 +2,7 @@
 
 - Status: Accepted
 - Date: 2026-12-24
+- Amended: 2026-12-24, the durable task writes under ADR 0054
 
 ## Context
 
@@ -43,7 +44,7 @@ Five writes take the durable connection.
 - **Passkey challenges.** A lost insert makes the finishing request fail, and the owner retries. A lost take restores the challenge for the rest of its five minutes, and the login it answered is lost with it, since that login committed later. The same signed assertion could then be replayed once. That needs an attacker who holds the assertion, which only the browser and the coordinator see, inside those five minutes.
 - **Passkeys.** A lost registration leaves the passkey on the authenticator and unknown to the coordinator, so a login with it is refused as an unknown credential, as [ADR 0050](0050-passkeys-for-the-owner.md) describes for a removed passkey. The owner logs in with the password and registers it again. Removal is durable.
 - **Owner and bootstrap token.** A lost bootstrap removes the owner and the password. The restart after the crash finds no owner and arms a new bootstrap token under [ADR 0039](0039-local-owner-bootstrap-and-sessions.md), and the owner sets the password again.
-- **Tasks.** Issue #28 adds task state, and its writes follow the rule above. A state change runs at `NORMAL`. A lost one returns the task to its earlier state, so the coordinator has to be able to learn the current state again from the daemon, which is the source of truth for workspace state. A task write that the coordinator forwards to a daemon, such as creating the task, commits on the durable connection before it is forwarded, since the daemon acts on it and the coordinator would otherwise forget a task the daemon is running.
+- **Tasks.** Issue #28 adds task state, and its writes follow the rule above, which [ADR 0054](0054-tasks-and-their-lifecycle.md) applies to each task write. A state change runs at `NORMAL` except a move to `landing` or `landed`, which the daemon and the remote act on. A lost one returns the task to its earlier state, so the coordinator has to be able to learn the current state again from the daemon, which is the source of truth for workspace state. A task write that the coordinator forwards to a daemon, such as creating the task, commits on the durable connection before it is forwarded, since the daemon acts on it and the coordinator would otherwise forget a task the daemon is running.
 
 **Where state lives.** `stateDir` holds `coordinator.db` and its `-wal` and `-shm` files. It belongs on a persistent local filesystem of the coordinator's host whose fsync reaches the disk. A network filesystem does not work, since WAL mode needs shared memory between the connections of one host. A tmpfs such as `/dev/shm` empties on reboot and serves only the browser tests of #106. A disk shared with heavy writers such as builds or the Nix store still delays the five durable writes and the automatic checkpoints. In the OCI image of [ADR 0031](0031-coordinator-package-and-oci-image.md), `/var/lib/angelia-coordinator` is a named volume or a bind mount on such a disk. A deployment that cannot give the coordinator such a disk uses Postgres.
 

@@ -57,6 +57,8 @@ macro_rules! uuid_id {
     };
 }
 
+pub(super) use uuid_id;
+
 uuid_id!(DaemonId);
 uuid_id!(JoinTokenId);
 

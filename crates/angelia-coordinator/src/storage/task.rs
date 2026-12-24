@@ -1,0 +1,262 @@
+//! Storage for tasks and their lifecycle under ADR 0054.
+//!
+//! The coordinator is the source of truth for tasks. A task names its
+//! tenant, the daemon that holds its repository, the repository, the agent
+//! and the workspace the daemon made, and its state moves only along
+//! [`can_move`]. Each backend checks [`can_move`] while it holds the task's
+//! row, so two updates of one task never both pass the check against the
+//! same state.
+
+use std::fmt;
+use std::time::SystemTime;
+
+use angelia_protocol::task::TaskState;
+use async_trait::async_trait;
+use uuid::Uuid;
+
+use super::audit::{time_from_micros, undecodable};
+use super::{DaemonId, StorageError, UserId};
+
+#[cfg(test)]
+pub(crate) mod conformance;
+
+/// The coordinator's id for a task, a UUIDv7 generated at creation, so ids
+/// sort by creation time. It travels in its hyphenated form.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct TaskId(Uuid);
+
+super::daemon::uuid_id!(TaskId);
+
+/// Whether a task in `from` may move to `to`. This is the one transition
+/// table, and every backend calls it before it changes a state.
+///
+/// | From | To |
+/// | --- | --- |
+/// | `created` | `preparing`, `failed`, `archived` |
+/// | `preparing` | `running`, `failed`, `archived` |
+/// | `running` | `waiting`, `review`, `failed`, `archived` |
+/// | `waiting` | `running`, `review`, `failed`, `archived` |
+/// | `review` | `running`, `landing`, `failed`, `archived` |
+/// | `landing` | `review`, `landed`, `failed` |
+/// | `landed` | `archived` |
+/// | `failed` | `archived` |
+/// | `archived` | |
+pub fn can_move(from: TaskState, to: TaskState) -> bool {
+    use TaskState::{
+        Archived, Created, Failed, Landed, Landing, Preparing, Review, Running, Waiting,
+    };
+    matches!(
+        (from, to),
+        (Created, Preparing)
+            | (Preparing, Running)
+            | (Running | Waiting, Review)
+            | (Running, Waiting)
+            | (Waiting | Review, Running)
+            | (Review, Landing)
+            | (Landing, Landed | Review)
+            | (
+                Created | Preparing | Running | Waiting | Review | Landing,
+                Failed
+            )
+            | (
+                Created | Preparing | Running | Waiting | Review | Landed | Failed,
+                Archived
+            )
+    )
+}
+
+/// A stored task.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Task {
+    pub id: TaskId,
+    /// The tenant of the task's daemon, `default` until M5.
+    pub tenant: String,
+    pub daemon: DaemonId,
+    pub repository: String,
+    pub agent: String,
+    pub workspace: Option<String>,
+    pub state: TaskState,
+    /// 1 at creation, and one more after each change.
+    pub revision: u64,
+    pub created_by: UserId,
+    pub created_at: SystemTime,
+    pub updated_at: SystemTime,
+}
+
+/// A task about to be created in the `created` state.
+#[derive(Debug, Clone, Copy)]
+pub struct NewTask<'a> {
+    pub tenant: &'a str,
+    pub daemon: DaemonId,
+    pub repository: &'a str,
+    pub agent: &'a str,
+    pub created_by: UserId,
+    pub now: SystemTime,
+}
+
+/// What [`TaskStorage::update_task`] changes. A field left `None` keeps its value.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct TaskChange<'a> {
+    pub state: Option<TaskState>,
+    pub workspace: Option<&'a str>,
+}
+
+/// What [`TaskStorage::update_task`] did.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum UpdateOutcome {
+    /// The change is stored, and this is the task after it.
+    Updated(Task),
+    /// [`can_move`] does not allow the requested state, so nothing changed.
+    Refused { task: Task, to: TaskState },
+    /// No task of the tenant has the id.
+    Unknown,
+}
+
+/// Storage for tasks.
+///
+/// [`super::Storage`] requires it, so every backend implements it and the
+/// shared cases in `conformance` run against each.
+#[async_trait]
+pub trait TaskStorage: Send + Sync {
+    /// Creates a task under a new id in the `created` state at revision 1.
+    /// Fails with [`StorageError::UnknownDaemon`] unless `task.daemon` is an
+    /// unrevoked daemon of `task.tenant`, and with
+    /// [`StorageError::InvalidTask`] when the repository or the agent is empty.
+    async fn create_task(&self, task: &NewTask<'_>) -> Result<Task, StorageError>;
+
+    /// The task of `tenant` with the id.
+    async fn task(&self, tenant: &str, id: TaskId) -> Result<Option<Task>, StorageError>;
+
+    /// Every task of `tenant` in creation order, which is the order of their ids.
+    async fn tasks(&self, tenant: &str) -> Result<Vec<Task>, StorageError>;
+
+    /// Applies `change` to the task of `tenant` with the id, raises its
+    /// revision by one and stamps `now`, or a time no earlier than its last
+    /// change. A requested state equal to the current one is refused, since
+    /// [`can_move`] allows no move from a state to itself. Fails with
+    /// [`StorageError::InvalidTask`] when the workspace is empty.
+    async fn update_task(
+        &self,
+        tenant: &str,
+        id: TaskId,
+        change: &TaskChange<'_>,
+        now: SystemTime,
+    ) -> Result<UpdateOutcome, StorageError>;
+}
+
+/// The task columns in the order of [`TaskRow`].
+pub(super) const TASK_COLUMNS: &str = "id, tenant, daemon_id, repository, agent, workspace, \
+     state, revision, created_by, created_at, updated_at";
+
+/// The columns every backend selects for a task, in this order, once the
+/// ids are decoded from the backend's representation.
+pub(super) type TaskRow = (
+    Uuid,
+    String,
+    Uuid,
+    String,
+    String,
+    Option<String>,
+    String,
+    i64,
+    Uuid,
+    i64,
+    i64,
+);
+
+pub(super) fn task_from_row(
+    (
+        id,
+        tenant,
+        daemon,
+        repository,
+        agent,
+        workspace,
+        state,
+        revision,
+        created_by,
+        created_at,
+        updated_at,
+    ): TaskRow,
+) -> Result<Task, StorageError> {
+    Ok(Task {
+        id: TaskId(id),
+        tenant,
+        daemon: DaemonId::from_uuid(daemon),
+        repository,
+        agent,
+        workspace,
+        state: TaskState::from_name(&state)
+            .ok_or_else(|| undecodable(format!("task state `{state}`")))?,
+        revision: u64::try_from(revision)
+            .map_err(|_| undecodable(format!("task revision {revision}")))?,
+        created_by: UserId::from_uuid(created_by),
+        created_at: time_from_micros(created_at),
+        updated_at: time_from_micros(updated_at),
+    })
+}
+
+/// Maps the constraint errors of a task insert or update to the trait's errors.
+pub(super) fn task_write_error(error: sqlx::Error) -> StorageError {
+    match error.as_database_error() {
+        Some(database) if database.is_check_violation() => StorageError::InvalidTask,
+        _ => StorageError::Query(error),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn no_state_moves_to_itself_or_out_of_archived() {
+        for state in TaskState::ALL {
+            assert!(!can_move(state, state), "{state:?}");
+            assert!(!can_move(TaskState::Archived, state), "{state:?}");
+        }
+    }
+
+    #[test]
+    fn every_state_is_reachable_from_created() {
+        let mut reached = vec![TaskState::Created];
+        let mut next = 0;
+        while let Some(&from) = reached.get(next) {
+            for to in TaskState::ALL {
+                if can_move(from, to) && !reached.contains(&to) {
+                    reached.push(to);
+                }
+            }
+            next += 1;
+        }
+        assert_eq!(reached.len(), TaskState::ALL.len(), "{reached:?}");
+    }
+
+    /// Reads the table in the documentation of [`can_move`] and checks it
+    /// against the function, so the two cannot drift apart.
+    #[test]
+    fn the_documented_table_is_the_function() {
+        let mut documented = Vec::new();
+        for row in include_str!("task.rs")
+            .lines()
+            .filter_map(|line| line.trim().strip_prefix("/// | `"))
+        {
+            let (from, to) = row.split_once(" | ").unwrap();
+            let from = TaskState::from_name(from.trim_end_matches('`')).unwrap();
+            for to in to.trim_end_matches('|').split(", ") {
+                let to = to.trim().trim_matches('`');
+                if !to.is_empty() {
+                    documented.push((from, TaskState::from_name(to).unwrap()));
+                }
+            }
+        }
+        let mut allowed = Vec::new();
+        for from in TaskState::ALL {
+            for to in TaskState::ALL {
+                if can_move(from, to) {
+                    allowed.push((from, to));
+                }
+            }
+        }
+        assert_eq!(documented, allowed);
+    }
+}

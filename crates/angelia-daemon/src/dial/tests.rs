@@ -48,7 +48,8 @@ const FAST: Timing = Timing {
 enum Then {
     /// Closes with this code.
     Close(u16),
-    /// Answers pings and records the close code the daemon sends.
+    /// Answers pings, counts them, and records the close code the daemon
+    /// sends.
     Hold,
     /// Reads nothing, so pings go unanswered.
     Mute,
@@ -78,6 +79,8 @@ struct Fake {
     upgrades: Mutex<Vec<(usize, String)>>,
     /// The close codes the daemon sent on held connections.
     closes: Mutex<Vec<u16>>,
+    /// The pings the daemon sent on held connections.
+    pings: AtomicUsize,
     rotations: AtomicUsize,
     enrollments: AtomicUsize,
     forwarded: AtomicUsize,
@@ -182,8 +185,14 @@ impl Fake {
                         }
                         Then::Hold => {
                             while let Some(Ok(message)) = socket.next().await {
-                                if let Message::Close(Some(frame)) = message {
-                                    fake.closes.lock().unwrap().push(u16::from(frame.code));
+                                match message {
+                                    Message::Ping(_) => {
+                                        fake.pings.fetch_add(1, Ordering::SeqCst);
+                                    }
+                                    Message::Close(Some(frame)) => {
+                                        fake.closes.lock().unwrap().push(u16::from(frame.code));
+                                    }
+                                    _ => {}
                                 }
                             }
                         }
@@ -399,7 +408,11 @@ async fn enrollment_waits_for_the_coordinator_and_a_stop_closes_as_going_away() 
     .await;
     assert_eq!(fake.enrollments.load(Ordering::SeqCst), 0);
     *fake.target.lock().unwrap() = first;
-    until("the upgrade", || !fake.upgrades.lock().unwrap().is_empty()).await;
+    // The fake records an upgrade before it answers it, and a stop that
+    // arrives while the daemon still waits for the answer drops the
+    // connection without a close frame. A ping comes only from the open
+    // connection, so the test waits for one before it stops the daemon.
+    until("the first ping", || fake.pings.load(Ordering::SeqCst) > 0).await;
     assert_eq!(fake.enrollments.load(Ordering::SeqCst), 1);
     assert_eq!(stored_token(&dir), "agd_enrolled");
 

@@ -2,6 +2,7 @@
 
 - Status: Accepted
 - Date: 2026-12-23
+- Amended: 2026-12-24, task state and unread glyphs under ADR 0058
 
 ## Context
 
@@ -17,7 +18,7 @@ Three facts constrain the design. The coordinator sends `Content-Security-Policy
 
 **The chosen theme.** The client stores the chosen theme whole in `localStorage` under `angelia.theme`, so a supplied theme applies before the first paint. Once `themes.json` loads, the stored theme is replaced by its current version, or by the built-in theme of its scheme when the deployment no longer supplies it. Without a stored choice the client follows `prefers-color-scheme`. The choice belongs to the browser and not to the account.
 
-**Glyph sets.** `unicode`, `nerd` and `ascii` name the same 21 glyphs, which cover tool card states, todo states, disclosure, thinking, approvals, questions, the prompt, status line segments and the connection. `unicode` stays out of the private use area, `nerd` takes its code points from the Nerd Fonts private use area, and `ascii` holds printable ASCII only. The default font list ends with `Symbols Nerd Font Mono`, so `nerd` renders wherever that font is installed. `unicode` is the default, and the choice is stored under `angelia.glyphs`.
+**Glyph sets.** `unicode`, `nerd` and `ascii` name the same 26 glyphs, which cover tool card states, todo states, disclosure, thinking, approvals, questions, the prompt, status line segments, the connection, the task states of the session sidebar and its unread mark. `unicode` stays out of the private use area, `nerd` takes its code points from the Nerd Fonts private use area, and `ascii` holds printable ASCII only. The default font list ends with `Symbols Nerd Font Mono`, so `nerd` renders wherever that font is installed. `unicode` is the default, and the choice is stored under `angelia.glyphs`.
 
 **Command registry.** `CommandRegistry` in `@angelia/ui` holds every user action. A command has a dotted lowercase id such as `session.logout`, a title, a group, an optional shortcut, an optional `enabled` predicate and a `run` function. `register` returns the function that removes what it added, so a screen registers its commands in an effect and they live as long as the screen is mounted. A repeated id or a shortcut that another command holds throws, and nothing from that call is added.
 

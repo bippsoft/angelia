@@ -1,0 +1,98 @@
+// A second client that creates and moves tasks through the protocol, so the
+// page under test sees the `task/changed` pushes a real coordinator sends.
+// It logs in as the owner over HTTP, enrolls a daemon with a join token,
+// and speaks JSON-RPC with the session token as a bearer, as the desktop app
+// of ADR 0053 does.
+import { type Connect, ProtocolClient } from "@angelia/client";
+import type { DaemonId, Task, TaskState } from "@angelia/protocol";
+
+import { type Coordinator, PASSWORD } from "./coordinator.ts";
+
+async function post<T>(url: string, body: unknown, token?: string): Promise<T> {
+  const answer = await fetch(url, {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      ...(token === undefined ? {} : { authorization: `Bearer ${token}` }),
+    },
+    body: JSON.stringify(body),
+  });
+  if (!answer.ok)
+    throw new Error(`${url} answered ${answer.status}: ${await answer.text()}`);
+  return (await answer.json()) as T;
+}
+
+/** Node's WebSocket, which takes headers beside the standard arguments. */
+const NodeWebSocket = WebSocket as unknown as new (
+  url: string,
+  init: { headers: Record<string, string> },
+) => WebSocket;
+
+export class TaskDriver {
+  readonly daemon: DaemonId;
+  readonly #client: ProtocolClient;
+
+  private constructor(client: ProtocolClient, daemon: DaemonId) {
+    this.#client = client;
+    this.daemon = daemon;
+  }
+
+  /** Enrolls a daemon and connects. The owner must exist. */
+  static async connect(coordinator: Coordinator): Promise<TaskDriver> {
+    const api = `${coordinator.url}/api/v1`;
+    const { token } = await post<{ token: string }>(`${api}/login`, {
+      username: "owner",
+      password: PASSWORD,
+    });
+    const join = await post<{ token: string }>(
+      `${api}/daemons/join-tokens`,
+      {},
+      token,
+    );
+    const enrolled = await post<{ daemon_id: DaemonId; tenant: string }>(
+      `${api}/daemon/enroll`,
+      { join_token: join.token, name: "e2e" },
+    );
+    const connect: Connect = (url, events) => {
+      const socket = new NodeWebSocket(url, {
+        headers: { authorization: `Bearer ${token}` },
+      });
+      socket.onopen = () => events.open();
+      socket.onmessage = (event) => events.message(event.data);
+      socket.onclose = (event) => events.close(event.code, event.reason);
+      return {
+        send: (text) => socket.send(text),
+        close: (code, reason) => socket.close(code, reason),
+      };
+    };
+    const client = new ProtocolClient({
+      url: `${api.replace(/^http/, "ws")}/ws`,
+      connect,
+    });
+    client.start(enrolled.tenant);
+    return new TaskDriver(client, enrolled.daemon_id);
+  }
+
+  create(repository: string, agent = "claude"): Promise<Task> {
+    return this.#client.request("task/create", {
+      daemon: this.daemon,
+      repository,
+      agent,
+    });
+  }
+
+  /** Moves a task through each state in turn and returns it after the last. */
+  async move(task: Task, ...states: TaskState[]): Promise<Task> {
+    let moved = task;
+    for (const state of states)
+      moved = await this.#client.request("task/update", {
+        task: moved.id,
+        state,
+      });
+    return moved;
+  }
+
+  close(): void {
+    this.#client.stop();
+  }
+}

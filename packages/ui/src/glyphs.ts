@@ -35,6 +35,13 @@ export interface GlyphSet {
   connected: string;
   connecting: string;
   disconnected: string;
+  /** Task states in the session sidebar that no glyph above covers. */
+  preparing: string;
+  review: string;
+  landing: string;
+  archived: string;
+  /** A task that changed since the user last opened it. */
+  unread: string;
 }
 
 export type GlyphName = keyof GlyphSet;
@@ -62,6 +69,11 @@ export const GLYPH_SETS: Readonly<Record<GlyphSetName, GlyphSet>> = {
     connected: "\u25cf", // black circle
     connecting: "\u25cc", // dotted circle
     disconnected: "\u25cb", // white circle
+    preparing: "\u25cc", // dotted circle
+    review: "\u25c9", // fisheye
+    landing: "\u2191", // upwards arrow
+    archived: "\u25a1", // white square
+    unread: "\u2022", // bullet
   },
   // Code points from the Nerd Fonts private use area, named by their
   // Nerd Fonts class.
@@ -87,6 +99,11 @@ export const GLYPH_SETS: Readonly<Record<GlyphSetName, GlyphSet>> = {
     connected: "\uf1e6", // nf-fa-plug
     connecting: "\uf021", // nf-fa-refresh
     disconnected: "\uf127", // nf-fa-chain_broken
+    preparing: "\uf013", // nf-fa-cog
+    review: "\uf06e", // nf-fa-eye
+    landing: "\uf093", // nf-fa-upload
+    archived: "\uf187", // nf-fa-archive
+    unread: "\uf111", // nf-fa-circle
   },
   ascii: {
     pending: "-",
@@ -110,6 +127,11 @@ export const GLYPH_SETS: Readonly<Record<GlyphSetName, GlyphSet>> = {
     connected: "+",
     connecting: "~",
     disconnected: "-",
+    preparing: ".",
+    review: "=",
+    landing: "^",
+    archived: "_",
+    unread: "*",
   },
 };
 

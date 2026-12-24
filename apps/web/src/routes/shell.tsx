@@ -27,6 +27,8 @@ import {
   useSession,
 } from "../connection.ts";
 import { describeApiError } from "../messages.ts";
+import { resetTasks } from "../tasks.ts";
+import { Sidebar } from "./sidebar.tsx";
 
 /** The layout around every screen that needs a session. */
 export function Shell() {
@@ -44,6 +46,7 @@ export function Shell() {
     },
     onSuccess: async () => {
       queryClient.removeQueries({ queryKey: sessionKey });
+      resetTasks();
       await navigate({ to: "/login" });
     },
     onError: () => {
@@ -119,9 +122,12 @@ export function Shell() {
       )}
       <Problems />
       {blocked === undefined ? (
-        <main className="shell-main">
-          <Outlet />
-        </main>
+        <div className="shell-body">
+          <Sidebar />
+          <main className="shell-main">
+            <Outlet />
+          </main>
+        </div>
       ) : (
         <main className="shell-main">
           <p role="alert" className="error">

@@ -5,6 +5,7 @@
 // | `/setup` | First-run setup, only while no owner exists |
 // | `/login` | Login, only once the owner exists |
 // | `/` | The shell, which needs a session |
+// | `/tasks/$taskId` | One task, opened from the session sidebar |
 import { PROTOCOL_VERSION } from "@angelia/client";
 import type { QueryClient } from "@tanstack/react-query";
 import {
@@ -27,6 +28,7 @@ import { VersionMismatch } from "./messages.ts";
 import { NotFound, Root, RootError } from "./routes/root.tsx";
 import { SetupPage } from "./routes/setup.tsx";
 import { Shell, ShellError } from "./routes/shell.tsx";
+import { TaskPage } from "./routes/task.tsx";
 
 export interface RouterContext {
   queryClient: QueryClient;
@@ -124,10 +126,16 @@ const homeRoute = createRoute({
   component: Home,
 });
 
+const taskRoute = createRoute({
+  getParentRoute: () => shellRoute,
+  path: "tasks/$taskId",
+  component: TaskPage,
+});
+
 const routeTree = rootRoute.addChildren([
   setupRoute,
   loginRoute,
-  shellRoute.addChildren([homeRoute]),
+  shellRoute.addChildren([homeRoute, taskRoute]),
 ]);
 
 export const router = createRouter({

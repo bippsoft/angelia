@@ -1,0 +1,67 @@
+# cargo-deny configuration of the desktop workspace under ADR 0053. It keeps
+# the allow list, the `ring` ban and the source rules of the root `deny.toml`,
+# and it names the exceptions and skips the Tauri graph needs, which ADR 0002
+# admits for this workspace alone.
+
+[graph]
+# The systems of `flake.nix`. Add a target here once the app is built for it.
+targets = [
+  "x86_64-unknown-linux-gnu",
+  "aarch64-unknown-linux-gnu",
+  "aarch64-apple-darwin",
+]
+
+[licenses]
+allow = [
+  "0BSD",
+  "Apache-2.0",
+  "Apache-2.0 WITH LLVM-exception",
+  "BSD-2-Clause",
+  "BSD-3-Clause",
+  "BlueOak-1.0.0",
+  "ISC",
+  "MIT",
+  "Unicode-3.0",
+  "Zlib",
+]
+confidence-threshold = 0.93
+unused-allowed-license = "allow"
+exceptions = [
+  # MPL-2.0 applies per file, and each crate ships unmodified, under ADR 0002.
+  # `tauri` reads the user's directories through `dirs`, whose `dirs-sys`
+  # needs this one at run time.
+  { crate = "option-ext", allow = ["MPL-2.0"] },
+  # The `build-2` feature of `tauri-utils` parses the HTML of the web build
+  # through `dom_query` in `tauri-build` and `tauri-codegen`, so these four
+  # run at build time and never reach the binary.
+  { crate = "cssparser", allow = ["MPL-2.0"] },
+  { crate = "cssparser-macros", allow = ["MPL-2.0"] },
+  { crate = "dtoa-short", allow = ["MPL-2.0"] },
+  { crate = "selectors", allow = ["MPL-2.0"] },
+]
+
+[bans]
+multiple-versions = "deny"
+wildcards = "deny"
+# Every rustls client uses aws-lc-rs under ADR 0034.
+deny = [
+  { crate = "ring", reason = "ADR 0034 makes aws-lc-rs the one rustls crypto provider" },
+]
+# Each entry names the older version a Tauri crate still requires, so the
+# newer one stays unique. Drop an entry once the crate named has moved.
+skip = [
+  { crate = "base64:^0.21", reason = "swift-rs 1.0.9, which tauri uses on macOS, requires base64 0.21" },
+  { crate = "getrandom:^0.3", reason = "tauri 2.13 requires getrandom 0.3, while uuid under tauri-utils uses 0.4" },
+  { crate = "miniz_oxide:^0.8", reason = "png 0.18, which tauri uses to decode icons, requires miniz_oxide 0.8" },
+  { crate = "syn:^2", reason = "derive_more-impl under selectors and other proc macros have not moved to syn 3" },
+  { crate = "system-deps:^7", reason = "soup3-sys 0.9, which wry uses on Linux, requires system-deps 7" },
+]
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+
+[advisories]
+# The advisory database needs network access, so this check runs outside the
+# Nix sandbox with `cargo deny check advisories`.
+yanked = "deny"

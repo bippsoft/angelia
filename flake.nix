@@ -61,6 +61,7 @@
         ./nix/user-modules.nix
         ./nix/postgres.nix
         ./nix/playwright.nix
+        ./nix/desktop.nix
       ];
 
       systems = [

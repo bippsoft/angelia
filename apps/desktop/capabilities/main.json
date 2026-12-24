@@ -1,0 +1,7 @@
+{
+  "identifier": "main",
+  "description": "The commands the bundled web build may call from the main window.",
+  "local": true,
+  "windows": ["main"],
+  "permissions": []
+}

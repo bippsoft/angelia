@@ -2,6 +2,7 @@
 
 - Status: Accepted
 - Date: 2026-12-19
+- Amended: 2026-12-23, the desktop app as a second Cargo workspace under ADR 0053
 
 ## Context
 
@@ -12,7 +13,7 @@ The wire protocol changes in lockstep across all three programs and the clients.
 Everything lives in one repository with this layout.
 
 - `crates/` holds one Cargo workspace. Crates are named `angelia-*`, and shared dependency versions are declared once in `[workspace.dependencies]`.
-- `apps/` holds `web`, `desktop` (the Tauri shell around `web`) and later `mobile`.
+- `apps/` holds `web`, `desktop` (the Tauri shell around `web`) and later `mobile`. `apps/desktop` is a second Cargo workspace with its own `Cargo.lock` and `deny.toml`, which the root workspace excludes, so the Tauri graph stays apart from the programs in `crates/`, as [ADR 0053](0053-desktop-app.md) records.
 - `packages/` holds `ui` and `protocol`, which is the generated TypeScript form of the protocol types. JavaScript uses a pnpm workspace, with no Turborepo until build times call for it.
 - `nix/` holds the modules and packages. The flake uses `flake-parts`, builds Rust with `crane`, formats with `treefmt-nix` and runs hooks through `git-hooks.nix`. Its devShell is the environment for working on this repository, and `.envrc` contains `use flake`.
 - An `xtask` crate regenerates the TypeScript types and JSON Schema, and CI fails when the committed output differs.

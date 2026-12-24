@@ -2,6 +2,7 @@
 
 - Status: Accepted
 - Date: 2026-12-19
+- Amended: 2026-12-23, the desktop app embeds the web build under ADR 0053
 
 ## Context
 
@@ -15,7 +16,7 @@ The diff library is chosen in a spike issue that compares `@git-diff-view/react`
 
 Keyboard shortcuts come from a central command registry. Every user action is registered as a command with an identifier, and the shortcut map, the command palette and the help screen all read from that registry. An action that is not in the registry cannot be bound, so the shortcut requirement is enforced in code.
 
-Shared components live in `packages/ui`, and the applications live in `apps/web`, `apps/desktop` and later `apps/mobile`, as set out in [ADR 0004](0004-monorepo-layout.md).
+Shared components live in `packages/ui`, and the applications live in `apps/web`, `apps/desktop` and later `apps/mobile`, as set out in [ADR 0004](0004-monorepo-layout.md). `apps/desktop` holds no React code. It is a Tauri crate in its own Cargo workspace that embeds the build of `apps/web`, under [ADR 0053](0053-desktop-app.md).
 
 ## Consequences
 

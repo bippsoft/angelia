@@ -40,6 +40,15 @@ build: install
 fmt:
     treefmt ../apps ../packages
 
+# Check the desktop workspace with cargo-deny, as the `desktop-deny` flake check does.
+desktop-deny:
+    cd desktop && cargo deny check licenses bans sources
+
+# Run the desktop app on a fresh web build. On Linux this needs the
+# libraries of `nix develop .#desktop`.
+desktop: build
+    cd desktop && cargo run
+
 # Start the Vite dev server for the web client.
 dev: install
     pnpm --dir web run dev

@@ -120,3 +120,7 @@ jobs:
         run: echo "::notice::CACHIX_CACHE is not set, so this run uses no binary cache."
 
       - run: nix develop -c cargo deny check advisories
+
+      # The desktop app is its own Cargo workspace under ADR 0053.
+      - run: nix develop -c cargo deny check advisories
+        working-directory: apps/desktop

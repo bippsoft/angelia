@@ -1,0 +1,28 @@
+{
+  "productName": "Angelia",
+  "mainBinaryName": "angelia-desktop",
+  "version": "0.0.0",
+  "identifier": "io.github.bippsoft.angelia",
+  "build": {
+    "frontendDist": "../web/dist"
+  },
+  "app": {
+    "windows": [
+      {
+        "label": "main",
+        "title": "Angelia",
+        "width": 1200,
+        "height": 800
+      }
+    ],
+    "security": {
+      "csp": "default-src 'self'; connect-src ipc: http://ipc.localhost; base-uri 'none'; form-action 'self'; object-src 'none'"
+    }
+  },
+  "bundle": {
+    "active": true,
+    "category": "DeveloperTool",
+    "icon": ["icons/icon.png"],
+    "license": "Apache-2.0"
+  }
+}

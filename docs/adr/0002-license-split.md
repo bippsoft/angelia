@@ -4,6 +4,7 @@
 - Date: 2026-12-19
 - Amended: 2026-12-23, `webpki-root-certs` exception added under ADR 0034
 - Amended: 2026-12-23, `isbot` exception added under ADR 0046
+- Amended: 2026-12-23, five MPL-2.0 exceptions for the desktop app added under ADR 0053
 
 ## Context
 
@@ -23,6 +24,8 @@ Build-time dependencies that never ship in a published artifact may carry MPL-2.
 `isbot` may carry the Unlicense through the same kind of named exception. `@tanstack/react-router` depends on it, and only the router's server-side rendering entry imports it, so the web bundle never holds it, as [ADR 0046](0046-web-shell-protocol-client-and-browser-tests.md) records.
 
 `webpki-root-certs` may carry CDLA-Permissive-2.0 through the same kind of named exception. It is Mozilla's root certificate list as data, and `rustls-platform-verifier` builds it only for `wasm32`, which no Angelia program targets, as [ADR 0034](0034-rustls-crypto-provider.md) records.
+
+The desktop app may carry five MPL-2.0 crates through named exceptions in `apps/desktop/deny.toml`, which [ADR 0053](0053-desktop-app.md) makes the deny configuration of its own Cargo workspace. `option-ext` ships in the binary, since `tauri` reads the user's directories through `dirs` and `dirs-sys`, which needs it. `cssparser`, `cssparser-macros`, `dtoa-short` and `selectors` run only at build time, when `tauri-build` and `tauri-codegen` parse the HTML of the web build. Each crate ships unmodified, and MPL-2.0 applies per file, so it covers the files of those crates and sets no terms for the rest of the app. The exceptions hold for the desktop workspace alone, and the root `deny.toml` does not name them.
 
 ## Consequences
 

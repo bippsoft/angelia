@@ -2,8 +2,14 @@
 // capabilities in `capabilities/`, so the webview reaches only those named
 // there, under ADR 0053.
 fn main() {
-    tauri_build::try_build(
-        tauri_build::Attributes::new().app_manifest(tauri_build::AppManifest::new().commands(&[])),
-    )
+    tauri_build::try_build(tauri_build::Attributes::new().app_manifest(
+        tauri_build::AppManifest::new().commands(&[
+            "coordinator_request",
+            "coordinator_connect",
+            "coordinator_send",
+            "coordinator_close",
+            "notify",
+        ]),
+    ))
     .expect("the Tauri build script failed");
 }

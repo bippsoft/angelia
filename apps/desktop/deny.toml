@@ -55,6 +55,11 @@ skip = [
   { crate = "miniz_oxide:^0.8", reason = "png 0.18, which tauri uses to decode icons, requires miniz_oxide 0.8" },
   { crate = "syn:^2", reason = "derive_more-impl under selectors and other proc macros have not moved to syn 3" },
   { crate = "system-deps:^7", reason = "soup3-sys 0.9, which wry uses on Linux, requires system-deps 7" },
+  # The next four enter with the notification plugin.
+  { crate = "indexmap:^1", reason = "schemars 0.8, which tauri-plugin builds plugin schemas with, requires indexmap 1" },
+  { crate = "hashbrown:^0.12", reason = "indexmap 1 under schemars 0.8 requires hashbrown 0.12" },
+  { crate = "zbus:^5", reason = "tauri-plugin-notification 2.8 uses zbus 5 on Linux, while its notify-rust 4.19 uses zbus 6" },
+  { crate = "zbus_macros:^5", reason = "zbus 5 under tauri-plugin-notification requires zbus_macros 5" },
 ]
 
 [sources]

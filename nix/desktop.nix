@@ -36,7 +36,7 @@
         buildAndTestSubdir = "apps/desktop";
         # One vendored derivation for the whole `Cargo.lock`. Set this to
         # `lib.fakeHash` and build once to read the new hash after the lockfile changes.
-        cargoHash = "sha256-AWUBYrsOmjs/OEOLWWeXfxfRj61herEGXGw9z2wM7bw=";
+        cargoHash = "sha256-tF80/aTiFLqL/RKWNZUVA/ffKRNSYMkD0tYoRA3IyOU=";
 
         nativeBuildInputs = [
           pkgs.cargo-tauri.hook
@@ -55,6 +55,9 @@
           mkdir -p apps/web
           cp -r ${config.packages.web} apps/web/dist
           chmod -R u+w apps/web/dist
+          # The cargo setup hook asks `aws-lc-sys` for a system AWS-LC. The
+          # crate compiles its own, as the server workspace does under ADR 0034.
+          unset AWS_LC_SYS_USE_SYSTEM
         '';
 
         # The hook installs only the `.app` on macOS, so `nix run` needs a link.

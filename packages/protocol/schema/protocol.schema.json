@@ -942,6 +942,79 @@
       ],
       "type": "object"
     },
+    "Repository": {
+      "description": "A repository registered on a daemon.",
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/RepositoryId",
+          "description": "The daemon's id for the repository. Registering the same path again\nkeeps it."
+        },
+        "path": {
+          "description": "The absolute path of the repository root on the daemon host, with\nsymbolic links resolved.",
+          "type": "string"
+        },
+        "vcs": {
+          "$ref": "#/$defs/Vcs",
+          "description": "The version control the daemon detected at registration."
+        }
+      },
+      "required": [
+        "id",
+        "path",
+        "vcs"
+      ],
+      "type": "object"
+    },
+    "RepositoryId": {
+      "description": "A repository registered on one daemon, which that daemon names.",
+      "type": "string"
+    },
+    "RepositoryListParams": {
+      "description": "The params of `repository/list`.",
+      "type": "object"
+    },
+    "RepositoryListResult": {
+      "description": "The result of `repository/list`.",
+      "properties": {
+        "repositories": {
+          "description": "Every repository registered on the daemon, in the order registered.",
+          "items": {
+            "$ref": "#/$defs/Repository"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "repositories"
+      ],
+      "type": "object"
+    },
+    "RepositoryRefusedData": {
+      "description": "The `data` of a [`REPOSITORY_REFUSED`](crate::error_code::REPOSITORY_REFUSED)\nerror.",
+      "properties": {
+        "command": {
+          "description": "A shell command that fixes the refusal, such as the one that enables\ncolocation in a jj repository.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "RepositoryRegisterParams": {
+      "description": "The params of `repository/register`.",
+      "properties": {
+        "path": {
+          "description": "The absolute path of the repository root on the daemon host.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "path"
+      ],
+      "type": "object"
+    },
     "Request": {
       "additionalProperties": false,
       "description": "A call that expects a response.",
@@ -1574,6 +1647,21 @@
         "output_tokens"
       ],
       "type": "object"
+    },
+    "Vcs": {
+      "description": "The version control a registered repository uses.",
+      "oneOf": [
+        {
+          "const": "jj",
+          "description": "A jj repository colocated with git, so `git` works in it as well.\nThe daemon refuses a jj repository that is not colocated.",
+          "type": "string"
+        },
+        {
+          "const": "git",
+          "description": "A git repository without jj.",
+          "type": "string"
+        }
+      ]
     }
   },
   "$ref": "#/$defs/Envelope",

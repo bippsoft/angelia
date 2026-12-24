@@ -465,6 +465,52 @@ export interface Question {
   text: string;
 }
 
+/** A repository registered on a daemon. */
+export interface Repository {
+  /**
+   * The daemon's id for the repository. Registering the same path again
+   * keeps it.
+   */
+  id: RepositoryId;
+  /**
+   * The absolute path of the repository root on the daemon host, with
+   * symbolic links resolved.
+   */
+  path: string;
+  /** The version control the daemon detected at registration. */
+  vcs: Vcs;
+}
+
+/** A repository registered on one daemon, which that daemon names. */
+export type RepositoryId = string;
+
+/** The params of `repository/list`. */
+export type RepositoryListParams = Record<string, unknown>;
+
+/** The result of `repository/list`. */
+export interface RepositoryListResult {
+  /** Every repository registered on the daemon, in the order registered. */
+  repositories: Repository[];
+}
+
+/**
+ * The `data` of a [`REPOSITORY_REFUSED`](crate::error_code::REPOSITORY_REFUSED)
+ * error.
+ */
+export interface RepositoryRefusedData {
+  /**
+   * A shell command that fixes the refusal, such as the one that enables
+   * colocation in a jj repository.
+   */
+  command?: string | null;
+}
+
+/** The params of `repository/register`. */
+export interface RepositoryRegisterParams {
+  /** The absolute path of the repository root on the daemon host. */
+  path: string;
+}
+
 /** A call that expects a response. */
 export interface Request {
   /** The id the response echoes. */
@@ -762,3 +808,13 @@ export interface Usage {
   /** Output tokens, including thinking. */
   output_tokens: number;
 }
+
+/** The version control a registered repository uses. */
+export type Vcs =
+  /**
+   * A jj repository colocated with git, so `git` works in it as well.
+   * The daemon refuses a jj repository that is not colocated.
+   */
+  | "jj"
+  /** A git repository without jj. */
+  | "git";

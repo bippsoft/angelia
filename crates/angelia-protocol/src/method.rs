@@ -1,4 +1,5 @@
-//! The JSON-RPC methods of a session, and the methods a client calls on the
+//! The JSON-RPC methods of a session, the methods that register
+//! repositories on a daemon, and the methods a client calls on the
 //! coordinator itself.
 //!
 //! Each method is a marker type that names the method and its params and
@@ -21,6 +22,8 @@
 //! | `approval/request` | request | daemon to client | [`ApprovalParams`] | [`ApprovalResponse`] |
 //! | `ask/request` | request | daemon to client | [`AskParams`] | [`AskResponse`] |
 //! | `account/session` | request | client to coordinator | [`AccountSessionParams`] | [`AccountSession`] |
+//! | `repository/register` | request | client to daemon | [`RepositoryRegisterParams`] | [`Repository`] |
+//! | `repository/list` | request | client to daemon | [`RepositoryListParams`] | [`RepositoryListResult`] |
 
 use schemars::JsonSchema;
 use serde::de::DeserializeOwned;
@@ -28,6 +31,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::approval::{ApprovalParams, ApprovalResponse};
 use crate::ask::{AskParams, AskResponse};
+use crate::repository::{
+    Repository, RepositoryListParams, RepositoryListResult, RepositoryRegisterParams,
+};
 use crate::session::{Item, ItemId, Thread, Turn, TurnId};
 use crate::{Id, Notification, Params, Request, TenantId};
 
@@ -60,6 +66,8 @@ pub fn direction(name: &str) -> Option<Direction> {
         ApprovalRequest::NAME => ApprovalRequest::DIRECTION,
         AskRequest::NAME => AskRequest::DIRECTION,
         AccountSessionRead::NAME => AccountSessionRead::DIRECTION,
+        RepositoryRegister::NAME => RepositoryRegister::DIRECTION,
+        RepositoryList::NAME => RepositoryList::DIRECTION,
         _ => return None,
     })
 }
@@ -194,6 +202,18 @@ method! {
     AccountSessionRead = "account/session", request AccountSessionParams => AccountSession, ClientToCoordinator
 }
 
+method! {
+    /// Registers the repository at a path on the daemon host. The daemon
+    /// detects whether it uses jj or git and refuses a jj repository that is
+    /// not colocated with git.
+    RepositoryRegister = "repository/register", request RepositoryRegisterParams => Repository, ClientToDaemon
+}
+
+method! {
+    /// Lists the repositories registered on the daemon.
+    RepositoryList = "repository/list", request RepositoryListParams => RepositoryListResult, ClientToDaemon
+}
+
 /// The params of `thread/read`. The thread is `routing.thread`.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct ThreadReadParams {}
@@ -325,6 +345,8 @@ mod tests {
             ApprovalRequest::NAME,
             AskRequest::NAME,
             AccountSessionRead::NAME,
+            RepositoryRegister::NAME,
+            RepositoryList::NAME,
         ];
         assert_eq!(
             names,
@@ -340,6 +362,8 @@ mod tests {
                 "approval/request",
                 "ask/request",
                 "account/session",
+                "repository/register",
+                "repository/list",
             ]
         );
     }
@@ -383,6 +407,8 @@ mod tests {
             request::<ApprovalRequest>(),
             request::<AskRequest>(),
             request::<AccountSessionRead>(),
+            request::<RepositoryRegister>(),
+            request::<RepositoryList>(),
         ];
         for (name, _, bound) in bound {
             assert_eq!(direction(name), Some(bound), "{name}");
@@ -456,6 +482,17 @@ mod tests {
         assert_eq!(
             request_round_trip::<AccountSessionRead>(&AccountSessionParams {}),
             AccountSessionParams {}
+        );
+        let register = RepositoryRegisterParams {
+            path: "/srv/app".into(),
+        };
+        assert_eq!(
+            request_round_trip::<RepositoryRegister>(&register),
+            register
+        );
+        assert_eq!(
+            request_round_trip::<RepositoryList>(&RepositoryListParams {}),
+            RepositoryListParams {}
         );
 
         let started = TurnNotification {
@@ -555,6 +592,10 @@ mod tests {
         generator.subschema_for::<AskResponse>();
         generator.subschema_for::<AccountSessionParams>();
         generator.subschema_for::<AccountSession>();
+        generator.subschema_for::<RepositoryRegisterParams>();
+        generator.subschema_for::<Repository>();
+        generator.subschema_for::<RepositoryListParams>();
+        generator.subschema_for::<RepositoryListResult>();
         let expected = [
             "AccountSession = {display_name?, expires_at, tenant, user_id, username}",
             "AccountSessionParams = object",
@@ -581,6 +622,11 @@ mod tests {
             "ItemNotification = {item, turn}",
             "ItemStatus = pending | in_progress | completed | failed",
             "Question = {choices?, free_text?, header?, id, multiple?, recommended?, text}",
+            "Repository = {id, path, vcs}",
+            "RepositoryId = string",
+            "RepositoryListParams = object",
+            "RepositoryListResult = {repositories}",
+            "RepositoryRegisterParams = {path}",
             "RuleId = string",
             "RuleTarget = call {input, tool} | file {path, tool} | directory {path, tool}",
             "TenantId = string",
@@ -600,6 +646,7 @@ mod tests {
             "TurnStartResult = {turn}",
             "TurnStatus = in_progress | completed | interrupted | failed",
             "Usage = {cached_input_tokens?, context_tokens?, context_window?, cost_usd?, input_tokens, output_tokens}",
+            "Vcs = jj | git",
         ];
         assert_eq!(shape(generator.definitions()), expected);
     }

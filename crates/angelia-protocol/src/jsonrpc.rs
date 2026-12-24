@@ -42,6 +42,10 @@ pub mod error_code {
     /// is not connected to the replica the client reached, or it
     /// disconnected before it answered.
     pub const DAEMON_UNAVAILABLE: i64 = -32001;
+    /// The daemon refused to register a repository, such as a jj repository
+    /// that is not colocated with git. The `data` member is a
+    /// [`RepositoryRefusedData`](crate::repository::RepositoryRefusedData).
+    pub const REPOSITORY_REFUSED: i64 = -32002;
 }
 
 /// The `"jsonrpc": "2.0"` member every frame carries.

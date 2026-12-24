@@ -14,9 +14,13 @@ use angelia_protocol::ask::{Answer, AskParams, AskResponse, Choice, Question};
 use angelia_protocol::method::{
     AccountSession, AccountSessionParams, AccountSessionRead, ApprovalRequest, AskRequest,
     Direction, ItemDelta, ItemDeltaParams, ItemNotification, ItemStarted, ItemUpdated,
-    NotificationMethod, RequestMethod, ThreadRead, ThreadReadParams, TurnCompleted, TurnInterrupt,
-    TurnInterruptParams, TurnNotification, TurnStart, TurnStartParams, TurnStartResult,
-    TurnStarted,
+    NotificationMethod, RepositoryList, RepositoryRegister, RequestMethod, ThreadRead,
+    ThreadReadParams, TurnCompleted, TurnInterrupt, TurnInterruptParams, TurnNotification,
+    TurnStart, TurnStartParams, TurnStartResult, TurnStarted,
+};
+use angelia_protocol::repository::{
+    Repository, RepositoryId, RepositoryListParams, RepositoryListResult, RepositoryRefusedData,
+    RepositoryRegisterParams, Vcs,
 };
 use angelia_protocol::session::{
     Approval, AskForm, Diff, FileChange, FileChangeKind, Item, ItemContent, ItemId, ItemStatus,
@@ -145,6 +149,8 @@ fn methods(generator: &mut SchemaGenerator) -> Vec<Method> {
         request::<ApprovalRequest>(generator),
         request::<AskRequest>(generator),
         request::<AccountSessionRead>(generator),
+        request::<RepositoryRegister>(generator),
+        request::<RepositoryList>(generator),
     ]
 }
 
@@ -179,6 +185,9 @@ fn definitions(generator: &mut SchemaGenerator) -> Result<(), String> {
         Direction,
         ThreadReadParams, TurnStartParams, TurnStartResult, TurnInterruptParams, TurnNotification,
         ItemNotification, ItemDeltaParams, AccountSessionParams, AccountSession,
+        // Repositories on a daemon.
+        Repository, RepositoryId, Vcs, RepositoryRegisterParams, RepositoryListParams,
+        RepositoryListResult, RepositoryRefusedData,
     );
     Ok(())
 }
@@ -277,7 +286,7 @@ fn method_table(methods: &[Method]) -> Value {
         .collect();
     json!({
         "$comment": GENERATED,
-        "description": "The JSON-RPC methods of a session. Each name is also `routing.kind` of its envelope.",
+        "description": "The JSON-RPC methods of a session and of the repositories on a daemon. Each name is also `routing.kind` of its envelope.",
         "methods": methods,
     })
 }

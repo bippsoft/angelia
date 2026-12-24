@@ -9,6 +9,10 @@ import type {
   AskResponse,
   ItemDeltaParams,
   ItemNotification,
+  Repository,
+  RepositoryListParams,
+  RepositoryListResult,
+  RepositoryRegisterParams,
   Thread,
   ThreadReadParams,
   TurnInterruptParams,
@@ -48,6 +52,16 @@ export interface RequestMethods {
     direction: "client_to_coordinator";
     params: AccountSessionParams;
     result: AccountSession;
+  };
+  "repository/register": {
+    direction: "client_to_daemon";
+    params: RepositoryRegisterParams;
+    result: Repository;
+  };
+  "repository/list": {
+    direction: "client_to_daemon";
+    params: RepositoryListParams;
+    result: RepositoryListResult;
   };
 }
 
@@ -92,6 +106,8 @@ export const requestMethods = [
   "approval/request",
   "ask/request",
   "account/session",
+  "repository/register",
+  "repository/list",
 ] as const satisfies readonly RequestMethod[];
 
 /** Every notification method, in the order of `method.rs`. */
@@ -108,6 +124,8 @@ export const clientToDaemonMethods = [
   "thread/read",
   "turn/start",
   "turn/interrupt",
+  "repository/register",
+  "repository/list",
 ] as const satisfies readonly Method[];
 
 /** Every method whose request or notification the daemon sends, in the order of `method.rs`. */

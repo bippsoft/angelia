@@ -11,6 +11,8 @@ export const errorCode = {
   unsupportedVersion: -32000,
   /** The coordinator cannot reach the daemon a request names. */
   daemonUnavailable: -32001,
+  /** The daemon refused to register a repository, such as a jj repository that is not colocated. */
+  repositoryRefused: -32002,
 } as const;
 
 /**

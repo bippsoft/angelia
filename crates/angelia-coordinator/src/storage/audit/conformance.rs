@@ -6,11 +6,12 @@
 //! [`RawStatement`], which lets a case check that the database itself
 //! rejects changes to audit rows.
 
+use std::net::{IpAddr, Ipv4Addr};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use angelia_protocol::ThreadId;
 use angelia_protocol::approval::RuleId;
 use angelia_protocol::session::ItemId;
+use angelia_protocol::{TenantId, ThreadId};
 
 use super::{AuditAction, AuditActor, AuditEvent, AuditLog as _, AuditSubject};
 use crate::storage::conformance::Fixture;
@@ -43,6 +44,7 @@ macro_rules! audit_tests {
                 empty_ids_are_rejected,
                 daemon_events_name_their_daemon,
                 daemon_actor_and_subject_name_one_known_daemon,
+                client_addresses_are_stored_and_a_client_actor_needs_one,
                 database_rejects_update_and_delete_of_audit_rows,
             );
             $crate::storage::audit::conformance::audit_tests!(
@@ -179,6 +181,7 @@ pub async fn every_action_and_subject_kind_is_stored(storage: &dyn Storage) {
         },
         AuditActor::Coordinator,
         AuditActor::Daemon(daemon),
+        AuditActor::Client,
     ];
     let subjects = [
         approval("thread-1", "item-1"),
@@ -186,18 +189,17 @@ pub async fn every_action_and_subject_kind_is_stored(storage: &dyn Storage) {
         task("task-1"),
         AuditSubject::Daemon(daemon),
         AuditSubject::JoinToken(join),
+        AuditSubject::Tenant(TenantId::from("default")),
+        AuditSubject::Passkey(vec![0xfb, 0xff, 0x00]),
     ];
 
+    let client = IpAddr::V4(Ipv4Addr::new(192, 0, 2, 1));
     let mut appended = Vec::new();
     for action in AuditAction::ALL {
         for actor in &actors {
             for subject in &subjects {
-                appended.push(
-                    storage
-                        .append_audit_event(actor, action, subject)
-                        .await
-                        .unwrap(),
-                );
+                let event = storage.append_client_audit_event(actor, action, subject, client);
+                appended.push(event.await.unwrap());
             }
         }
     }
@@ -502,6 +504,77 @@ pub async fn daemon_actor_and_subject_name_one_known_daemon(storage: &dyn Storag
         );
     }
     assert_eq!(all_events(storage).await, before);
+}
+
+pub async fn client_addresses_are_stored_and_a_client_actor_needs_one(storage: &dyn Storage) {
+    let owner = user(storage, "owner").await;
+    let tenant = AuditSubject::Tenant(TenantId::from("default"));
+    let error = storage
+        .append_audit_event(
+            &AuditActor::Client,
+            AuditAction::PasswordLoginFailed,
+            &tenant,
+        )
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(&error, StorageError::Query(query)
+            if query.as_database_error().is_some_and(|db| db.is_check_violation())),
+        "{error}"
+    );
+
+    // A mapped IPv4 address is stored as the IPv4 address it maps.
+    let mapped: IpAddr = "::ffff:198.51.100.7".parse().unwrap();
+    let v6: IpAddr = "2001:db8::1".parse().unwrap();
+    let failed = storage
+        .append_client_audit_event(
+            &AuditActor::Client,
+            AuditAction::PasskeyLoginFailed,
+            &tenant,
+            mapped,
+        )
+        .await
+        .unwrap();
+    let passkey = AuditSubject::Passkey(vec![0x01; 1023]);
+    let registered = storage
+        .append_client_audit_event(
+            &AuditActor::User(owner),
+            AuditAction::PasskeyRegistered,
+            &passkey,
+            v6,
+        )
+        .await
+        .unwrap();
+    let landed = storage
+        .append_audit_event(&AuditActor::User(owner), AuditAction::Landed, &task("t"))
+        .await
+        .unwrap();
+    assert_eq!(
+        failed.client,
+        Some(IpAddr::V4(Ipv4Addr::new(198, 51, 100, 7)))
+    );
+    assert_eq!(registered.client, Some(v6));
+    assert_eq!(landed.client, None);
+
+    assert_eq!(
+        all_events(storage).await,
+        vec![failed.clone(), registered.clone(), landed]
+    );
+    assert_eq!(
+        storage
+            .audit_events_by_actor(&AuditActor::Client)
+            .await
+            .unwrap(),
+        vec![failed.clone()]
+    );
+    assert_eq!(
+        storage.audit_events_for_subject(&tenant).await.unwrap(),
+        vec![failed]
+    );
+    assert_eq!(
+        storage.audit_events_for_subject(&passkey).await.unwrap(),
+        vec![registered]
+    );
 }
 
 pub async fn database_rejects_update_and_delete_of_audit_rows(

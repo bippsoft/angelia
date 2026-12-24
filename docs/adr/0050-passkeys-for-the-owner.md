@@ -2,6 +2,7 @@
 
 - Status: Accepted
 - Date: 2026-12-23
+- Amended: 2026-12-24, login and credential events in the audit log of ADR 0038
 
 ## Context
 
@@ -57,6 +58,24 @@ The options and responses use the JSON forms of the recommendation, with binary 
 
 **Login limits.** A passkey login drains the same two token buckets as a password login. The options request is refused with 429 while either bucket is empty, and it takes a token from a third bucket per client address, through `LoginLimits::options`. That bucket holds 10 tokens and gains one every 6 seconds, and no request gives its token back, since each one stores a challenge. One address then stores at most 60 login challenges in the five minutes a challenge lives, so filling the 1024 takes at least 18 addresses. A login asks for options once, and a cancelled and retried prompt asks again, so the burst leaves room for a person retrying. The options buckets are tracked for at most 4096 addresses, as the login buckets are. The finishing request takes a token from both buckets before it reads the challenge, through `LoginLimits::begin_passkey`, and gives them back when the login succeeds. It takes no password check slot, since a signature check costs microseconds and holds no memory to speak of. Any refusal answers 401 `invalid_passkey` with one message, and the log line names the reason.
 
+**Audit.** Password logins, passkey logins, failed attempts of each, logouts, and passkey registration and removal append events to the audit log of [ADR 0038](0038-audit-log-schema-and-api.md), each with the client address of ADR 0043. `Accounts::login` and `Accounts::logout` write the password and logout events, and `Passkeys` writes the passkey events.
+
+| Action | Actor | Subject |
+| --- | --- | --- |
+| `password_login` | user | tenant |
+| `password_login_failed` | client | tenant |
+| `passkey_login` | user | passkey |
+| `passkey_login_failed` | client | tenant |
+| `logged_out` | user | tenant |
+| `passkey_registered` | user | passkey |
+| `passkey_removed` | user | passkey |
+
+A failed attempt names neither the user nor the credential it presented. Its actor is the `client` kind, which only the address names, and its subject is the tenant. The username of a failed password login is text the client chose, and a person who types the password into the username field would put it in the log, so the username stays out. An unknown credential id is text the client chose as well, up to 1023 bytes. A wrong password and an unknown username therefore give the same row, which tells the owner when and from where logins failed and not which account was tried. A refused registration, and a wrong password before a registration or removal, are logged and not audited.
+
+Only an attempt that passed the login limits writes a failure row. A request refused with 429 or 503 writes nothing, nor does a body that does not parse or a login options request, which checks no credential. Every failed attempt of either kind takes a token from the global bucket of ADR 0043, which holds 20 and gains one every 3 seconds, so failure rows grow by at most about 28,800 a day however many addresses an attacker holds. A failure row has fixed columns and no text the client chose, so its size is bounded as well. A logout writes a row only when it ends a session that was valid, and of two logouts of one session only the one that deletes it writes a row.
+
+A login appends its event after the credential is checked and before the session is issued, so a login whose session fails to store still has its event. A registration or a removal appends its event after the change and outside its statement, so a failed append answers 500 and leaves the change without its event, and the error log line names it. A logout whose append fails still closes the session's connections.
+
 **Storage.** `PasskeyStorage` in `storage::passkey` joins the supertraits of `Storage`, and `storage_tests!` expands its cases in `storage::passkey::conformance` for both backends. Migration `0005_passkeys.sql` adds `passkeys`, keyed by the credential id of 1 to 1023 bytes and referring to `users (id)`, with the COSE key as the authenticator wrote it, the counter and the times. `last_used_at` has no check against `created_at`, since two replicas can disagree on the time and a login may record an earlier time than its registration did. It also adds `passkey_challenges`, keyed by the challenge digest, whose `purpose` is `registration` with a user or `authentication` without one. `put_passkey_challenge` counts pending challenges of the new one's purpose only, and an index on `purpose` serves that count. `remove_passkey` deletes by credential id and user together. A challenge is taken with one `DELETE ... RETURNING`, so of two concurrent callers at most one receives it. Times follow ADR 0038 on both backends.
 
 **Web client.** The login screen offers "Log in with a passkey" when the status says passkeys are on. The shell's home lists the owner's passkeys and adds one after the password. Each listed passkey has a Remove button, which asks for the password before it removes the passkey. `@angelia/client` converts options and credentials to and from their JSON forms itself, since `PublicKeyCredential.toJSON()` and `parseCreationOptionsFromJSON` are missing from some webviews the desktop app of #62 may run in.
@@ -69,7 +88,7 @@ The owner can log in with a platform passkey or a security key once `webauthn.rp
 
 The WebAuthn checks are code in this repository, and a mistake in them is ours to find. A flaw in `ciborium` or `coset` reaches the coordinator through unauthenticated login requests, so their advisories matter to `cargo deny check` as rustls's do. The unit tests drive both ceremonies with a software authenticator for each algorithm, and the browser tests drive Chromium's own client and authenticator. Attestation formats, the large blob and PRF extensions, and authenticator metadata stay out until a decision needs them.
 
-The owner removes a passkey from the list after giving the password. The first slice has no way to name a passkey, and the list shows only when each was added and last used. Registering, using and removing a passkey is logged and not yet written to the audit log of ADR 0038, which records approvals, signing and daemon enrollment today.
+The owner removes a passkey from the list after giving the password. The first slice has no way to name a passkey, and the list shows only when each was added and last used. Every login, failed login and logout, and every registration and removal of a passkey, is in the audit log of ADR 0038 with its client address. An attack held at the global login limit adds about 28,800 rows a day, and the same attack already refuses the owner's logins under ADR 0043. Retention of those rows belongs to M5 under ADR 0014.
 
 A Postgres deployment can pass either cap by the number of concurrent options requests, since the count and the insert run under READ COMMITTED. The caps bound the table and are not exact.
 

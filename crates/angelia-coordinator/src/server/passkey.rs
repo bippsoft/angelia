@@ -78,7 +78,7 @@ pub(super) async fn route(
         (&Method::POST, REGISTER_OPTIONS_PATH) => {
             registration_options(server, passkeys, request, peer).await
         }
-        (&Method::POST, REGISTER_PATH) => register(server, passkeys, request).await,
+        (&Method::POST, REGISTER_PATH) => register(server, passkeys, request, peer).await,
         (&Method::POST, REMOVE_PATH) => remove(server, passkeys, request, peer).await,
         (&Method::POST, LOGIN_OPTIONS_PATH) => login_options(server, passkeys, request, peer).await,
         (&Method::POST, PASSKEY_LOGIN_PATH) => login(server, passkeys, request, peer).await,
@@ -213,7 +213,11 @@ async fn register(
     server: &Server,
     passkeys: &Passkeys,
     request: Request<Incoming>,
+    peer: SocketAddr,
 ) -> Response<Body> {
+    let client = server
+        .trusted_proxies
+        .client_address(peer.ip(), request.headers());
     let user = match http::session_user(server, &request).await {
         Ok(user) => user,
         Err(response) => return response,
@@ -222,9 +226,12 @@ async fn register(
         Ok(body) => body,
         Err(response) => return response,
     };
-    match passkeys.register(&user, &body, SystemTime::now()).await {
+    match passkeys
+        .register(&user, &body, client, SystemTime::now())
+        .await
+    {
         Ok(passkey) => {
-            tracing::info!(user = %user.id, credential = %Base64UrlUnpadded::encode_string(&passkey.credential_id), "registered a passkey");
+            tracing::info!(user = %user.id, credential = %Base64UrlUnpadded::encode_string(&passkey.credential_id), %client, %peer, "registered a passkey");
             http::json(StatusCode::CREATED, &PasskeyInfo::from(&passkey))
         }
         Err(error) => {
@@ -275,9 +282,9 @@ async fn remove(
     let Ok(credential_id) = Base64UrlUnpadded::decode_vec(&body.id) else {
         return unknown();
     };
-    match passkeys.remove(&user, &credential_id).await {
+    match passkeys.remove(&user, &credential_id, client).await {
         Ok(()) => {
-            tracing::info!(user = %user.id, credential = %body.id, "removed a passkey");
+            tracing::info!(user = %user.id, credential = %body.id, %client, %peer, "removed a passkey");
             http::empty(StatusCode::NO_CONTENT)
         }
         Err(PasskeyError::UnknownCredential) => unknown(),
@@ -325,7 +332,10 @@ async fn login(
         Ok(attempt) => attempt,
         Err(refusal) => return http::refused(refusal, client),
     };
-    let user = match passkeys.authenticate(&body, SystemTime::now()).await {
+    let user = match passkeys
+        .authenticate(&body, client, SystemTime::now())
+        .await
+    {
         Ok(user) => user,
         Err(PasskeyError::Storage(error)) => return http::internal(&error),
         Err(error) => {

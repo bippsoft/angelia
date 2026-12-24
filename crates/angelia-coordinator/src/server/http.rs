@@ -53,7 +53,7 @@ pub(super) async fn route(
         (&Method::GET, STATUS_PATH) => status(server).await,
         (&Method::POST, BOOTSTRAP_PATH) => bootstrap(server, request, peer).await,
         (&Method::POST, LOGIN_PATH) => login(server, request, peer).await,
-        (&Method::POST, LOGOUT_PATH) => logout(server, request).await,
+        (&Method::POST, LOGOUT_PATH) => logout(server, request, peer).await,
         (&Method::GET, WEBSOCKET_PATH) => ws::upgrade(server, request, permit).await,
         (_, path) if daemon::handles(path) => daemon::route(server, request, permit).await,
         (_, path) if passkey::handles(path) => passkey::route(server, request, peer).await,
@@ -129,7 +129,7 @@ async fn login(server: &Server, request: Request<Incoming>, peer: SocketAddr) ->
     };
     match server
         .accounts
-        .login(&body.username, &password, SystemTime::now())
+        .login(&body.username, &password, client, SystemTime::now())
         .await
     {
         Ok(issued) => {
@@ -206,7 +206,7 @@ async fn bootstrap(
     tracing::info!(user = %owner.id, subject = %owner.identity.subject, %client, %peer, "created the owner account");
     match server
         .accounts
-        .login(subject, &password, SystemTime::now())
+        .login(subject, &password, client, SystemTime::now())
         .await
     {
         Ok(issued) => logged_in(server, &issued),
@@ -216,24 +216,28 @@ async fn bootstrap(
 
 /// `POST /api/v1/logout`, which ends the presented session and closes its
 /// open connections.
-async fn logout(server: &Server, request: Request<Incoming>) -> Response<Body> {
+async fn logout(server: &Server, request: Request<Incoming>, peer: SocketAddr) -> Response<Body> {
+    let client = server
+        .trusted_proxies
+        .client_address(peer.ip(), request.headers());
     let Some(presented) = credential(request.headers()) else {
         return unauthorized();
     };
     if presented.from_cookie && !same_origin(request.headers()) {
         return cross_origin();
     }
-    match server
+    let token = presented.token.expose_secret();
+    let ended = server
         .accounts
-        .logout(presented.token.expose_secret())
-        .await
-    {
-        Ok(true) => {
-            let _ = server
-                .revoked
-                .send(TokenHash::of(presented.token.expose_secret()));
-            tracing::info!("logged out");
-        }
+        .logout(token, client, SystemTime::now())
+        .await;
+    // A logout that failed may have deleted the session before its audit
+    // event, so its connections close in that case too.
+    if !matches!(ended, Ok(false)) {
+        let _ = server.revoked.send(TokenHash::of(token));
+    }
+    match ended {
+        Ok(true) => tracing::info!(%client, %peer, "logged out"),
         Ok(false) => {}
         Err(other) => return internal(&other),
     }

@@ -2,7 +2,7 @@
 //! through the server in process, over plain HTTP with an HTTP/1.1 client
 //! written out here and tokio-tungstenite.
 
-use std::net::SocketAddr;
+use std::net::{Ipv4Addr, SocketAddr};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
@@ -101,7 +101,10 @@ async fn start() -> Running {
         .bootstrap_owner(&token, "owner", None, &password, now)
         .await
         .unwrap();
-    let session = accounts().login("owner", &password, now).await.unwrap();
+    let session = accounts()
+        .login("owner", &password, Ipv4Addr::LOCALHOST.into(), now)
+        .await
+        .unwrap();
 
     Running::serve(
         storage,

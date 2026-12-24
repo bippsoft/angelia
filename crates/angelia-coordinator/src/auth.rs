@@ -7,7 +7,12 @@
 //! and every backend judges expiry by the coordinator's clock. Times are
 //! rounded to the whole microseconds of ADR 0038 before an expiry is derived,
 //! so an expiry returned here equals the one storage reads back.
+//!
+//! A login, a failed login and a logout each append an audit event under
+//! ADR 0038 with the client address the caller resolved. A failed login
+//! names neither the user nor the username it presented.
 
+use std::net::IpAddr;
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, SystemTime};
 
@@ -18,8 +23,10 @@ use secrecy::{ExposeSecret as _, SecretString};
 
 use crate::secret::{Resolved, SecretOrigin};
 use crate::storage::{
-    BootstrapOutcome, BootstrapToken, Identity, Storage, StorageError, TokenHash, User, stored_time,
+    AuditAction, AuditActor, AuditSubject, BootstrapOutcome, BootstrapToken, Identity, Storage,
+    StorageError, TokenHash, User, stored_time,
 };
+use crate::tenant;
 
 /// How long a bootstrap token stays valid after the start that issued it.
 pub const BOOTSTRAP_TOKEN_LIFETIME: Duration = Duration::from_secs(60 * 60);
@@ -270,14 +277,51 @@ impl Accounts {
 
     /// Verifies the password of the local user `subject` and issues a session
     /// valid for [`SESSION_LIFETIME`]. Sessions that have expired are deleted.
+    ///
+    /// The outcome is audited as a request from `client`. The caller takes
+    /// the login limits of ADR 0043 first, so they bound the events of
+    /// failed logins.
     pub async fn login(
         &self,
         subject: &str,
         password: &SecretString,
+        client: IpAddr,
         now: SystemTime,
     ) -> Result<IssuedSession, AuthError> {
-        let user = self.check_password(subject, password).await?;
+        let user = match self.check_password(subject, password).await {
+            Ok(user) => user,
+            Err(AuthError::InvalidCredentials) => {
+                self.audit(
+                    &AuditActor::Client,
+                    AuditAction::PasswordLoginFailed,
+                    client,
+                )
+                .await?;
+                return Err(AuthError::InvalidCredentials);
+            }
+            Err(other) => return Err(other),
+        };
+        self.audit(
+            &AuditActor::User(user.id),
+            AuditAction::PasswordLogin,
+            client,
+        )
+        .await?;
         self.issue_session(user, now).await
+    }
+
+    /// Appends an event whose subject is the tenant, for a request from `client`.
+    async fn audit(
+        &self,
+        actor: &AuditActor,
+        action: AuditAction,
+        client: IpAddr,
+    ) -> Result<(), StorageError> {
+        let subject = AuditSubject::Tenant(tenant::single_tenant());
+        self.storage
+            .append_client_audit_event(actor, action, &subject, client)
+            .await?;
+        Ok(())
     }
 
     /// The local user `subject` when `password` is theirs. A wrong password
@@ -352,12 +396,27 @@ impl Accounts {
         }))
     }
 
-    /// Ends a session and returns whether it existed.
-    pub async fn logout(&self, token: &str) -> Result<bool, AuthError> {
+    /// Ends a session and returns whether it existed. Ending a session that
+    /// was valid at `now` is audited as a request from `client`, and the
+    /// event names the session's user.
+    pub async fn logout(
+        &self,
+        token: &str,
+        client: IpAddr,
+        now: SystemTime,
+    ) -> Result<bool, AuthError> {
         if !is_session_token(token) {
             return Ok(false);
         }
-        Ok(self.storage.delete_session(&TokenHash::of(token)).await?)
+        let hash = TokenHash::of(token);
+        let valid = self.storage.session(&hash, now).await?;
+        // Of two logouts of one session, only the one that deletes it audits.
+        let ended = self.storage.delete_session(&hash).await?;
+        if let (true, Some(session)) = (ended, valid) {
+            let actor = AuditActor::User(session.user.id);
+            self.audit(&actor, AuditAction::LoggedOut, client).await?;
+        }
+        Ok(ended)
     }
 
     /// Hashes a password off the async threads, since Argon2id runs for
@@ -450,6 +509,8 @@ mod tests {
     }
 
     const PASSWORD: &str = "correct horse battery staple";
+    /// The client address the tests log in from.
+    const CLIENT: IpAddr = IpAddr::V4(std::net::Ipv4Addr::new(192, 0, 2, 1));
     /// A fixed start time in whole seconds.
     fn t0() -> SystemTime {
         std::time::UNIX_EPOCH + Duration::from_secs(1_800_000_000)
@@ -698,7 +759,7 @@ mod tests {
             .unwrap();
         harness
             .accounts
-            .login("owner", &secret(&fifteen), t0())
+            .login("owner", &secret(&fifteen), CLIENT, t0())
             .await
             .unwrap();
     }
@@ -710,7 +771,7 @@ mod tests {
 
         let issued = harness
             .accounts
-            .login("owner", &secret(PASSWORD), t0())
+            .login("owner", &secret(PASSWORD), CLIENT, t0())
             .await
             .unwrap();
         let token = issued.token.expose_secret();
@@ -754,7 +815,7 @@ mod tests {
 
         let issued = harness
             .accounts
-            .login("owner", &secret(PASSWORD), now)
+            .login("owner", &secret(PASSWORD), CLIENT, now)
             .await
             .unwrap();
         assert_eq!(
@@ -782,11 +843,62 @@ mod tests {
         ] {
             let error = harness
                 .accounts
-                .login(subject, &secret(password), t0())
+                .login(subject, &secret(password), CLIENT, t0())
                 .await
                 .unwrap_err();
             assert!(matches!(error, AuthError::InvalidCredentials), "{error}");
             assert_eq!(error.to_string(), "the username or password is wrong");
+        }
+    }
+
+    #[tokio::test]
+    async fn logins_failed_logins_and_logouts_are_audited() {
+        use AuditAction::{LoggedOut, PasswordLogin, PasswordLoginFailed};
+        let harness = harness().await;
+        let owner = AuditActor::User(bootstrapped(&harness).await.id);
+        let accounts = &harness.accounts;
+        let wrong = secret("not the password at all");
+        for subject in ["owner", "nobody"] {
+            let refused = accounts.login(subject, &wrong, CLIENT, t0()).await;
+            assert!(matches!(refused, Err(AuthError::InvalidCredentials)));
+        }
+        let password = secret(PASSWORD);
+        let issued = accounts.login("owner", &password, CLIENT, t0());
+        let issued = issued.await.unwrap();
+        let token = issued.token.expose_secret();
+        let elsewhere: IpAddr = "2001:db8::7".parse().unwrap();
+        assert!(accounts.logout(token, elsewhere, t0()).await.unwrap());
+        assert!(!accounts.logout(token, elsewhere, t0()).await.unwrap());
+
+        // A session that has expired is deleted without an event.
+        let expired = accounts.login("owner", &password, CLIENT, t0());
+        let expired = expired.await.unwrap();
+        let stale = expired.token.expose_secret();
+        let late = expired.expires_at;
+        assert!(accounts.logout(stale, CLIENT, late).await.unwrap());
+
+        let tenant = AuditSubject::Tenant(tenant::single_tenant());
+        let events = harness.storage.audit_events_for_subject(&tenant).await;
+        let events = events.unwrap();
+        let seen: Vec<_> = events
+            .iter()
+            .map(|event| (event.actor.clone(), event.action, event.client))
+            .collect();
+        let client = Some(CLIENT);
+        assert_eq!(
+            seen,
+            [
+                (AuditActor::Client, PasswordLoginFailed, client),
+                (AuditActor::Client, PasswordLoginFailed, client),
+                (owner.clone(), PasswordLogin, client),
+                (owner.clone(), LoggedOut, Some(elsewhere)),
+                (owner, PasswordLogin, client),
+            ]
+        );
+        // No event holds a password, the username presented or a token.
+        let debug = format!("{events:?}");
+        for text in ["not the password", PASSWORD, "nobody", token, stale] {
+            assert!(!debug.contains(text), "{text} in {debug}");
         }
     }
 
@@ -796,14 +908,14 @@ mod tests {
         bootstrapped(&harness).await;
         let first = harness
             .accounts
-            .login("owner", &secret(PASSWORD), t0())
+            .login("owner", &secret(PASSWORD), CLIENT, t0())
             .await
             .unwrap();
 
         let later = t0() + SESSION_LIFETIME;
         harness
             .accounts
-            .login("owner", &secret(PASSWORD), later)
+            .login("owner", &secret(PASSWORD), CLIENT, later)
             .await
             .unwrap();
 
@@ -822,13 +934,13 @@ mod tests {
         bootstrapped(&harness).await;
         let issued = harness
             .accounts
-            .login("owner", &secret(PASSWORD), t0())
+            .login("owner", &secret(PASSWORD), CLIENT, t0())
             .await
             .unwrap();
         let token = issued.token.expose_secret();
 
-        assert!(harness.accounts.logout(token).await.unwrap());
-        assert!(!harness.accounts.logout(token).await.unwrap());
+        assert!(harness.accounts.logout(token, CLIENT, t0()).await.unwrap());
+        assert!(!harness.accounts.logout(token, CLIENT, t0()).await.unwrap());
         assert_eq!(harness.accounts.session(token, t0()).await.unwrap(), None);
     }
 
@@ -838,7 +950,7 @@ mod tests {
         bootstrapped(&harness).await;
         let issued = harness
             .accounts
-            .login("owner", &secret(PASSWORD), t0())
+            .login("owner", &secret(PASSWORD), CLIENT, t0())
             .await
             .unwrap();
         let token = issued.token.expose_secret();
@@ -852,7 +964,13 @@ mod tests {
                 None,
                 "{presented:?}"
             );
-            assert!(!harness.accounts.logout(presented).await.unwrap());
+            assert!(
+                !harness
+                    .accounts
+                    .logout(presented, CLIENT, t0())
+                    .await
+                    .unwrap()
+            );
         }
     }
 

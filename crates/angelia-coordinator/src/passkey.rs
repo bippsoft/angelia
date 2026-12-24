@@ -12,7 +12,12 @@
 //! Attestation is not requested, and an attestation statement that arrives is
 //! not checked, which the recommendation allows for a relying party that does
 //! not restrict which authenticators register.
+//!
+//! A registration, a removal, a login and a refused login each append an
+//! audit event under ADR 0038 with the client address the caller resolved.
+//! A refused login names neither a user nor the credential id it presented.
 
+use std::net::IpAddr;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
@@ -22,9 +27,10 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use sha2::{Digest as _, Sha256};
 
 use crate::storage::{
-    ChallengePurpose, Passkey, PasskeyChallenge, Storage, StorageError, TokenHash, User,
-    stored_time,
+    AuditAction, AuditActor, AuditSubject, ChallengePurpose, Passkey, PasskeyChallenge, Storage,
+    StorageError, TokenHash, User, stored_time,
 };
+use crate::tenant;
 
 pub mod key;
 
@@ -261,14 +267,34 @@ impl Passkeys {
     }
 
     /// Deletes the passkey with `credential_id` from `user`, who the caller
-    /// has authenticated. Fails with [`PasskeyError::UnknownCredential`]
-    /// when the user holds no such passkey.
-    pub async fn remove(&self, user: &User, credential_id: &[u8]) -> Result<(), PasskeyError> {
-        if self.storage.remove_passkey(user.id, credential_id).await? {
-            Ok(())
-        } else {
-            Err(PasskeyError::UnknownCredential)
+    /// has authenticated from `client`. Fails with
+    /// [`PasskeyError::UnknownCredential`] when the user holds no such passkey.
+    pub async fn remove(
+        &self,
+        user: &User,
+        credential_id: &[u8],
+        client: IpAddr,
+    ) -> Result<(), PasskeyError> {
+        if !self.storage.remove_passkey(user.id, credential_id).await? {
+            return Err(PasskeyError::UnknownCredential);
         }
+        let subject = AuditSubject::Passkey(credential_id.to_vec());
+        self.audit(user, AuditAction::PasskeyRemoved, &subject, client)
+            .await
+    }
+
+    /// Appends an event that `user` caused from `client`.
+    async fn audit(
+        &self,
+        user: &User,
+        action: AuditAction,
+        subject: &AuditSubject,
+        client: IpAddr,
+    ) -> Result<(), PasskeyError> {
+        self.storage
+            .append_client_audit_event(&AuditActor::User(user.id), action, subject, client)
+            .await?;
+        Ok(())
     }
 
     /// Options for adding a passkey to `user`, which the caller has
@@ -321,11 +347,13 @@ impl Passkeys {
         })
     }
 
-    /// Checks a registration response for `user` and stores the passkey.
+    /// Checks a registration response for `user` from `client` and stores
+    /// the passkey.
     pub async fn register(
         &self,
         user: &User,
         response: &RegistrationResponse,
+        client: IpAddr,
         now: SystemTime,
     ) -> Result<Passkey, PasskeyError> {
         let client_data =
@@ -375,6 +403,9 @@ impl Passkeys {
             last_used_at: None,
         };
         self.storage.add_passkey(&passkey).await?;
+        let subject = AuditSubject::Passkey(passkey.credential_id.clone());
+        self.audit(user, AuditAction::PasskeyRegistered, &subject, client)
+            .await?;
         Ok(passkey)
     }
 
@@ -390,8 +421,39 @@ impl Passkeys {
         })
     }
 
-    /// Checks a login response and returns the user whose passkey signed it.
+    /// Checks a login response from `client` and returns the user whose
+    /// passkey signed it. The caller takes the login limits of ADR 0043
+    /// first, so they bound the events of refused logins.
     pub async fn authenticate(
+        &self,
+        response: &AuthenticationResponse,
+        client: IpAddr,
+        now: SystemTime,
+    ) -> Result<User, PasskeyError> {
+        let user = match self.check_assertion(response, now).await {
+            Ok(user) => user,
+            Err(PasskeyError::Storage(error)) => return Err(PasskeyError::Storage(error)),
+            Err(refused) => {
+                let tenant = AuditSubject::Tenant(tenant::single_tenant());
+                self.storage
+                    .append_client_audit_event(
+                        &AuditActor::Client,
+                        AuditAction::PasskeyLoginFailed,
+                        &tenant,
+                        client,
+                    )
+                    .await?;
+                return Err(refused);
+            }
+        };
+        let subject = AuditSubject::Passkey(response.raw_id.0.clone());
+        self.audit(&user, AuditAction::PasskeyLogin, &subject, client)
+            .await?;
+        Ok(user)
+    }
+
+    /// The checks of [`authenticate`](Self::authenticate), without the audit.
+    async fn check_assertion(
         &self,
         response: &AuthenticationResponse,
         now: SystemTime,

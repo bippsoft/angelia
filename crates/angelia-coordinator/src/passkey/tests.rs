@@ -10,6 +10,8 @@ use crate::test_support::TempDir;
 
 const RP_ID: &str = "angelia.example.com";
 const ORIGIN: &str = "https://angelia.example.com";
+/// The client address every ceremony comes from.
+const CLIENT: IpAddr = IpAddr::V6(std::net::Ipv6Addr::new(0x2001, 0xdb8, 0, 0, 0, 0, 0, 1));
 
 fn t0() -> SystemTime {
     std::time::UNIX_EPOCH + Duration::from_secs(1_800_000_000)
@@ -177,7 +179,7 @@ async fn registered(harness: &Harness, key: TestKey) -> Authenticator {
     let response = authenticator.create(&options);
     harness
         .passkeys
-        .register(&harness.owner, &response, t0())
+        .register(&harness.owner, &response, CLIENT, t0())
         .await
         .unwrap();
     authenticator
@@ -186,7 +188,7 @@ async fn registered(harness: &Harness, key: TestKey) -> Authenticator {
 async fn log_in(harness: &Harness, authenticator: &Authenticator) -> Result<User, PasskeyError> {
     let options = harness.passkeys.login_options(t0()).await.unwrap();
     let response = authenticator.get(&options);
-    harness.passkeys.authenticate(&response, t0()).await
+    harness.passkeys.authenticate(&response, CLIENT, t0()).await
 }
 
 #[tokio::test]
@@ -282,11 +284,11 @@ async fn a_challenge_answers_once() {
     let response = authenticator.get(&options);
     harness
         .passkeys
-        .authenticate(&response, t0())
+        .authenticate(&response, CLIENT, t0())
         .await
         .unwrap();
     assert!(matches!(
-        harness.passkeys.authenticate(&response, t0()).await,
+        harness.passkeys.authenticate(&response, CLIENT, t0()).await,
         Err(PasskeyError::UnknownChallenge)
     ));
 }
@@ -300,7 +302,7 @@ async fn an_expired_challenge_is_refused() {
     assert!(matches!(
         harness
             .passkeys
-            .authenticate(&response, t0() + CHALLENGE_LIFETIME)
+            .authenticate(&response, CLIENT, t0() + CHALLENGE_LIFETIME)
             .await,
         Err(PasskeyError::UnknownChallenge)
     ));
@@ -324,7 +326,7 @@ async fn a_challenge_serves_only_its_own_ceremony_and_user() {
     assert!(matches!(
         harness
             .passkeys
-            .register(&harness.owner, &response, t0())
+            .register(&harness.owner, &response, CLIENT, t0())
             .await,
         Err(PasskeyError::WrongCeremony)
     ));
@@ -342,7 +344,10 @@ async fn a_challenge_serves_only_its_own_ceremony_and_user() {
         .unwrap();
     response = authenticator.create(&options);
     assert!(matches!(
-        harness.passkeys.register(&other, &response, t0()).await,
+        harness
+            .passkeys
+            .register(&other, &response, CLIENT, t0())
+            .await,
         Err(PasskeyError::WrongCeremony)
     ));
     assert_eq!(
@@ -367,7 +372,7 @@ async fn refused_registration(spoil: impl FnOnce(&mut Authenticator)) -> Passkey
     let response = authenticator.create(&options);
     let error = harness
         .passkeys
-        .register(&harness.owner, &response, t0())
+        .register(&harness.owner, &response, CLIENT, t0())
         .await
         .unwrap_err();
     assert_eq!(
@@ -411,7 +416,7 @@ async fn registration_refuses_a_mismatched_or_malformed_credential() {
     assert!(matches!(
         harness
             .passkeys
-            .register(&harness.owner, &response, t0())
+            .register(&harness.owner, &response, CLIENT, t0())
             .await,
         Err(PasskeyError::Invalid(_))
     ));
@@ -426,7 +431,7 @@ async fn registration_refuses_a_mismatched_or_malformed_credential() {
     assert!(matches!(
         harness
             .passkeys
-            .register(&harness.owner, &response, t0())
+            .register(&harness.owner, &response, CLIENT, t0())
             .await,
         Err(PasskeyError::Invalid(_))
     ));
@@ -441,7 +446,7 @@ async fn registration_refuses_a_mismatched_or_malformed_credential() {
     assert!(matches!(
         harness
             .passkeys
-            .register(&harness.owner, &response, t0())
+            .register(&harness.owner, &response, CLIENT, t0())
             .await,
         Err(PasskeyError::Invalid(_))
     ));
@@ -460,7 +465,7 @@ async fn the_same_credential_registers_once() {
     assert!(matches!(
         harness
             .passkeys
-            .register(&harness.owner, &response, t0())
+            .register(&harness.owner, &response, CLIENT, t0())
             .await,
         Err(PasskeyError::Exists)
     ));
@@ -475,7 +480,7 @@ async fn login_refuses_a_wrong_signature_user_handle_or_unknown_credential() {
     let mut response = authenticator.get(&options);
     response.response.signature.0 = TestKey::es256().sign(b"something else");
     assert!(matches!(
-        harness.passkeys.authenticate(&response, t0()).await,
+        harness.passkeys.authenticate(&response, CLIENT, t0()).await,
         Err(PasskeyError::Invalid(_))
     ));
 
@@ -483,7 +488,7 @@ async fn login_refuses_a_wrong_signature_user_handle_or_unknown_credential() {
     response = authenticator.get(&options);
     response.response.user_handle = Some(Base64Url(vec![0; 16]));
     assert!(matches!(
-        harness.passkeys.authenticate(&response, t0()).await,
+        harness.passkeys.authenticate(&response, CLIENT, t0()).await,
         Err(PasskeyError::Invalid(_))
     ));
 
@@ -491,7 +496,7 @@ async fn login_refuses_a_wrong_signature_user_handle_or_unknown_credential() {
     response = authenticator.get(&options);
     response.response.user_handle = None;
     assert!(matches!(
-        harness.passkeys.authenticate(&response, t0()).await,
+        harness.passkeys.authenticate(&response, CLIENT, t0()).await,
         Err(PasskeyError::Invalid(_))
     ));
 
@@ -532,7 +537,7 @@ async fn a_counter_that_goes_back_is_refused() {
     let response = authenticator.create(&options);
     harness
         .passkeys
-        .register(&harness.owner, &response, t0())
+        .register(&harness.owner, &response, CLIENT, t0())
         .await
         .unwrap();
 
@@ -581,7 +586,7 @@ async fn registration_refuses_an_attestation_other_than_none() {
         let response = authenticator.create_with(&options, fmt, statement);
         let error = harness
             .passkeys
-            .register(&harness.owner, &response, t0())
+            .register(&harness.owner, &response, CLIENT, t0())
             .await
             .unwrap_err();
         assert!(matches!(error, PasskeyError::Invalid(_)), "{name}: {error}");
@@ -610,7 +615,7 @@ async fn registration_refuses_an_attestation_other_than_none() {
     assert!(matches!(
         harness
             .passkeys
-            .register(&harness.owner, &response, t0())
+            .register(&harness.owner, &response, CLIENT, t0())
             .await,
         Err(PasskeyError::Invalid(
             "the attestation statement is not empty"
@@ -625,12 +630,44 @@ async fn login_refuses_an_assertion_that_carries_a_credential() {
     let options = harness.passkeys.login_options(t0()).await.unwrap();
     let response = authenticator.get_with(&options, true);
     assert!(matches!(
-        harness.passkeys.authenticate(&response, t0()).await,
+        harness.passkeys.authenticate(&response, CLIENT, t0()).await,
         Err(PasskeyError::Invalid(
             "the assertion carries attested credential data"
         ))
     ));
     log_in(&harness, &authenticator).await.unwrap();
+}
+
+#[tokio::test]
+async fn ceremonies_are_audited_and_a_refused_login_names_no_credential() {
+    use AuditAction::{PasskeyLogin, PasskeyLoginFailed, PasskeyRegistered, PasskeyRemoved};
+    let harness = harness().await;
+    let authenticator = registered(&harness, TestKey::es256()).await;
+    log_in(&harness, &authenticator).await.unwrap();
+    let stranger = Authenticator::new(TestKey::es256());
+    assert!(log_in(&harness, &stranger).await.is_err());
+    let id = &authenticator.credential_id;
+    let removed = harness.passkeys.remove(&harness.owner, id, CLIENT).await;
+    removed.unwrap();
+
+    let every_time = std::time::UNIX_EPOCH..SystemTime::now() + Duration::from_secs(60);
+    let events = harness.storage.audit_events_between(every_time).await;
+    let seen: Vec<_> = (events.unwrap().into_iter())
+        .map(|event| (event.actor, event.action, event.subject, event.client))
+        .collect();
+    let owner = AuditActor::User(harness.owner.id);
+    let passkey = AuditSubject::Passkey(id.clone());
+    let tenant = AuditSubject::Tenant(tenant::single_tenant());
+    let client = Some(CLIENT);
+    assert_eq!(
+        seen,
+        [
+            (owner.clone(), PasskeyRegistered, passkey.clone(), client),
+            (owner.clone(), PasskeyLogin, passkey.clone(), client),
+            (AuditActor::Client, PasskeyLoginFailed, tenant, client),
+            (owner, PasskeyRemoved, passkey, client),
+        ]
+    );
 }
 
 #[tokio::test]
@@ -648,19 +685,19 @@ async fn a_removed_passkey_no_longer_logs_in() {
     assert!(matches!(
         harness
             .passkeys
-            .remove(&other, &removed.credential_id)
+            .remove(&other, &removed.credential_id, CLIENT)
             .await,
         Err(PasskeyError::UnknownCredential)
     ));
     harness
         .passkeys
-        .remove(&harness.owner, &removed.credential_id)
+        .remove(&harness.owner, &removed.credential_id, CLIENT)
         .await
         .unwrap();
     assert!(matches!(
         harness
             .passkeys
-            .remove(&harness.owner, &removed.credential_id)
+            .remove(&harness.owner, &removed.credential_id, CLIENT)
             .await,
         Err(PasskeyError::UnknownCredential)
     ));
@@ -700,7 +737,7 @@ async fn registration_options_are_issued_while_login_challenges_are_full() {
     let response = authenticator.create(&options);
     harness
         .passkeys
-        .register(&harness.owner, &response, t0())
+        .register(&harness.owner, &response, CLIENT, t0())
         .await
         .unwrap();
 

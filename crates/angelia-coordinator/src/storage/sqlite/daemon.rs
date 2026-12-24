@@ -89,6 +89,7 @@ impl DaemonStorage for SqliteStorage {
             &AuditActor::User(token.created_by),
             AuditAction::JoinTokenCreated,
             &AuditSubject::JoinToken(token.id),
+            None,
         )
         .await?;
         tx.commit().await?;
@@ -149,6 +150,7 @@ impl DaemonStorage for SqliteStorage {
             &AuditActor::Daemon(id),
             AuditAction::DaemonEnrolled,
             &AuditSubject::JoinToken(JoinTokenId::from_uuid(join_id.into_uuid())),
+            None,
         )
         .await?;
         let enrolled = select_daemon(&mut *tx, id).await?;
@@ -188,6 +190,7 @@ impl DaemonStorage for SqliteStorage {
                 &AuditActor::Daemon(id),
                 AuditAction::DaemonTokenRotated,
                 &AuditSubject::Daemon(id),
+                None,
             )
             .await?;
         }
@@ -261,6 +264,7 @@ impl DaemonStorage for SqliteStorage {
             &AuditActor::User(by),
             AuditAction::DaemonRevoked,
             &AuditSubject::Daemon(daemon),
+            None,
         )
         .await?;
         tx.commit().await?;

@@ -10,13 +10,15 @@
 //! `Arc<dyn Storage>` as the rest of its storage.
 
 use std::borrow::Cow;
+use std::net::IpAddr;
 use std::ops::Range;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use angelia_protocol::ThreadId;
 use angelia_protocol::approval::RuleId;
 use angelia_protocol::session::ItemId;
+use angelia_protocol::{TenantId, ThreadId};
 use async_trait::async_trait;
+use base64ct::{Base64UrlUnpadded, Encoding as _};
 use uuid::Uuid;
 
 use super::daemon::{DaemonId, JoinTokenId};
@@ -48,6 +50,9 @@ pub enum AuditActor {
     Coordinator,
     /// An enrolled daemon of ADR 0045, which is also the event's daemon.
     Daemon(DaemonId),
+    /// A client that has not authenticated, such as one whose login
+    /// failed. The event's client address is all that names it.
+    Client,
 }
 
 /// What happened. The set is closed, and each new action needs a migration
@@ -74,11 +79,25 @@ pub enum AuditAction {
     DaemonTokenRotated,
     /// The owner revoked a daemon.
     DaemonRevoked,
+    /// A user logged in with a password.
+    PasswordLogin,
+    /// A password login was refused after its password was checked.
+    PasswordLoginFailed,
+    /// A user logged in with a passkey.
+    PasskeyLogin,
+    /// A passkey login was refused after it passed the login limits.
+    PasskeyLoginFailed,
+    /// A user ended a session.
+    LoggedOut,
+    /// A user added a passkey.
+    PasskeyRegistered,
+    /// A user removed a passkey.
+    PasskeyRemoved,
 }
 
 impl AuditAction {
     /// Every action, so the shared tests can check that each backend stores each one.
-    pub const ALL: [AuditAction; 10] = [
+    pub const ALL: [AuditAction; 17] = [
         AuditAction::ApprovalAllowed,
         AuditAction::ApprovalRejected,
         AuditAction::SigningRequested,
@@ -89,6 +108,13 @@ impl AuditAction {
         AuditAction::DaemonEnrolled,
         AuditAction::DaemonTokenRotated,
         AuditAction::DaemonRevoked,
+        AuditAction::PasswordLogin,
+        AuditAction::PasswordLoginFailed,
+        AuditAction::PasskeyLogin,
+        AuditAction::PasskeyLoginFailed,
+        AuditAction::LoggedOut,
+        AuditAction::PasskeyRegistered,
+        AuditAction::PasskeyRemoved,
     ];
 
     /// The name stored in the database.
@@ -104,6 +130,13 @@ impl AuditAction {
             AuditAction::DaemonEnrolled => "daemon_enrolled",
             AuditAction::DaemonTokenRotated => "daemon_token_rotated",
             AuditAction::DaemonRevoked => "daemon_revoked",
+            AuditAction::PasswordLogin => "password_login",
+            AuditAction::PasswordLoginFailed => "password_login_failed",
+            AuditAction::PasskeyLogin => "passkey_login",
+            AuditAction::PasskeyLoginFailed => "passkey_login_failed",
+            AuditAction::LoggedOut => "logged_out",
+            AuditAction::PasskeyRegistered => "passkey_registered",
+            AuditAction::PasskeyRemoved => "passkey_removed",
         }
     }
 
@@ -119,6 +152,13 @@ impl AuditAction {
             "daemon_enrolled" => AuditAction::DaemonEnrolled,
             "daemon_token_rotated" => AuditAction::DaemonTokenRotated,
             "daemon_revoked" => AuditAction::DaemonRevoked,
+            "password_login" => AuditAction::PasswordLogin,
+            "password_login_failed" => AuditAction::PasswordLoginFailed,
+            "passkey_login" => AuditAction::PasskeyLogin,
+            "passkey_login_failed" => AuditAction::PasskeyLoginFailed,
+            "logged_out" => AuditAction::LoggedOut,
+            "passkey_registered" => AuditAction::PasskeyRegistered,
+            "passkey_removed" => AuditAction::PasskeyRemoved,
             _ => return None,
         })
     }
@@ -137,6 +177,11 @@ pub enum AuditSubject {
     Daemon(DaemonId),
     /// A join token, by the id it keeps in the log after it is used.
     JoinToken(JoinTokenId),
+    /// A tenant, which password logins, failed logins and logouts name.
+    Tenant(TenantId),
+    /// A passkey of ADR 0050, by its credential id. The log stores the id
+    /// in unpadded base64url, and only for a passkey the coordinator holds.
+    Passkey(Vec<u8>),
 }
 
 /// One row of the audit log.
@@ -151,6 +196,9 @@ pub struct AuditEvent {
     /// The daemon the event concerns, which a daemon actor or a daemon
     /// subject names. ADR 0014 asks each row to name it.
     pub daemon: Option<DaemonId>,
+    /// The client address of the request the event came from, after the
+    /// trusted proxy rules of ADR 0043. A client actor always has one.
+    pub client: Option<IpAddr>,
 }
 
 /// Appends audit events and reads them back. Nothing here changes or removes an event.
@@ -162,13 +210,25 @@ pub trait AuditLog: Send + Sync {
     ///
     /// Fails with a foreign key violation in [`StorageError::Query`] when the
     /// actor names a user that does not exist, and with a check violation
-    /// when an id in the actor or subject is empty, or when a daemon actor
-    /// and a daemon subject name different daemons.
+    /// when an id in the actor or subject is empty, when a daemon actor
+    /// and a daemon subject name different daemons, or when the actor is
+    /// [`AuditActor::Client`], which needs a client address.
     async fn append_audit_event(
         &self,
         actor: &AuditActor,
         action: AuditAction,
         subject: &AuditSubject,
+    ) -> Result<AuditEvent, StorageError>;
+
+    /// Appends an event for a request from `client`, as
+    /// [`append_audit_event`](Self::append_audit_event) does. An IPv4-mapped
+    /// IPv6 address is stored as its IPv4 address.
+    async fn append_client_audit_event(
+        &self,
+        actor: &AuditActor,
+        action: AuditAction,
+        subject: &AuditSubject,
+        client: IpAddr,
     ) -> Result<AuditEvent, StorageError>;
 
     /// Events recorded at or after `range.start` and before `range.end`.
@@ -236,6 +296,11 @@ impl<'a> From<&'a AuditActor> for ActorColumns<'a> {
                 user_id: None,
                 rule_id: None,
             },
+            AuditActor::Client => Self {
+                kind: "client",
+                user_id: None,
+                rule_id: None,
+            },
         }
     }
 }
@@ -275,6 +340,16 @@ impl<'a> From<&'a AuditSubject> for SubjectColumns<'a> {
                 id: Cow::Owned(id.to_string()),
                 thread: None,
             },
+            AuditSubject::Tenant(id) => Self {
+                kind: "tenant",
+                id: Cow::Borrowed(id.as_str()),
+                thread: None,
+            },
+            AuditSubject::Passkey(id) => Self {
+                kind: "passkey",
+                id: Cow::Owned(Base64UrlUnpadded::encode_string(id)),
+                thread: None,
+            },
         }
     }
 }
@@ -292,6 +367,7 @@ pub(super) type AuditRow = (
     String,
     Option<String>,
     Option<Uuid>,
+    Option<String>,
 );
 
 pub(super) fn audit_event_from_row(
@@ -306,9 +382,17 @@ pub(super) fn audit_event_from_row(
         subject_id,
         thread,
         daemon,
+        client,
     ): AuditRow,
 ) -> Result<AuditEvent, StorageError> {
     let daemon = daemon.map(DaemonId::from_uuid);
+    let client = match client {
+        Some(text) => Some(
+            text.parse()
+                .map_err(|_| undecodable(format!("client address `{text}`")))?,
+        ),
+        None => None,
+    };
     let actor = match (actor_kind.as_str(), user_id, rule_id, daemon) {
         ("user", Some(user), None, _) => AuditActor::User(UserId::from_uuid(user)),
         ("rule", Some(owner), Some(rule), _) => AuditActor::Rule {
@@ -317,6 +401,7 @@ pub(super) fn audit_event_from_row(
         },
         ("coordinator", None, None, _) => AuditActor::Coordinator,
         ("daemon", None, None, Some(daemon)) => AuditActor::Daemon(daemon),
+        ("client", None, None, _) if client.is_some() => AuditActor::Client,
         _ => return Err(undecodable(format!("audit actor of kind `{actor_kind}`"))),
     };
     let action = AuditAction::from_name(&action)
@@ -336,6 +421,11 @@ pub(super) fn audit_event_from_row(
             JoinTokenId::parse(&subject_id)
                 .ok_or_else(|| undecodable(format!("audit subject join token `{subject_id}`")))?,
         ),
+        ("tenant", None) => AuditSubject::Tenant(TenantId(subject_id)),
+        ("passkey", None) => AuditSubject::Passkey(
+            Base64UrlUnpadded::decode_vec(&subject_id)
+                .map_err(|_| undecodable(format!("audit subject passkey `{subject_id}`")))?,
+        ),
         _ => {
             return Err(undecodable(format!(
                 "audit subject of kind `{subject_kind}`"
@@ -349,6 +439,7 @@ pub(super) fn audit_event_from_row(
         action,
         subject,
         daemon,
+        client,
     })
 }
 

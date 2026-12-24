@@ -3,8 +3,10 @@
 //! `recorded_at` is an `INTEGER` of microseconds since the Unix epoch, and the
 //! user id in an actor is hyphenated `TEXT` like `users.id`. Optional columns
 //! are compared with `IS`, which treats two NULLs as equal. `daemon_id` is
-//! hyphenated `TEXT` like `daemons.id`.
+//! hyphenated `TEXT` like `daemons.id`, and `client_address` is the text an
+//! `IpAddr` displays as.
 
+use std::net::IpAddr;
 use std::ops::Range;
 use std::time::SystemTime;
 
@@ -32,6 +34,7 @@ type SqliteAuditRow = (
     String,
     Option<String>,
     Option<Hyphenated>,
+    Option<String>,
 );
 
 /// The event columns in the order of [`SqliteAuditRow`], followed by `$rest`.
@@ -39,7 +42,8 @@ macro_rules! select_events {
     ($rest:literal) => {
         concat!(
             "SELECT id, recorded_at, actor_kind, actor_user_id, actor_rule_id, ",
-            "action, subject_kind, subject_id, subject_thread, daemon_id FROM audit_events ",
+            "action, subject_kind, subject_id, subject_thread, daemon_id, client_address ",
+            "FROM audit_events ",
             $rest
         )
     };
@@ -57,6 +61,7 @@ fn decode(
         subject_id,
         thread,
         daemon,
+        client,
     ): SqliteAuditRow,
 ) -> Result<AuditEvent, StorageError> {
     let row: AuditRow = (
@@ -70,6 +75,7 @@ fn decode(
         subject_id,
         thread,
         daemon.map(Hyphenated::into_uuid),
+        client,
     );
     audit_event_from_row(row)
 }
@@ -79,21 +85,24 @@ fn decode_all(rows: Vec<SqliteAuditRow>) -> Result<Vec<AuditEvent>, StorageError
 }
 
 /// Appends an event through `executor`, which is the pool or a transaction
-/// that the event belongs to under ADR 0045.
+/// that the event belongs to under ADR 0045, for a request from `client`
+/// when one is known.
 pub(super) async fn insert_event<'e>(
     executor: impl SqliteExecutor<'e>,
     actor: &AuditActor,
     action: AuditAction,
     subject: &AuditSubject,
+    client: Option<IpAddr>,
 ) -> Result<AuditEvent, StorageError> {
     let recorded_at = now_micros();
+    let client = client.map(|address| address.to_canonical());
     let actor_columns = ActorColumns::from(actor);
     let subject_columns = SubjectColumns::from(subject);
     let daemon = event_daemon(actor, subject);
     let id: i64 = sqlx::query_scalar(
         "INSERT INTO audit_events (recorded_at, actor_kind, actor_user_id, actor_rule_id, \
-         action, subject_kind, subject_id, subject_thread, daemon_id) \
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id",
+         action, subject_kind, subject_id, subject_thread, daemon_id, client_address) \
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id",
     )
     .bind(recorded_at)
     .bind(actor_columns.kind)
@@ -104,6 +113,7 @@ pub(super) async fn insert_event<'e>(
     .bind(&*subject_columns.id)
     .bind(subject_columns.thread)
     .bind(daemon.map(|daemon| daemon.as_uuid().hyphenated()))
+    .bind(client.map(|address| address.to_string()))
     .fetch_one(executor)
     .await?;
     Ok(AuditEvent {
@@ -113,6 +123,7 @@ pub(super) async fn insert_event<'e>(
         action,
         subject: subject.clone(),
         daemon,
+        client,
     })
 }
 
@@ -124,7 +135,17 @@ impl AuditLog for SqliteStorage {
         action: AuditAction,
         subject: &AuditSubject,
     ) -> Result<AuditEvent, StorageError> {
-        insert_event(&self.pool, actor, action, subject).await
+        insert_event(&self.pool, actor, action, subject, None).await
+    }
+
+    async fn append_client_audit_event(
+        &self,
+        actor: &AuditActor,
+        action: AuditAction,
+        subject: &AuditSubject,
+        client: IpAddr,
+    ) -> Result<AuditEvent, StorageError> {
+        insert_event(&self.pool, actor, action, subject, Some(client)).await
     }
 
     async fn audit_events_between(

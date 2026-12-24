@@ -1,7 +1,7 @@
 //! Drives the client server of ADR 0043 in process, over plain HTTP and TLS,
 //! with an HTTP/1.1 client written out here and tokio-tungstenite.
 
-use std::net::SocketAddr;
+use std::net::{Ipv4Addr, SocketAddr};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
@@ -14,7 +14,7 @@ use angelia_coordinator::secret::{Resolved, SecretOrigin};
 use angelia_coordinator::server::client_address::TrustedProxies;
 use angelia_coordinator::server::limits::{ADDRESS_BURST, OPTIONS_BURST};
 use angelia_coordinator::server::{self, CLOSE_LOGGED_OUT, CLOSE_SESSION_EXPIRED, Server};
-use angelia_coordinator::storage::{SqliteStorage, Storage};
+use angelia_coordinator::storage::{AuditAction, SqliteStorage, Storage};
 use angelia_protocol::error_code;
 use futures_util::{SinkExt as _, StreamExt as _};
 use rustls::pki_types::{CertificateDer, ServerName};
@@ -565,6 +565,60 @@ async fn a_trusted_proxy_gives_each_client_its_own_limit() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn logins_and_logouts_are_audited_with_the_forwarded_client_address() {
+    let options = Options {
+        tls: false,
+        owner: true,
+    };
+    let server = start_behind(options, TrustedProxies::parse(&["127.0.0.1"]).unwrap()).await;
+    let from = ("x-forwarded-for", "203.0.113.9");
+    let wrong = json!({"username": "nobody", "password": "wrong password, long enough"});
+    let answer = server
+        .http(
+            "POST",
+            server::LOGIN_PATH,
+            &[from],
+            Some(&wrong.to_string()),
+        )
+        .await;
+    assert_eq!(answer.status, 401, "{}", answer.body);
+    let right = json!({"username": "owner", "password": PASSWORD}).to_string();
+    let answer = server
+        .http("POST", server::LOGIN_PATH, &[from], Some(&right))
+        .await;
+    assert_eq!(answer.status, 200, "{}", answer.body);
+    let token = answer.json()["token"].as_str().unwrap().to_owned();
+    let bearer = format!("Bearer {token}");
+    let headers = [("authorization", bearer.as_str()), from];
+    let answer = server
+        .http("POST", server::LOGOUT_PATH, &headers, None)
+        .await;
+    assert_eq!(answer.status, 204, "{}", answer.body);
+
+    let every_time = SystemTime::UNIX_EPOCH..SystemTime::now() + Duration::from_secs(60);
+    let events = server.storage.audit_events_between(every_time).await;
+    let events = events.unwrap();
+    let seen: Vec<_> = events
+        .iter()
+        .map(|event| (event.action, event.client))
+        .collect();
+    let client = Some("203.0.113.9".parse().unwrap());
+    assert_eq!(
+        seen,
+        [
+            (AuditAction::PasswordLoginFailed, client),
+            (AuditAction::PasswordLogin, client),
+            (AuditAction::LoggedOut, client),
+        ]
+    );
+    let debug = format!("{events:?}");
+    for text in ["nobody", "wrong password", PASSWORD, &token] {
+        assert!(!debug.contains(text), "{text} in {debug}");
+    }
+    server.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn forwarded_headers_are_ignored_without_trusted_proxies() {
     let options = Options {
         tls: false,
@@ -672,6 +726,7 @@ async fn the_connection_closes_when_the_session_expires() {
         .login(
             "owner",
             &SecretString::from(PASSWORD),
+            Ipv4Addr::LOCALHOST.into(),
             SystemTime::now() - SESSION_LIFETIME + Duration::from_secs(2),
         )
         .await

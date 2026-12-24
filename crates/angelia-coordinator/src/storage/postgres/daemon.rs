@@ -63,6 +63,7 @@ impl DaemonStorage for PostgresStorage {
             &AuditActor::User(token.created_by),
             AuditAction::JoinTokenCreated,
             &AuditSubject::JoinToken(token.id),
+            None,
         )
         .await?;
         tx.commit().await?;
@@ -124,6 +125,7 @@ impl DaemonStorage for PostgresStorage {
             &AuditActor::Daemon(id),
             AuditAction::DaemonEnrolled,
             &AuditSubject::JoinToken(JoinTokenId::from_uuid(join_id)),
+            None,
         )
         .await?;
         let enrolled = select_daemon(&mut *tx, id, false).await?;
@@ -164,6 +166,7 @@ impl DaemonStorage for PostgresStorage {
                 &AuditActor::Daemon(id),
                 AuditAction::DaemonTokenRotated,
                 &AuditSubject::Daemon(id),
+                None,
             )
             .await?;
         }
@@ -232,6 +235,7 @@ impl DaemonStorage for PostgresStorage {
             &AuditActor::User(by),
             AuditAction::DaemonRevoked,
             &AuditSubject::Daemon(daemon),
+            None,
         )
         .await?;
         tx.commit().await?;

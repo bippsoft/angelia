@@ -25,7 +25,7 @@ use tracing::Instrument as _;
 use super::connections::CLOSE_CLIENT_BEHIND;
 use super::http::{self, Body};
 use super::rpc::Handled;
-use super::{Server, account_session, router, rpc};
+use super::{Server, account_session, router, rpc, tasks};
 use crate::auth::Session;
 use crate::storage::TokenHash;
 use crate::tenant;
@@ -189,6 +189,10 @@ async fn run(server: &Server, mut socket: Socket, session: Session, hash: TokenH
                         Handled::Answer(reply) => Some(reply),
                         Handled::Route(envelope) => {
                             router::from_client(server, &registration.id, &session.user, envelope).await
+                        }
+                        Handled::Call(call) => {
+                            let span = call.span.clone();
+                            tasks::call(server, &registration.id, &session.user, call).instrument(span).await
                         }
                         Handled::Nothing => None,
                     },

@@ -53,6 +53,8 @@ pub enum Permission {
     ManageDaemons,
     /// Send requests to the tenant's daemons and answer theirs, under ADR 0051.
     UseDaemons,
+    /// Create, list and change the tenant's tasks, under ADR 0054.
+    ManageTasks,
 }
 
 /// Whether `user` holds `permission`.

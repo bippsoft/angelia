@@ -15,10 +15,12 @@
 //!   tenant are invalid requests. Each answer echoes the request id and the
 //!   kind when the text still names them, and `null` and an empty kind when
 //!   it does not.
-//! - **Methods.** The coordinator answers `account/session`. A method whose
-//!   direction is `client_to_daemon` or `daemon_to_client` is routed. Every
-//!   other request is answered with method not found, and other
-//!   notifications and responses from a client are ignored.
+//! - **Methods.** The coordinator answers `account/session`. The task
+//!   methods need storage, so they come back as a [`Call`] that the
+//!   connection runs with [`super::tasks`]. A method whose direction is
+//!   `client_to_daemon` or `daemon_to_client` is routed. Every other request
+//!   is answered with method not found, and other notifications and
+//!   responses from a client are ignored, `task/changed` among them.
 
 use angelia_protocol::method::{
     AccountSession, AccountSessionParams, AccountSessionRead, RequestMethod as _,
@@ -40,8 +42,20 @@ pub enum Handled {
     Answer(Envelope),
     /// Hand this envelope to the router, which has not looked at its payload.
     Route(Envelope),
+    /// Run this request, which the tenant check let through, and answer it.
+    Call(Call),
     /// Nothing.
     Nothing,
+}
+
+/// A request for the coordinator that needs more than the session to answer.
+#[derive(Debug)]
+pub struct Call {
+    /// The routing of the answer, with the session's tenant.
+    pub routing: Routing,
+    pub request: Request,
+    /// The span of the request, which continues the sender's trace.
+    pub span: Span,
 }
 
 impl From<Option<Envelope>> for Handled {
@@ -59,7 +73,7 @@ pub fn handle_text(text: &str, session: &AccountSession) -> Handled {
     if super::router::routes(&envelope.routing.kind) {
         return Handled::Route(envelope);
     }
-    answer(text, envelope, session).into()
+    answer(text, envelope, session)
 }
 
 /// Decodes an envelope without reading its payload, or returns the error
@@ -92,14 +106,14 @@ pub fn decode(text: &str) -> Result<Envelope, Option<Box<Envelope>>> {
 }
 
 /// Answers a message for the coordinator itself.
-fn answer(text: &str, envelope: Envelope, session: &AccountSession) -> Option<Envelope> {
+fn answer(text: &str, envelope: Envelope, session: &AccountSession) -> Handled {
     let span = tracing::info_span!("rpc", kind = %envelope.routing.kind);
     if let Some(traceparent) = &envelope.traceparent
         && let Err(error) = trace_context::extract(&span, traceparent)
     {
         tracing::debug!(%error, "starting a new trace");
     }
-    let _entered = span.enter();
+    let entered = span.enter();
 
     let routing = Routing {
         tenant: tenant::single_tenant(),
@@ -114,7 +128,7 @@ fn answer(text: &str, envelope: Envelope, session: &AccountSession) -> Option<En
                 _ => error_code::INVALID_REQUEST,
             };
             let reply = Response::error(id, ErrorObject::new(code, error.to_string()));
-            return reply_envelope(routing, reply, Some(&span));
+            return reply_envelope(routing, reply, Some(&span)).into();
         }
     };
 
@@ -122,11 +136,11 @@ fn answer(text: &str, envelope: Envelope, session: &AccountSession) -> Option<En
         Message::Request(request) => request,
         Message::Notification(notification) => {
             tracing::debug!(method = %notification.method, "ignored a notification from a client");
-            return None;
+            return Handled::Nothing;
         }
         Message::Response(response) => {
             tracing::debug!(id = ?response.id, "ignored a response from a client");
-            return None;
+            return Handled::Nothing;
         }
     };
 
@@ -142,10 +156,17 @@ fn answer(text: &str, envelope: Envelope, session: &AccountSession) -> Option<En
                 ),
             ),
         )
+    } else if super::tasks::handles(&request.method) {
+        drop(entered);
+        return Handled::Call(Call {
+            routing,
+            request,
+            span,
+        });
     } else {
         call(request, session)
     };
-    reply_envelope(routing, reply, Some(&span))
+    reply_envelope(routing, reply, Some(&span)).into()
 }
 
 /// Answers a binary message, which ADR 0008 does not allow.
@@ -182,7 +203,9 @@ fn call(request: Request, session: &AccountSession) -> Response {
 }
 
 /// Decodes named params, treating absent params as an empty object.
-fn params<P: serde::de::DeserializeOwned>(params: Option<Params>) -> Result<P, ErrorObject> {
+pub(super) fn params<P: serde::de::DeserializeOwned>(
+    params: Option<Params>,
+) -> Result<P, ErrorObject> {
     let object = match params {
         None => serde_json::Map::new(),
         Some(Params::Object(object)) => object,
@@ -197,7 +220,11 @@ fn params<P: serde::de::DeserializeOwned>(params: Option<Params>) -> Result<P, E
         .map_err(|error| ErrorObject::new(error_code::INVALID_PARAMS, error.to_string()))
 }
 
-fn reply_envelope(routing: Routing, response: Response, span: Option<&Span>) -> Option<Envelope> {
+pub(super) fn reply_envelope(
+    routing: Routing,
+    response: Response,
+    span: Option<&Span>,
+) -> Option<Envelope> {
     if let Outcome::Error(error) = &response.outcome {
         tracing::debug!(code = error.code, message = %error.message, "answered with an error");
     }
@@ -342,6 +369,24 @@ mod tests {
             };
             assert_eq!(envelope.payload.as_str(), r#""c2VhbGVk""#);
         }
+    }
+
+    #[test]
+    fn task_methods_are_calls_and_task_changes_from_a_client_are_ignored() {
+        for method in ["task/create", "task/list", "task/update"] {
+            let text = envelope(method, json!({"jsonrpc": "2.0", "id": 3, "method": method}));
+            let Handled::Call(call) = handle_text(&text.to_string(), &session()) else {
+                panic!("{method} is not a call");
+            };
+            assert_eq!(call.request.method, method);
+            assert_eq!(call.routing.kind, method);
+        }
+        let forged = envelope(
+            "task/changed",
+            json!({"jsonrpc": "2.0", "method": "task/changed", "params": {}}),
+        );
+        let handled = handle_text(&forged.to_string(), &session());
+        assert!(matches!(handled, Handled::Nothing), "{handled:?}");
     }
 
     #[test]

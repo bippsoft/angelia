@@ -184,7 +184,14 @@ impl Drop for Registration<'_> {
 /// The open client connections, each under the id the coordinator gave it.
 #[derive(Default)]
 pub struct ClientConnections {
-    open: Mutex<HashMap<ClientId, (TenantId, mpsc::Sender<String>)>>,
+    open: Mutex<HashMap<ClientId, Client>>,
+}
+
+struct Client {
+    tenant: TenantId,
+    queue: mpsc::Sender<String>,
+    /// Whether the client asked for `task/changed` with `task/list`.
+    tasks: bool,
 }
 
 /// One registered client connection, which leaves the registry on drop.
@@ -200,7 +207,12 @@ impl ClientConnections {
     pub(super) fn register(&self, tenant: TenantId) -> ClientRegistration<'_> {
         let id = ClientId::from(uuid::Uuid::now_v7().to_string());
         let (sender, queue) = mpsc::channel(CLIENT_QUEUE);
-        lock(&self.open).insert(id.clone(), (tenant, sender));
+        let client = Client {
+            tenant,
+            queue: sender,
+            tasks: false,
+        };
+        lock(&self.open).insert(id.clone(), client);
         ClientRegistration {
             connections: self,
             id,
@@ -212,13 +224,35 @@ impl ClientConnections {
     /// `tenant` without it, and never waits. A client in another tenant
     /// gets nothing, and a client whose queue is full leaves the registry.
     pub(super) fn deliver(&self, tenant: &TenantId, to: Option<&ClientId>, text: &str) {
+        self.deliver_where(tenant, text, |id, _| to.is_none_or(|to| to == id));
+    }
+
+    /// Sends `task/changed` to `client` from now on, until it disconnects.
+    pub(super) fn subscribe_tasks(&self, client: &ClientId) {
+        if let Some(client) = lock(&self.open).get_mut(client) {
+            client.tasks = true;
+        }
+    }
+
+    /// Queues `text` for every client of `tenant` that subscribed to task
+    /// changes, as [`ClientConnections::deliver`] does.
+    pub(super) fn deliver_tasks(&self, tenant: &TenantId, text: &str) {
+        self.deliver_where(tenant, text, |_, client| client.tasks);
+    }
+
+    fn deliver_where(
+        &self,
+        tenant: &TenantId,
+        text: &str,
+        chosen: impl Fn(&ClientId, &Client) -> bool,
+    ) {
         let mut open = lock(&self.open);
         let mut behind = Vec::new();
-        for (id, (within, queue)) in open.iter() {
-            if within != tenant || to.is_some_and(|to| to != id) {
+        for (id, client) in open.iter() {
+            if client.tenant != *tenant || !chosen(id, client) {
                 continue;
             }
-            if let Err(TrySendError::Full(_)) = queue.try_send(text.to_owned()) {
+            if let Err(TrySendError::Full(_)) = client.queue.try_send(text.to_owned()) {
                 behind.push(id.clone());
             }
         }
@@ -321,6 +355,22 @@ mod client_tests {
         assert_eq!(read, CLIENT_QUEUE);
         drop((one, two, other));
         assert!(clients.is_empty());
+    }
+
+    #[tokio::test]
+    async fn task_changes_reach_subscribed_clients_of_the_tenant() {
+        let clients = ClientConnections::default();
+        let (ours, theirs) = (TenantId::from("default"), TenantId::from("acme"));
+        let mut subscribed = clients.register(ours.clone());
+        let mut other = clients.register(ours.clone());
+        let mut foreign = clients.register(theirs);
+        clients.subscribe_tasks(&subscribed.id);
+        clients.subscribe_tasks(&foreign.id);
+
+        clients.deliver_tasks(&ours, "changed");
+        assert_eq!(subscribed.queue.recv().await.as_deref(), Some("changed"));
+        assert!(other.queue.try_recv().is_err());
+        assert!(foreign.queue.try_recv().is_err());
     }
 
     #[tokio::test]

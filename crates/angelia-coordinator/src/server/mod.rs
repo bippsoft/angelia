@@ -45,6 +45,7 @@ pub mod limits;
 pub mod passkey;
 pub mod router;
 pub mod rpc;
+mod tasks;
 pub mod tls;
 pub mod web;
 mod ws;

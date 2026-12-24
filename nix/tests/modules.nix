@@ -15,6 +15,7 @@
 # client registers a colocated jj repository and a git repository on the
 # daemon, a jj repository without colocation is refused with the command
 # that enables it, and the registry outlives a restart of the daemon. A
+# client stores a task for the daemon and moves it under ADR 0054. A
 # second use of the join token is refused, a restart of the daemon rotates
 # its token, and
 # once the owner revokes the daemon the coordinator closes its connection,
@@ -406,6 +407,29 @@ pkgs.testers.runNixOSTest {
           answer = daemon_call(8, "repository/list", {})
           assert answer["payload"]["result"] == {"repositories": [app, lib]}, answer
           machine.succeed(f"test \"$(stat -c '%U %a' {repos}/../repositories.json)\" = 'angelia-daemon 600'")
+
+      with subtest("the coordinator stores a task for the daemon and moves it"):
+          def coordinator(method, request_id, params):
+              return json.dumps({
+                  "version": 1,
+                  "routing": {"tenant": "default", "kind": method},
+                  "payload": {"jsonrpc": "2.0", "id": request_id, "method": method, "params": params},
+              })
+
+          answer = call(coordinator("task/create", 10, {"daemon": daemon_id, "repository": f"{repos}/app", "agent": "fake"}))
+          task = answer["payload"]["result"]
+          assert task["state"] == "created" and task["revision"] == 1, answer
+          answer = call(coordinator("task/update", 11, {"task": task["id"], "state": "preparing"}))
+          assert answer["payload"]["result"]["state"] == "preparing", answer
+          answer = call(coordinator("task/update", 12, {"task": task["id"], "state": "landed"}))
+          assert answer["payload"]["error"]["code"] == -32004, answer
+          answer = call(coordinator("task/list", 13, {}))
+          assert [t["id"] for t in answer["payload"]["result"]["tasks"]] == [task["id"]], answer
+          rows = machine.succeed(
+              "sqlite3 -readonly /var/lib/private/angelia-coordinator/coordinator.db"
+              " \"SELECT daemon_id, state, revision FROM tasks\""
+          ).strip()
+          assert rows == f"{daemon_id}|preparing|2", rows
 
       with subtest("a restart rotates the daemon token and the old one is refused"):
           before = show(daemon_unit, "InvocationID")

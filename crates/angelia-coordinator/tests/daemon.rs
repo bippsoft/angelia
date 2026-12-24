@@ -359,6 +359,15 @@ fn delta(text: &str, routing: Value) -> Value {
     message
 }
 
+/// A request to the coordinator itself with the id `id`.
+fn coordinator_request(method: &str, id: i64, params: Value) -> Value {
+    json!({
+        "version": 1,
+        "routing": {"tenant": "default", "kind": method},
+        "payload": {"jsonrpc": "2.0", "id": id, "method": method, "params": params},
+    })
+}
+
 fn error_of(answer: &Value) -> i64 {
     answer["payload"]["error"]["code"].as_i64().unwrap()
 }
@@ -793,6 +802,12 @@ async fn a_daemon_speaks_only_for_itself_in_its_own_tenant() {
 
     for refused in [
         delta("other daemon", json!({"daemon": other.to_string()})),
+        // Only the coordinator reports task changes.
+        json!({
+            "version": 1,
+            "routing": {"tenant": "default", "kind": "task/changed"},
+            "payload": {"jsonrpc": "2.0", "method": "task/changed", "params": {}},
+        }),
         delta("other tenant", json!({"tenant": "acme"})),
         // An answer to a client request that names no client.
         json!({
@@ -818,5 +833,113 @@ async fn a_daemon_speaks_only_for_itself_in_its_own_tenant() {
         error_code::UNSUPPORTED_VERSION
     );
     drop((daemon, client));
+    server.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn tasks_are_created_listed_and_moved_and_changes_reach_subscribers() {
+    let server = start().await;
+    let (daemon, _) = server.enrolled().await;
+    let mut watcher = server.client().await;
+    let mut other = server.client().await;
+
+    send(
+        &mut watcher,
+        &coordinator_request("task/list", 1, json!({"subscribe": true})),
+    )
+    .await;
+    let listed = receive(&mut watcher).await;
+    assert_eq!(listed["payload"]["result"], json!({"tasks": []}));
+
+    // A client that did not subscribe creates a task and gets it back.
+    let create = json!({"daemon": daemon.to_string(), "repository": "angelia", "agent": "claude"});
+    send(&mut other, &coordinator_request("task/create", 2, create)).await;
+    let created = receive(&mut other).await;
+    assert_eq!(created["routing"]["kind"], "task/create");
+    let task = created["payload"]["result"].clone();
+    assert_eq!(task["state"], "created");
+    assert_eq!(task["revision"], 1);
+    assert_eq!(task["daemon"], daemon.to_string());
+    assert!(task.get("workspace").is_none(), "{task}");
+
+    // The subscriber is told, with the same task.
+    let note = receive(&mut watcher).await;
+    assert_eq!(
+        note["routing"],
+        json!({"tenant": "default", "kind": "task/changed"})
+    );
+    assert_eq!(note["payload"]["method"], "task/changed");
+    assert_eq!(note["payload"]["params"]["task"], task);
+
+    let id = task["id"].as_str().unwrap();
+    let update = json!({"task": id, "state": "preparing", "workspace": "/srv/ws/1"});
+    send(&mut other, &coordinator_request("task/update", 3, update)).await;
+    let moved = receive(&mut other).await["payload"]["result"].clone();
+    assert_eq!(moved["state"], "preparing");
+    assert_eq!(moved["workspace"], "/srv/ws/1");
+    assert_eq!(moved["revision"], 2);
+    assert_eq!(
+        receive(&mut watcher).await["payload"]["params"]["task"],
+        moved
+    );
+
+    // A move the table refuses changes nothing and names both states.
+    let refused = json!({"task": id, "state": "landed"});
+    send(&mut other, &coordinator_request("task/update", 4, refused)).await;
+    let answer = receive(&mut other).await;
+    assert_eq!(error_of(&answer), error_code::TASK_TRANSITION_REFUSED);
+    assert_eq!(
+        answer["payload"]["error"]["data"],
+        json!({"from": "preparing", "to": "landed"})
+    );
+
+    for (params, code) in [
+        (
+            json!({"task": uuid::Uuid::now_v7().to_string(), "state": "failed"}),
+            error_code::TASK_NOT_FOUND,
+        ),
+        (
+            json!({"task": "not-a-task", "state": "failed"}),
+            error_code::TASK_NOT_FOUND,
+        ),
+        (json!({"task": id}), error_code::INVALID_PARAMS),
+        (
+            json!({"task": id, "state": "paused"}),
+            error_code::INVALID_PARAMS,
+        ),
+    ] {
+        send(
+            &mut other,
+            &coordinator_request("task/update", 5, params.clone()),
+        )
+        .await;
+        assert_eq!(error_of(&receive(&mut other).await), code, "{params}");
+    }
+    for params in [
+        json!({"daemon": uuid::Uuid::now_v7().to_string(), "repository": "angelia", "agent": "claude"}),
+        json!({"daemon": daemon.to_string(), "repository": "", "agent": "claude"}),
+    ] {
+        send(
+            &mut other,
+            &coordinator_request("task/create", 6, params.clone()),
+        )
+        .await;
+        assert_eq!(
+            error_of(&receive(&mut other).await),
+            error_code::INVALID_PARAMS,
+            "{params}"
+        );
+    }
+
+    // The list holds the stored task, and nothing refused reached the subscriber.
+    send(
+        &mut watcher,
+        &coordinator_request("task/list", 7, json!({})),
+    )
+    .await;
+    let listed = receive(&mut watcher).await;
+    assert_eq!(listed["payload"]["id"], 7);
+    assert_eq!(listed["payload"]["result"]["tasks"], json!([moved]));
+    drop((watcher, other));
     server.stop().await;
 }

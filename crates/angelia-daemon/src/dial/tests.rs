@@ -437,17 +437,21 @@ async fn a_silent_connection_is_dropped_and_rotation_keeps_the_connection() {
         fake.upgrades.lock().unwrap().len() == 2
     })
     .await;
+    // The fake counts a rotation when its request arrives, before the daemon
+    // stores the answer, and a stop drops a rotation still in flight. So the
+    // test waits for the stored token and not for the count.
     let rotations = fake.rotations.load(Ordering::SeqCst);
     until("two more rotations", || {
-        fake.rotations.load(Ordering::SeqCst) >= rotations + 2
+        stored_token(&dir)
+            .strip_prefix("agd_rotated_")
+            .and_then(|n| n.parse::<usize>().ok())
+            .is_some_and(|n| n >= rotations + 2)
     })
     .await;
     // The held connection stayed open through the rotations.
     assert_eq!(fake.upgrades.lock().unwrap().len(), 2);
     stop.send(()).unwrap();
     running.await.unwrap().unwrap();
-    let rotations = fake.rotations.load(Ordering::SeqCst);
-    assert_eq!(stored_token(&dir), format!("agd_rotated_{rotations}"));
 }
 
 #[tokio::test]

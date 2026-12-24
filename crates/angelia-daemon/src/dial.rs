@@ -16,6 +16,9 @@
 //! coordinator promotes each new token the next time the daemon presents it,
 //! on a reconnect or on the next rotation.
 //!
+//! Each envelope the coordinator routes to the daemon is answered by
+//! [`rpc::answer`].
+//!
 //! The run ends on SIGTERM or SIGINT with close code 1001, on a refused
 //! token, on close code 4003, and on a problem on this host such as an
 //! unwritable state directory.
@@ -35,6 +38,7 @@ use tokio_tungstenite::tungstenite::{Message, Utf8Bytes};
 
 use crate::client::{ClientError, Coordinator, Socket};
 use crate::enroll::{self, EnrollError, Options};
+use crate::rpc;
 
 /// The close code the coordinator sends when the owner revokes the daemon.
 pub const CLOSE_DAEMON_REVOKED: u16 = 4003;
@@ -324,7 +328,13 @@ impl<'a> Dialer<'a> {
                             let _ = tokio::time::timeout(CLOSE_TIMEOUT, socket.next()).await;
                             return closed_by_coordinator(self.state, frame);
                         }
-                        // Routing in #27 gives the coordinator's messages a meaning.
+                        Some(Ok(Message::Text(text))) => {
+                            if let Some(answer) = rpc::answer(text.as_str())
+                                && let Err(error) = socket.send(Message::Text(answer.into())).await
+                            {
+                                return Ended::Lost(error.to_string());
+                            }
+                        }
                         Some(Ok(_)) => {}
                     }
                 }

@@ -10,9 +10,11 @@
 # `joinToken` credential. Under ADR 0047 the daemon then stays connected and
 # listens on no port. It dials again in the same process after the
 # coordinator restarts, which is a coordinator replica with nothing in memory.
-# A second use of the join token is refused, a restart of the daemon rotates
-# its token, and once the owner revokes the daemon the coordinator closes its
-# connection and the unit stops with status 2.
+# A client request for the daemon reaches it through the coordinator under
+# ADR 0051, and the daemon's answer returns to the client. A second use of
+# the join token is refused, a restart of the daemon rotates its token, and
+# once the owner revokes the daemon the coordinator closes its connection,
+# the unit stops with status 2 and a request for it is answered with -32001.
 #
 # The coordinator's first start arms the bootstrap token from its credential,
 # and `angelia-coordinator-owner-bootstrap` then sets the owner password with
@@ -351,6 +353,23 @@ pkgs.testers.runNixOSTest {
           assert machine.succeed("cat ${daemonState}/daemon-token").strip() == first
           assert "Rotated" not in journal, journal
 
+      def thread_read(request_id):
+          return json.dumps({
+              "version": 1,
+              "routing": {"tenant": "default", "daemon": daemon_id, "thread": "th-1", "kind": "thread/read", "request": request_id},
+              "payload": {"jsonrpc": "2.0", "id": request_id, "method": "thread/read"},
+          })
+
+      with subtest("a client request reaches the daemon and its answer returns"):
+          answer = call(thread_read(3))
+          routing = answer["routing"]
+          assert routing["daemon"] == daemon_id, answer
+          assert routing["request"] == 3 and routing["client"], answer
+          assert answer["payload"]["id"] == 3, answer
+          # The daemon hosts no sessions yet, so it is the one that refuses the method.
+          assert answer["payload"]["error"]["code"] == -32601, answer
+          assert "on this daemon" in answer["payload"]["error"]["message"], answer
+
       with subtest("a restart rotates the daemon token and the old one is refused"):
           before = show(daemon_unit, "InvocationID")
           machine.succeed(f"systemctl restart {daemon_unit}")
@@ -388,6 +407,10 @@ pkgs.testers.runNixOSTest {
           assert show(daemon_unit, "ExecMainStatus") == "2", show(daemon_unit, "ExecMainStatus")
           assert show(daemon_unit, "NRestarts") == "0", show(daemon_unit, "NRestarts")
           assert "the coordinator refused the daemon token, so the daemon was revoked" in journal_of(daemon_unit)
+
+          answer = call(thread_read(4))
+          assert answer["payload"]["id"] == 4, answer
+          assert answer["payload"]["error"]["code"] == -32001, answer
 
       with subtest("enrollment, rotation and revocation are in the audit log"):
           # The bootstrap and the login wrote events of their own before these.

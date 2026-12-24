@@ -34,6 +34,8 @@ A kind with the direction `client_to_coordinator` is answered by the coordinator
 
 **Reconnect.** Nothing a client holds refers to a daemon connection. Once a daemon reconnects, its next request reaches the new connection, and requests in flight at the loss have already been answered with -32001, so the client retries them.
 
+**Daemon.** Until the daemon hosts sessions, `angelia-daemon` answers each routed request with method not found under the routing of the request, so the answer returns to the client that asked. A request whose payload method differs from its kind is an invalid request, and notifications and responses get no answer. The NixOS VM test of [ADR 0036](0036-nixos-modules.md) sends `thread/read` through the coordinator and reads the daemon's answer, and after the revocation it reads -32001 for the same request.
+
 **Across replicas.** Delivery across replicas is out of scope. A client on one replica gets -32001 for a daemon connected to another, and a deployment runs one replica until M5, as ADR 0047 says. A router across replicas implements the same two methods and publishes what the local registries do not hold over Postgres `LISTEN/NOTIFY` or NATS. The requests a daemon connection carried stay with the replica that holds its socket, since that replica sees the connection end.
 
 ## Consequences

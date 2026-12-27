@@ -3,6 +3,7 @@
 // are declared here until they move into the schema.
 import type {
   AccountSession,
+  DaemonId,
   ProtocolVersion,
   TenantId,
 } from "@angelia/protocol";
@@ -26,6 +27,7 @@ export const PASSKEY_REGISTER_PATH = "/api/v1/passkeys/register";
 export const PASSKEY_REMOVE_PATH = "/api/v1/passkeys/remove";
 export const PASSKEY_LOGIN_OPTIONS_PATH = "/api/v1/passkeys/login/options";
 export const PASSKEY_LOGIN_PATH = "/api/v1/passkeys/login";
+export const DAEMONS_PATH = "/api/v1/daemons";
 
 /** The answer of `GET /api/v1/status`. */
 export interface CoordinatorStatus {
@@ -42,6 +44,17 @@ export interface PasskeyInfo {
   id: string;
   created_at: number;
   last_used_at: number | null;
+}
+
+/** An enrolled daemon as `GET /api/v1/daemons` lists it, with times in Unix seconds. */
+export interface DaemonInfo {
+  id: DaemonId;
+  tenant: TenantId;
+  /** The name the daemon enrolled with, when it gave one. */
+  name: string | null;
+  enrolled_by: string;
+  enrolled_at: number;
+  revoked_at: number | null;
 }
 
 /** The body of `POST /api/v1/login`. */
@@ -144,6 +157,11 @@ export class CoordinatorApi {
 
   bootstrap(body: BootstrapBody): Promise<LoggedIn> {
     return this.call<LoggedIn>("POST", BOOTSTRAP_PATH, body);
+  }
+
+  /** Every daemon of the tenant, revoked ones included, under ADR 0045. */
+  daemons(): Promise<{ daemons: DaemonInfo[] }> {
+    return this.call("GET", DAEMONS_PATH);
   }
 
   passkeys(): Promise<{ passkeys: PasskeyInfo[] }> {

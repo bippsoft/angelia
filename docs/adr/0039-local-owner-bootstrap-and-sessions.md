@@ -2,6 +2,7 @@
 
 - Status: Accepted
 - Date: 2026-12-23
+- Amended: 2026-12-26, the logout event in the transaction of the session deletion
 
 ## Context
 
@@ -36,7 +37,7 @@ The hash is stored as a PHC string, which names its own parameters, so raising t
 
 **Sessions.** `Accounts::login` verifies the password and issues a session token of `ags_` followed by 32 random bytes in unpadded base64url. Storage keeps the token's SHA-256 digest, the user id, the creation time and the expiry. A session lasts seven days from login and is not extended by use. A session can drive agents that run commands on development hosts, but it cannot land a change, since landing requires the user's own signature. Seven days bounds a stolen token while asking the owner to log in about once a week.
 
-Expiry is enforced in the storage query, which finds a session only while its expiry is later than the time the caller passes. That time comes from the coordinator's clock and not from the database, so a Postgres server with a skewed clock decides nothing and tests control time. Each login deletes expired rows. `Accounts::session` returns the user and the expiry for a presented token, and it returns nothing for a token of the wrong shape without a query. `Accounts::logout` deletes one session.
+Expiry is enforced in the storage query, which finds a session only while its expiry is later than the time the caller passes. That time comes from the coordinator's clock and not from the database, so a Postgres server with a skewed clock decides nothing and tests control time. Each login deletes expired rows. `Accounts::session` returns the user and the expiry for a presented token, and it returns nothing for a token of the wrong shape without a query. `Accounts::logout` deletes one session. When the session was valid, `AuthStorage::delete_session` appends its `logged_out` event in the same transaction, so a failed append rolls the deletion back and the session stays valid.
 
 **Storage.** The new operations form the `AuthStorage` trait in `storage::auth`. `Storage` requires it as a supertrait beside the `AuditLog` of [ADR 0038](0038-audit-log-schema-and-api.md), so `Arc<dyn Storage>` reaches users, the audit log and accounts, while the methods of `Storage` itself stay unchanged. The shared cases live in `storage::conformance::auth`, and `storage_tests!` expands them for every backend. Digests are a `TokenHash`. The SQLite tables come from `0003_local_accounts.sql`, after the audit log's `0002_audit.sql`. A Postgres backend stores digests as `bytea`.
 

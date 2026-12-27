@@ -24,6 +24,16 @@ pub(crate) trait RawStatement {
     async fn execute_raw(&self, sql: &str) -> Result<u64, sqlx::Error>;
 }
 
+/// Removes `action` from the lookup table that `audit_events.action`
+/// references, so appending an event with it fails on every backend.
+pub(crate) async fn refuse_action(storage: &impl RawStatement, action: AuditAction) {
+    let sql = format!(
+        "DELETE FROM audit_actions WHERE name = '{}'",
+        action.as_str()
+    );
+    assert_eq!(storage.execute_raw(&sql).await.unwrap(), 1);
+}
+
 /// Expands to a module with one test per audit case, each against a fresh fixture.
 ///
 /// `$fixture` names the same async function the caller of `storage_tests!`

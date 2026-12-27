@@ -10,18 +10,27 @@
 //! every transaction committed before it started, so once the first caller
 //! commits, the second finds the token row gone and the owner's password in
 //! place, and reports that the owner exists.
+//!
+//! A logout deletes the session and appends its audit event in one
+//! transaction. A second logout of the same session waits on the row lock
+//! the first one holds and then deletes nothing, so only one appends.
 
+use std::net::IpAddr;
 use std::time::SystemTime;
 
 use async_trait::async_trait;
 use uuid::Uuid;
 
+use super::audit::insert_event;
 use super::{PostgresStorage, USER_COLUMNS, insert_user};
-use crate::storage::audit::{micros_at_or_after, time_from_micros};
+use crate::storage::audit::{
+    AuditAction, AuditActor, AuditSubject, micros_at_or_after, time_from_micros,
+};
 use crate::storage::auth::{
     AuthStorage, BootstrapOutcome, BootstrapToken, StoredSession, TokenHash,
 };
 use crate::storage::{Identity, StorageError, User, UserId, user_from_row};
+use crate::tenant;
 
 fn token_hash(bytes: &[u8]) -> Result<TokenHash, StorageError> {
     <[u8; 32]>::try_from(bytes)
@@ -195,12 +204,35 @@ impl AuthStorage for PostgresStorage {
         ))
     }
 
-    async fn delete_session(&self, hash: &TokenHash) -> Result<bool, StorageError> {
-        let result = sqlx::query("DELETE FROM sessions WHERE token_hash = $1")
-            .bind(hash.as_bytes().as_slice())
-            .execute(&self.pool)
+    async fn delete_session(
+        &self,
+        hash: &TokenHash,
+        now: SystemTime,
+        client: IpAddr,
+    ) -> Result<bool, StorageError> {
+        // Dropping the transaction without a commit rolls it back.
+        let mut tx = self.pool.begin().await?;
+        let deleted: Option<(Uuid, i64)> = sqlx::query_as(
+            "DELETE FROM sessions WHERE token_hash = $1 RETURNING user_id, expires_at",
+        )
+        .bind(hash.as_bytes().as_slice())
+        .fetch_optional(&mut *tx)
+        .await?;
+        let Some((user, expires_at)) = deleted else {
+            return Ok(false);
+        };
+        if expires_at > micros_at_or_after(now) {
+            insert_event(
+                &mut *tx,
+                &AuditActor::User(UserId::from_uuid(user)),
+                AuditAction::LoggedOut,
+                &AuditSubject::Tenant(tenant::single_tenant()),
+                Some(client),
+            )
             .await?;
-        Ok(result.rows_affected() > 0)
+        }
+        tx.commit().await?;
+        Ok(true)
     }
 
     async fn delete_expired_sessions(&self, now: SystemTime) -> Result<u64, StorageError> {

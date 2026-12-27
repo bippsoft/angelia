@@ -9,7 +9,8 @@
 //! so an expiry returned here equals the one storage reads back.
 //!
 //! A login, a failed login and a logout each append an audit event under
-//! ADR 0038 with the client address the caller resolved. A failed login
+//! ADR 0038 with the client address the caller resolved. Storage writes the
+//! logout event in the same transaction as the deletion. A failed login
 //! names neither the user nor the username it presented.
 
 use std::net::IpAddr;
@@ -408,15 +409,10 @@ impl Accounts {
         if !is_session_token(token) {
             return Ok(false);
         }
+        // Storage appends the event in the deleting transaction, so of two
+        // logouts of one session only the one that deletes it audits.
         let hash = TokenHash::of(token);
-        let valid = self.storage.session(&hash, now).await?;
-        // Of two logouts of one session, only the one that deletes it audits.
-        let ended = self.storage.delete_session(&hash).await?;
-        if let (true, Some(session)) = (ended, valid) {
-            let actor = AuditActor::User(session.user.id);
-            self.audit(&actor, AuditAction::LoggedOut, client).await?;
-        }
-        Ok(ended)
+        Ok(self.storage.delete_session(&hash, now, client).await?)
     }
 
     /// Hashes a password off the async threads, since Argon2id runs for
@@ -922,7 +918,7 @@ mod tests {
         assert!(
             !harness
                 .storage
-                .delete_session(&TokenHash::of(first.token.expose_secret()))
+                .delete_session(&TokenHash::of(first.token.expose_secret()), later, CLIENT)
                 .await
                 .unwrap()
         );

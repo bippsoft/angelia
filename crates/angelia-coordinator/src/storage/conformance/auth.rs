@@ -3,13 +3,16 @@
 //! [`super::storage_tests!`] calls [`auth_storage_tests!`], so a backend that
 //! runs the shared storage tests runs these too, in a nested `auth` module.
 
+use std::net::{IpAddr, Ipv4Addr};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use super::Fixture;
+use crate::storage::audit::conformance::{RawStatement, refuse_action};
 use crate::storage::{
-    AuthStorage as _, BootstrapOutcome, BootstrapToken, Identity, Storage, StorageError, TokenHash,
-    UserId,
+    AuditAction, AuditActor, AuditSubject, AuthStorage as _, BootstrapOutcome, BootstrapToken,
+    Identity, Storage, StorageError, TokenHash, UserId,
 };
+use crate::tenant;
 
 /// Expands to one test per case, each against a fresh fixture.
 macro_rules! auth_storage_tests {
@@ -33,6 +36,8 @@ macro_rules! auth_storage_tests {
                 unknown_session_is_none,
                 session_for_an_unknown_user_is_rejected,
                 sessions_are_deleted_one_by_one_and_when_expired,
+                logout_appends_its_event_only_for_a_valid_session,
+                a_failed_audit_write_keeps_the_session,
             );
             $crate::storage::conformance::auth::auth_storage_tests!(
                 @fixture $fixture [$(#[$meta])*];
@@ -75,6 +80,9 @@ const PASSWORD_HASH: &str = "$argon2id$v=19$m=65536,t=3,p=4$c2FsdHNhbHRzYWx0c2Fs
 fn t0() -> SystemTime {
     UNIX_EPOCH + Duration::from_secs(1_800_000_000)
 }
+
+/// The address every logout in these cases comes from.
+const CLIENT: IpAddr = IpAddr::V4(Ipv4Addr::new(192, 0, 2, 7));
 
 fn at(offset: u64) -> SystemTime {
     t0() + Duration::from_secs(offset)
@@ -398,8 +406,18 @@ pub async fn sessions_are_deleted_one_by_one_and_when_expired(storage: &dyn Stor
             .unwrap();
     }
 
-    assert!(storage.delete_session(&TokenHash::of("d")).await.unwrap());
-    assert!(!storage.delete_session(&TokenHash::of("d")).await.unwrap());
+    assert!(
+        storage
+            .delete_session(&TokenHash::of("d"), t0(), CLIENT)
+            .await
+            .unwrap()
+    );
+    assert!(
+        !storage
+            .delete_session(&TokenHash::of("d"), t0(), CLIENT)
+            .await
+            .unwrap()
+    );
 
     // `a` expires at 100 and `b` at 200, so both have expired at 200.
     assert_eq!(storage.delete_expired_sessions(at(200)).await.unwrap(), 2);
@@ -412,7 +430,73 @@ pub async fn sessions_are_deleted_one_by_one_and_when_expired(storage: &dyn Stor
             .is_some()
     );
     // The expired rows are gone, not only hidden.
-    assert!(!storage.delete_session(&TokenHash::of("a")).await.unwrap());
+    assert!(
+        !storage
+            .delete_session(&TokenHash::of("a"), at(200), CLIENT)
+            .await
+            .unwrap()
+    );
+}
+
+/// The `(actor, action, client)` of every event whose subject is the tenant,
+/// which in these cases are the logout events.
+async fn tenant_events(storage: &dyn Storage) -> Vec<(AuditActor, AuditAction, Option<IpAddr>)> {
+    let subject = AuditSubject::Tenant(tenant::single_tenant());
+    let events = storage.audit_events_for_subject(&subject).await.unwrap();
+    events
+        .into_iter()
+        .map(|event| (event.actor, event.action, event.client))
+        .collect()
+}
+
+/// Deletes the session of the token `name` at `now` and returns whether it existed.
+async fn logout(storage: &dyn Storage, name: &str, now: SystemTime) -> bool {
+    let hash = TokenHash::of(name);
+    storage.delete_session(&hash, now, CLIENT).await.unwrap()
+}
+
+pub async fn logout_appends_its_event_only_for_a_valid_session(storage: &dyn Storage) {
+    let user = storage.create_user(&owner(), None).await.unwrap();
+    for (name, expires_in) in [("valid", 100), ("expired", 50)] {
+        storage
+            .create_session(&TokenHash::of(name), user.id, t0(), at(expires_in))
+            .await
+            .unwrap();
+    }
+
+    // An unknown session and one that expires at `now` are deleted without an event.
+    assert!(!logout(storage, "unknown", at(50)).await);
+    assert!(logout(storage, "expired", at(50)).await);
+    assert_eq!(tenant_events(storage).await, Vec::new());
+
+    // Of two logouts of one session, only the one that deletes it appends.
+    assert!(logout(storage, "valid", at(50)).await);
+    assert!(!logout(storage, "valid", at(50)).await);
+    let logged_out = (
+        AuditActor::User(user.id),
+        AuditAction::LoggedOut,
+        Some(CLIENT),
+    );
+    assert_eq!(tenant_events(storage).await, vec![logged_out]);
+}
+
+pub async fn a_failed_audit_write_keeps_the_session(storage: &(impl Storage + RawStatement)) {
+    let user = storage.create_user(&owner(), None).await.unwrap();
+    let hash = TokenHash::of("session");
+    storage
+        .create_session(&hash, user.id, t0(), at(100))
+        .await
+        .unwrap();
+
+    refuse_action(storage, AuditAction::LoggedOut).await;
+    let refused = storage.delete_session(&hash, at(10), CLIENT).await;
+    assert!(
+        matches!(refused, Err(StorageError::Query(_))),
+        "{refused:?}"
+    );
+    let kept = storage.session(&hash, at(10)).await.unwrap();
+    assert_eq!(kept.map(|session| session.user), Some(user));
+    assert_eq!(tenant_events(storage).await, Vec::new());
 }
 
 pub async fn owner_and_sessions_survive_reopen(fixture: &impl Fixture) {

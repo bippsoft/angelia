@@ -231,8 +231,9 @@ async fn logout(server: &Server, request: Request<Incoming>, peer: SocketAddr) -
         .accounts
         .logout(token, client, SystemTime::now())
         .await;
-    // A logout that failed may have deleted the session before its audit
-    // event, so its connections close in that case too.
+    // A failed logout rolls its deletion back, but an error from the commit
+    // itself leaves unknown whether the session is gone, so its connections
+    // close in that case too.
     if !matches!(ended, Ok(false)) {
         let _ = server.revoked.send(TokenHash::of(token));
     }

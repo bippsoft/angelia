@@ -5,18 +5,28 @@
 //! Completing the bootstrap runs under `BEGIN IMMEDIATE`, which takes the
 //! write lock before the first read, so two callers presenting the same
 //! token are serialized and only the first finds it.
+//!
+//! A logout deletes the session and appends its audit event in one
+//! transaction under `BEGIN IMMEDIATE`, on the durable connection of
+//! ADR 0056, so the session it ends cannot come back after power loss.
 
+use std::net::IpAddr;
 use std::time::SystemTime;
 
 use async_trait::async_trait;
+use sqlx::Connection as _;
 use uuid::fmt::Hyphenated;
 
+use super::audit::insert_event;
 use super::{SqliteStorage, decode};
-use crate::storage::audit::{micros_at_or_after, time_from_micros};
+use crate::storage::audit::{
+    AuditAction, AuditActor, AuditSubject, micros_at_or_after, time_from_micros,
+};
 use crate::storage::auth::{
     AuthStorage, BootstrapOutcome, BootstrapToken, StoredSession, TokenHash,
 };
 use crate::storage::{Identity, StorageError, User, UserId, user_insert_error};
+use crate::tenant;
 
 /// A user row followed by the password hash.
 type UserWithPassword = (Hyphenated, String, String, Option<String>, String);
@@ -195,15 +205,36 @@ impl AuthStorage for SqliteStorage {
         ))
     }
 
-    async fn delete_session(&self, hash: &TokenHash) -> Result<bool, StorageError> {
-        // A logout runs on the durable connection of ADR 0056, so the session
-        // it ends cannot come back after power loss.
+    async fn delete_session(
+        &self,
+        hash: &TokenHash,
+        now: SystemTime,
+        client: IpAddr,
+    ) -> Result<bool, StorageError> {
         let mut connection = self.durable_connection().await?;
-        let result = sqlx::query("DELETE FROM sessions WHERE token_hash = ?")
-            .bind(hash.as_bytes().as_slice())
-            .execute(&mut *connection)
+        // Dropping the transaction without a commit rolls it back.
+        let mut tx = connection.begin_with("BEGIN IMMEDIATE").await?;
+        let deleted: Option<(Hyphenated, i64)> = sqlx::query_as(
+            "DELETE FROM sessions WHERE token_hash = ? RETURNING user_id, expires_at",
+        )
+        .bind(hash.as_bytes().as_slice())
+        .fetch_optional(&mut *tx)
+        .await?;
+        let Some((user, expires_at)) = deleted else {
+            return Ok(false);
+        };
+        if expires_at > micros_at_or_after(now) {
+            insert_event(
+                &mut *tx,
+                &AuditActor::User(UserId::from_uuid(user.into_uuid())),
+                AuditAction::LoggedOut,
+                &AuditSubject::Tenant(tenant::single_tenant()),
+                Some(client),
+            )
             .await?;
-        Ok(result.rows_affected() > 0)
+        }
+        tx.commit().await?;
+        Ok(true)
     }
 
     async fn delete_expired_sessions(&self, now: SystemTime) -> Result<u64, StorageError> {

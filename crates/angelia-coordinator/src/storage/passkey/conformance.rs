@@ -8,7 +8,7 @@
 use std::net::{IpAddr, Ipv4Addr};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use crate::storage::audit::conformance::RawStatement;
+use crate::storage::audit::conformance::{RawStatement, refuse_action};
 use crate::storage::conformance::Fixture;
 use crate::storage::{
     AuditAction, AuditActor, AuditSubject, ChallengePurpose, Identity, Passkey, PasskeyChallenge,
@@ -375,16 +375,6 @@ pub async fn registration_and_removal_append_their_events(storage: &dyn Storage)
         passkey_events(storage, b"key").await,
         vec![registered, removed]
     );
-}
-
-/// Removes `action` from the lookup table that `audit_events.action`
-/// references, so appending an event with it fails on every backend.
-async fn refuse_action(storage: &impl RawStatement, action: AuditAction) {
-    let sql = format!(
-        "DELETE FROM audit_actions WHERE name = '{}'",
-        action.as_str()
-    );
-    assert_eq!(storage.execute_raw(&sql).await.unwrap(), 1);
 }
 
 pub async fn a_failed_audit_write_rolls_back_registration_and_removal(

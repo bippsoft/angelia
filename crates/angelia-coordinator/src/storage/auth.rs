@@ -10,6 +10,7 @@
 //! early and never late.
 
 use std::fmt;
+use std::net::IpAddr;
 use std::time::SystemTime;
 
 use async_trait::async_trait;
@@ -146,8 +147,18 @@ pub trait AuthStorage: Send + Sync {
         now: SystemTime,
     ) -> Result<Option<StoredSession>, StorageError>;
 
-    /// Deletes one session and returns whether it existed.
-    async fn delete_session(&self, hash: &TokenHash) -> Result<bool, StorageError>;
+    /// Deletes one session and returns whether it existed. When the session
+    /// was valid at `now`, its `logged_out` event for a request from `client`
+    /// is appended in the same transaction, with the session's user as the
+    /// actor and the single tenant as the subject, so neither commits without
+    /// the other. An expired session is deleted without an event, and a
+    /// failed append leaves the session in place.
+    async fn delete_session(
+        &self,
+        hash: &TokenHash,
+        now: SystemTime,
+        client: IpAddr,
+    ) -> Result<bool, StorageError>;
 
     /// Deletes every session that has expired at `now` and returns how many.
     async fn delete_expired_sessions(&self, now: SystemTime) -> Result<u64, StorageError>;

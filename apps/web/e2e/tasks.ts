@@ -3,12 +3,21 @@
 // It logs in as the owner over HTTP, enrolls a daemon with a join token,
 // and speaks JSON-RPC with the session token as a bearer, as the desktop app
 // of ADR 0053 does.
-import { type Connect, ProtocolClient } from "@angelia/client";
+import {
+  type Connect,
+  errorCode,
+  ProtocolClient,
+  RpcError,
+} from "@angelia/client";
 import type { DaemonId, Task, TaskState } from "@angelia/protocol";
 
 import { type Coordinator, PASSWORD } from "./coordinator.ts";
 
-async function post<T>(url: string, body: unknown, token?: string): Promise<T> {
+export async function post<T>(
+  url: string,
+  body: unknown,
+  token?: string,
+): Promise<T> {
   const answer = await fetch(url, {
     method: "POST",
     headers: {
@@ -20,6 +29,15 @@ async function post<T>(url: string, body: unknown, token?: string): Promise<T> {
   if (!answer.ok)
     throw new Error(`${url} answered ${answer.status}: ${await answer.text()}`);
   return (await answer.json()) as T;
+}
+
+/** Logs in as the owner over HTTP and returns the session token. */
+export async function ownerToken(coordinator: Coordinator): Promise<string> {
+  const { token } = await post<{ token: string }>(
+    `${coordinator.url}/api/v1/login`,
+    { username: "owner", password: PASSWORD },
+  );
+  return token;
 }
 
 /** Node's WebSocket, which takes headers beside the standard arguments. */
@@ -40,10 +58,7 @@ export class TaskDriver {
   /** Enrolls a daemon and connects. The owner must exist. */
   static async connect(coordinator: Coordinator): Promise<TaskDriver> {
     const api = `${coordinator.url}/api/v1`;
-    const { token } = await post<{ token: string }>(`${api}/login`, {
-      username: "owner",
-      password: PASSWORD,
-    });
+    const token = await ownerToken(coordinator);
     const join = await post<{ token: string }>(
       `${api}/daemons/join-tokens`,
       {},
@@ -90,6 +105,42 @@ export class TaskDriver {
         state,
       });
     return moved;
+  }
+
+  /**
+   * Waits until the coordinator routes to `daemon`, since a daemon socket
+   * that just opened may not be registered yet.
+   */
+  async reachable(daemon: DaemonId): Promise<void> {
+    const deadline = Date.now() + 10_000;
+    for (;;) {
+      try {
+        await this.#client.request("repository/list", {}, { daemon });
+        return;
+      } catch (error) {
+        if (Date.now() > deadline) throw error;
+        await new Promise((done) => setTimeout(done, 50));
+      }
+    }
+  }
+
+  /** Waits until the coordinator answers for `daemon` with -32001. */
+  async unreachable(daemon: DaemonId): Promise<void> {
+    const deadline = Date.now() + 10_000;
+    for (;;) {
+      try {
+        await this.#client.request("repository/list", {}, { daemon });
+      } catch (error) {
+        if (
+          error instanceof RpcError &&
+          error.code === errorCode.daemonUnavailable
+        )
+          return;
+      }
+      if (Date.now() > deadline)
+        throw new Error(`the daemon ${daemon} stayed reachable`);
+      await new Promise((done) => setTimeout(done, 50));
+    }
   }
 
   close(): void {

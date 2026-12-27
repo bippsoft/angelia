@@ -3,9 +3,11 @@ import { useParams } from "@tanstack/react-router";
 import { useEffect } from "react";
 
 import { openTask, TASK_STATES, useTasks } from "../tasks.ts";
+import { Preparation } from "./preparation.tsx";
 
 /**
- * One task's fields, until the chat surface takes this view over. The center
+ * One task's fields and, for a task created on this page, its
+ * preparation, until the chat surface takes this view over. The center
  * header names the task and its state.
  */
 export function TaskPage() {
@@ -31,6 +33,7 @@ export function TaskPage() {
   const changed = new Date(task.updated_at);
   return (
     <section className="task-page" aria-label="Session">
+      <Preparation taskId={task.id} />
       <dl>
         <dt>State</dt>
         <dd data-state={task.state}>

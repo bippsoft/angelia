@@ -31,6 +31,12 @@ import {
 } from "../connection.ts";
 import { toggleDetails, toggleInspector, useLayout } from "../layout.ts";
 import { describeApiError } from "../messages.ts";
+import {
+  refreshOffers,
+  repositoryName,
+  resetNewTasks,
+  useOffers,
+} from "../new-task.ts";
 import { useSidebarCommands } from "../sidebar-commands.ts";
 import { resetTasks, TASK_STATES, useTasks } from "../tasks.ts";
 import { SessionFooter } from "./footer.tsx";
@@ -63,12 +69,17 @@ export function Shell() {
     onSuccess: async () => {
       queryClient.removeQueries({ queryKey: sessionKey });
       resetTasks();
+      resetNewTasks();
       await navigate({ to: "/login" });
     },
     onError: () => {
       if (session !== undefined) client.start(session.tenant);
     },
   });
+
+  // The offers name the rows by repository path, so they are listed once
+  // the shell has a session, and again each time the form opens.
+  useEffect(() => void refreshOffers(), []);
 
   // Re-render once a command registers, for the shortcuts shown.
   useCommands(registry);
@@ -92,6 +103,19 @@ export function Shell() {
         },
       ]),
     [],
+  );
+  useEffect(
+    () =>
+      registry.register([
+        {
+          id: "task.new",
+          title: "New task",
+          group: "Tasks",
+          shortcut: "Alt+N",
+          run: () => void navigate({ to: "/new" }),
+        },
+      ]),
+    [navigate],
   );
   const { mutate: logOut, isPending: loggingOut } = logout;
   useEffect(
@@ -181,13 +205,19 @@ const LATER_VIEWS: readonly { name: string; icon: IconName }[] = [
 /** The title of the open task with its state, and the view tabs. */
 function CenterHeader({ inSettings }: { inSettings: boolean }) {
   const { taskId } = useParams({ strict: false });
+  const offers = useOffers();
   const view = useTasks();
   const task = taskId === undefined ? undefined : view.tasks.get(taskId);
+  const onNew = useLocation({
+    select: (location) => location.pathname === "/new",
+  });
   const state = task === undefined ? undefined : TASK_STATES[task.state];
 
   let title = "angelia";
   if (inSettings) title = "Settings";
-  else if (task !== undefined) title = task.repository;
+  else if (onNew) title = "New task";
+  else if (task !== undefined)
+    title = repositoryName(offers, task.daemon, task.repository);
   else if (taskId !== undefined)
     title = view.listed ? "No such session" : "Listing sessions";
 

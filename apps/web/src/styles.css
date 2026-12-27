@@ -74,7 +74,9 @@ button.link {
   text-decoration: underline;
 }
 
-input {
+input,
+select,
+textarea {
   font-size: inherit;
   color: var(--color-foreground);
   background: var(--color-layer_2);
@@ -83,7 +85,13 @@ input {
   width: 100%;
 }
 
+select {
+  font-family: inherit;
+}
+
 input:focus,
+select:focus,
+textarea:focus,
 button:focus-visible,
 a:focus-visible {
   outline: 1px solid var(--color-accent);
@@ -654,6 +662,107 @@ button.segment {
 .swatches span {
   width: 10px;
   height: 16px;
+}
+
+/* The new task form and the preparation of ADR 0068. */
+.new-task .field {
+  display: grid;
+  gap: 6px;
+}
+
+.new-task .field > label {
+  color: var(--color-foreground);
+  font-weight: bold;
+}
+
+.new-task textarea {
+  font-family: var(--font-interface);
+  resize: vertical;
+}
+
+.new-task .offline {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  color: var(--color-muted);
+}
+
+.actions {
+  display: flex;
+  gap: 8px;
+}
+
+.actions button,
+.preparation button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 44px;
+}
+
+.preparation {
+  display: grid;
+  gap: 8px;
+  margin-bottom: 1rem;
+}
+
+.preparation ol {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.preparation li {
+  display: grid;
+  grid-template-columns: 15px 7rem 1fr;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.preparation li[data-status="pending"] {
+  color: var(--color-muted);
+}
+
+.preparation li[data-status="running"] .icon {
+  color: var(--color-accent_text);
+}
+
+.preparation li[data-status="done"] .icon {
+  color: var(--color-success);
+}
+
+.preparation li[data-status="failed"] {
+  color: var(--color-danger);
+}
+
+.preparation li[data-status="approval"] {
+  color: var(--color-warning);
+}
+
+.preparation .step-detail {
+  overflow-wrap: anywhere;
+}
+
+.preparation pre {
+  margin: 0;
+  max-height: 16rem;
+  overflow: auto;
+  padding: 8px 10px;
+  background: var(--color-layer_2);
+  border: 1px solid var(--color-border_2);
+  white-space: pre-wrap;
+}
+
+.preparation .envrc {
+  display: grid;
+  gap: 8px;
+  justify-items: start;
+}
+
+.preparation .envrc pre {
+  justify-self: stretch;
 }
 
 /* A narrow window stacks the columns, after the inspector has collapsed. */

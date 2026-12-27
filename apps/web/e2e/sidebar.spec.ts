@@ -83,7 +83,7 @@ test("keyboard commands move between sessions and to the one that needs you", as
   await tasks.create("gamma");
   await tasks.move(beta, "preparing", "running", "waiting");
 
-  const rows = sidebar(page).getByRole("link");
+  const rows = sidebar(page).getByRole("list").getByRole("link");
   await expect(rows).toHaveCount(3);
   const names = await rows.locator(".task-name").allTextContents();
   const heading = page.getByRole("main").getByRole("heading", { level: 1 });

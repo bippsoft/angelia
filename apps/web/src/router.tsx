@@ -5,6 +5,7 @@
 // | `/setup` | First-run setup, only while no owner exists |
 // | `/login` | Login, only once the owner exists |
 // | `/` | The shell, which needs a session |
+// | `/new` | The new task form |
 // | `/tasks/$taskId` | One task, opened from the session sidebar |
 // | `/settings` | Settings, Appearance |
 import { PROTOCOL_VERSION } from "@angelia/client";
@@ -25,6 +26,7 @@ import {
 } from "./connection.ts";
 import { Home } from "./routes/home.tsx";
 import { LoginPage } from "./routes/login.tsx";
+import { NewTaskPage } from "./routes/new-task.tsx";
 import { VersionMismatch } from "./messages.ts";
 import { NotFound, Root, RootError } from "./routes/root.tsx";
 import { AppearancePage } from "./routes/settings.tsx";
@@ -128,6 +130,12 @@ const homeRoute = createRoute({
   component: Home,
 });
 
+const newTaskRoute = createRoute({
+  getParentRoute: () => shellRoute,
+  path: "new",
+  component: NewTaskPage,
+});
+
 const taskRoute = createRoute({
   getParentRoute: () => shellRoute,
   path: "tasks/$taskId",
@@ -143,7 +151,7 @@ const settingsRoute = createRoute({
 const routeTree = rootRoute.addChildren([
   setupRoute,
   loginRoute,
-  shellRoute.addChildren([homeRoute, taskRoute, settingsRoute]),
+  shellRoute.addChildren([homeRoute, newTaskRoute, taskRoute, settingsRoute]),
 ]);
 
 export const router = createRouter({

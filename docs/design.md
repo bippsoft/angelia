@@ -175,4 +175,5 @@ Angelia is in prerelease. No version numbers are cut until these milestones are 
 | [0065](adr/0065-agent-process-supervision.md) | Agent process supervision |
 | [0066](adr/0066-generated-fallback-flakes.md) | Generated fallback flakes |
 | [0067](adr/0067-landing-commit.md) | Landing commit |
+| [0068](adr/0068-task-creation-flow.md) | Task creation flow |
 | [0069](adr/0069-advisory-exceptions.md) | Advisory exceptions |

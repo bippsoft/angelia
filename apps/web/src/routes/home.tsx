@@ -17,7 +17,10 @@ export function Home() {
       {tasks.size === 0 ? (
         <>
           <h2>No sessions yet</h2>
-          <p>Agent sessions will be listed here once a daemon is enrolled.</p>
+          <p>
+            Start one with New task in the session column, or press{" "}
+            <kbd>{registry.keys("task.new")}</kbd>.
+          </p>
         </>
       ) : (
         <>

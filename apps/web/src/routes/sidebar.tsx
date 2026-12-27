@@ -3,13 +3,21 @@ import { Icon } from "@angelia/ui";
 import { Link, useParams } from "@tanstack/react-router";
 import { type ReactNode, useMemo } from "react";
 
+import { registry } from "../commands.ts";
 import { useLayout } from "../layout.ts";
+import { repositoryName, useOffers } from "../new-task.ts";
 import { isUnread, sidebarTasks, TASK_STATES, useTasks } from "../tasks.ts";
+
+function newTaskTitle(): string {
+  const keys = registry.keys("task.new");
+  return keys === undefined ? "New task" : `New task (${keys})`;
+}
 
 /** The session column of ADR 0058 and ADR 0059, one row per task that is not archived. */
 export function Sidebar({ footer }: { footer: ReactNode }) {
   const view = useTasks();
   const { details } = useLayout();
+  const offers = useOffers();
   const tasks = useMemo(() => sidebarTasks(view.tasks), [view.tasks]);
   const { taskId } = useParams({ strict: false });
   const waiting = tasks.filter((task) => needsUser(task.state)).length;
@@ -26,6 +34,15 @@ export function Sidebar({ footer }: { footer: ReactNode }) {
             </span>
           )}
         </h2>
+        <Link
+          to="/new"
+          className="icon-button"
+          aria-label="New task"
+          title={newTaskTitle()}
+          aria-keyshortcuts={registry.ariaKeys("task.new")}
+        >
+          <Icon name="plus" />
+        </Link>
       </header>
       <div className="column-body">
         {view.error !== undefined && (
@@ -53,7 +70,9 @@ export function Sidebar({ footer }: { footer: ReactNode }) {
                   >
                     <Icon name={state.icon} />
                     <span className="task-text">
-                      <span className="task-name">{task.repository}</span>
+                      <span className="task-name">
+                        {repositoryName(offers, task.daemon, task.repository)}
+                      </span>
                       {details ? (
                         <span className="task-meta">
                           {task.agent} ·{" "}

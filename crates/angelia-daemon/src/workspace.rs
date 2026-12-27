@@ -175,7 +175,11 @@ impl Workspaces {
             Ok(()) => configure(tools, &repo, &path).await,
             Err(error) => Err(error),
         };
-        if let Err(error) = made.and_then(|()| self.save(&updated)) {
+        let made = match made {
+            Ok(()) => self.save(&updated).await,
+            Err(error) => Err(error),
+        };
+        if let Err(error) = made {
             // Nothing records the workspace, so whatever part of it this
             // request made goes again, and a repeated request starts afresh.
             if path.exists() {
@@ -252,17 +256,17 @@ impl Workspaces {
         discard(tools, &repo, &workspace).await?;
         let mut updated = workspaces.clone();
         updated.remove(index);
-        self.save(&updated)?;
+        self.save(&updated).await?;
         *workspaces = updated;
         Ok(true)
     }
 
-    fn save(&self, workspaces: &[Workspace]) -> Result<(), WorkspaceError> {
+    async fn save(&self, workspaces: &[Workspace]) -> Result<(), WorkspaceError> {
         let text = serde_json::to_vec_pretty(&Stored {
             workspaces: workspaces.to_vec(),
         })
         .expect("the records serialize");
-        Ok(enroll::write_private(&self.state, FILE, &text)?)
+        Ok(enroll::store(&self.state, FILE, text).await?)
     }
 }
 

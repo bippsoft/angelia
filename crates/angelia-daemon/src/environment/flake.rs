@@ -182,7 +182,7 @@ impl DevShells {
             output: &output,
             key: key.as_deref(),
         };
-        let built = self.shell(&shell, rebuild, &|| Ok(()), status).await?;
+        let built = self.shell(&shell, rebuild, None, status).await?;
         flake.cache_hit = built.cache_hit;
         flake.build_ms = built.build_ms;
         Ok(Some((
@@ -191,17 +191,18 @@ impl DevShells {
         )))
     }
 
-    /// Takes `shell` from the cache, or builds it after `prepare` ran and
-    /// caches it when it has a key. `rebuild` skips the cache.
+    /// Takes `shell` from the cache, or builds it after writing `prepare`,
+    /// a file named by its directory, name and contents, and caches it when
+    /// it has a key. `rebuild` skips the cache.
     pub(super) async fn shell(
         &self,
         shell: &Shell<'_>,
         rebuild: bool,
-        prepare: &(dyn Fn() -> Result<(), EnvironmentError> + Sync),
+        prepare: Option<(&Path, &str, &[u8])>,
         status: &(dyn Fn(&EnvironmentStatus) + Sync),
     ) -> Result<Built, EnvironmentError> {
         let Some(key) = shell.key else {
-            prepare()?;
+            write(prepare).await?;
             let (variables, build_ms) = self.build(shell, status).await?;
             return Ok(Built {
                 variables,
@@ -229,7 +230,7 @@ impl DevShells {
                 build_ms: cached.build_ms,
             });
         }
-        prepare()?;
+        write(prepare).await?;
         let (variables, build_ms) = self.build(shell, status).await?;
         let cached = Cached {
             shell: shell.output.to_owned(),
@@ -237,7 +238,7 @@ impl DevShells {
             variables,
         };
         let text = serde_json::to_vec_pretty(&cached).expect("the cache entry serializes");
-        enroll::write_private(&self.state.join(DIR), &format!("{key}.json"), &text)?;
+        enroll::store(&self.state.join(DIR), &format!("{key}.json"), text).await?;
         Ok(Built {
             variables: cached.variables,
             cache_hit: false,
@@ -464,3 +465,11 @@ fn hex(bytes: &[u8]) -> String {
 
 #[cfg(test)]
 mod tests;
+
+/// Writes the file `prepare` names, if any, off the runtime thread.
+async fn write(prepare: Option<(&Path, &str, &[u8])>) -> Result<(), EnvironmentError> {
+    if let Some((dir, name, contents)) = prepare {
+        enroll::store(dir, name, contents.to_vec()).await?;
+    }
+    Ok(())
+}

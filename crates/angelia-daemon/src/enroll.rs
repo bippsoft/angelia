@@ -306,6 +306,12 @@ pub async fn off_runtime<T: Send + 'static>(
     }
 }
 
+/// Runs [`write_private`] through [`off_runtime`].
+pub async fn store(dir: &Path, name: &str, contents: Vec<u8>) -> Result<(), EnrollError> {
+    let (dir, name) = (dir.to_owned(), name.to_owned());
+    off_runtime(move || write_private(&dir, &name, &contents)).await
+}
+
 /// Writes `contents` to `name` in `dir` with mode 0600, replacing the file
 /// in one rename so a reader sees the old contents or the new ones. It
 /// blocks on two fsyncs, so the daemon calls it through [`off_runtime`].

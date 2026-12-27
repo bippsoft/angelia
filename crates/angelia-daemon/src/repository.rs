@@ -368,6 +368,9 @@ pub struct Registry {
     state: PathBuf,
     tools: Tools,
     repositories: Mutex<Vec<Repository>>,
+    /// Held across each write of the file, so one registration cannot
+    /// replace another's.
+    writing: tokio::sync::Mutex<()>,
 }
 
 /// Reads the JSON file `name` in the state directory, and a missing file as
@@ -396,6 +399,7 @@ impl Registry {
             state: state.to_owned(),
             tools,
             repositories: Mutex::new(stored.repositories),
+            writing: tokio::sync::Mutex::new(()),
         })
     }
 
@@ -446,8 +450,8 @@ impl Registry {
         let packages = packages.to_vec();
         let (root, vcs) = self.tools.detect(path).await?;
         let path = utf8(&root)?.to_owned();
-        let mut repositories = self.lock();
-        let mut updated = repositories.clone();
+        let _writing = self.writing.lock().await;
+        let mut updated = self.lock().clone();
         let repository = match updated.iter_mut().find(|known| known.path == path) {
             Some(known) => {
                 known.vcs = vcs;
@@ -471,8 +475,8 @@ impl Registry {
             repositories: updated.clone(),
         })
         .expect("the registry serializes");
-        enroll::write_private(&self.state, FILE, &text)?;
-        *repositories = updated;
+        enroll::store(&self.state, FILE, text).await?;
+        *self.lock() = updated;
         Ok(repository)
     }
 

@@ -61,7 +61,7 @@ impl Fixture {
 
     fn approve(&self, workspace: &Workspace) {
         let hash = sha256(&std::fs::read(Path::new(&workspace.path).join(NAME)).unwrap());
-        self.approvals.approve(workspace, &hash).unwrap();
+        block_on(self.approvals.approve(workspace, &hash)).unwrap();
     }
 
     /// `program` in `dir` with the same home and the same direnv state
@@ -141,7 +141,7 @@ fn an_approved_envrc_loads_its_environment_and_the_approval_is_kept() {
     let hash = sha256(b"export FOO=bar\nPATH_add bin\n");
     assert!(reloaded.is_approved(&"re-1".into(), &hash));
     // A repeated approval stores the hash once.
-    reloaded.approve(&workspace, &hash).unwrap();
+    block_on(reloaded.approve(&workspace, &hash)).unwrap();
     let stored: serde_json::Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
     assert_eq!(
         stored,
@@ -177,7 +177,7 @@ fn an_approval_names_the_hash_of_the_file_as_it_is() {
     let fixture = Fixture::new();
     let workspace = fixture.workspace("ta-1", "re-1", "export FOO=bar\n");
     let stale = sha256(b"export FOO=old\n");
-    let error = fixture.approvals.approve(&workspace, &stale).unwrap_err();
+    let error = block_on(fixture.approvals.approve(&workspace, &stale)).unwrap_err();
     assert!(matches!(error, EnvironmentError::Refused(_)), "{error}");
     assert_eq!(
         error.to_error_object().code,
@@ -187,7 +187,7 @@ fn an_approval_names_the_hash_of_the_file_as_it_is() {
     assert!(!fixture.temp.0.join("state").join(FILE).exists());
 
     std::fs::remove_file(Path::new(&workspace.path).join(NAME)).unwrap();
-    let error = fixture.approvals.approve(&workspace, &stale).unwrap_err();
+    let error = block_on(fixture.approvals.approve(&workspace, &stale)).unwrap_err();
     assert!(error.to_string().contains("has no .envrc"), "{error}");
 }
 

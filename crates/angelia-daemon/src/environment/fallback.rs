@@ -22,7 +22,6 @@ use sha2::{Digest as _, Sha256};
 
 use super::flake::{self, DevShells, Shell};
 use super::{EnvironmentError, ResolvedEnvironment};
-use crate::enroll;
 
 /// The directory in the state directory holding the generated flakes.
 pub const DIR: &str = "fallback";
@@ -84,11 +83,8 @@ impl Fallback {
             output: &output,
             key: Some(&key),
         };
-        let prepare = || -> Result<(), EnvironmentError> {
-            enroll::write_private(&dir, FILE, text.as_bytes())?;
-            Ok(())
-        };
-        let built = devshells.shell(&shell, rebuild, &prepare, status).await?;
+        let prepare = Some((dir.as_path(), FILE, text.as_bytes()));
+        let built = devshells.shell(&shell, rebuild, prepare, status).await?;
         let flake = FlakeShell {
             shell: output,
             lock: None,

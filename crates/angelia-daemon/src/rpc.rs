@@ -265,6 +265,7 @@ async fn call(host: &Host, routing: &Routing, request: Request) -> Result<Value,
             let workspace = workspace_of(host, &params.task).await?;
             host.approvals
                 .approve(&workspace, &params.sha256)
+                .await
                 .map_err(|error| {
                     eprintln!(
                         "Refused to approve the .envrc of task {}: {error}.",

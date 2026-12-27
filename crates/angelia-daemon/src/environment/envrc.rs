@@ -76,6 +76,9 @@ struct Envrc {
 pub struct Approvals {
     state: PathBuf,
     approved: Mutex<Vec<Approved>>,
+    /// Held across each write of the file, so one approval cannot replace
+    /// another's.
+    writing: tokio::sync::Mutex<()>,
 }
 
 impl Approvals {
@@ -86,6 +89,7 @@ impl Approvals {
         Ok(Self {
             state: state.to_owned(),
             approved: Mutex::new(stored.repositories),
+            writing: tokio::sync::Mutex::new(()),
         })
     }
 
@@ -98,7 +102,11 @@ impl Approvals {
 
     /// Approves the `.envrc` of `workspace` for its repository, when the
     /// file still has the hash `sha256` the user was shown.
-    pub fn approve(&self, workspace: &Workspace, sha256: &str) -> Result<(), EnvironmentError> {
+    pub async fn approve(
+        &self,
+        workspace: &Workspace,
+        sha256: &str,
+    ) -> Result<(), EnvironmentError> {
         let envrc = read(workspace)?.ok_or_else(|| {
             EnvironmentError::Refused(format!("the workspace at {} has no {NAME}", workspace.path))
         })?;
@@ -108,8 +116,8 @@ impl Approvals {
                 envrc.path, envrc.sha256
             )));
         }
-        let mut approved = self.lock();
-        let mut updated = approved.clone();
+        let _writing = self.writing.lock().await;
+        let mut updated = self.lock().clone();
         match updated
             .iter_mut()
             .find(|known| known.repository == workspace.repository)
@@ -125,8 +133,8 @@ impl Approvals {
             repositories: updated.clone(),
         })
         .expect("the approvals serialize");
-        enroll::write_private(&self.state, FILE, &text)?;
-        *approved = updated;
+        enroll::store(&self.state, FILE, text).await?;
+        *self.lock() = updated;
         Ok(())
     }
 

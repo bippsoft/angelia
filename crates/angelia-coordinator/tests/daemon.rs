@@ -943,3 +943,75 @@ async fn tasks_are_created_listed_and_moved_and_changes_reach_subscribers() {
     drop((watcher, other));
     server.stop().await;
 }
+
+/// A `task/report` from a daemon for `task` in `state`.
+fn report(task: &str, state: &str) -> Value {
+    json!({
+        "version": 1,
+        "routing": {"tenant": "default", "kind": "task/report"},
+        "payload": {"jsonrpc": "2.0", "method": "task/report", "params": {"task": task, "state": state}},
+    })
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_daemon_reports_its_own_tasks_and_learns_of_their_archive() {
+    let server = start().await;
+    let (id, token) = server.enrolled().await;
+    let (other_id, other_token) = server.enrolled().await;
+    let mut daemon = server.daemon(id, &token).await;
+    let mut other = server.daemon(other_id, &other_token).await;
+    let mut client = server.client().await;
+
+    send(
+        &mut client,
+        &coordinator_request("task/list", 1, json!({"subscribe": true})),
+    )
+    .await;
+    receive(&mut client).await;
+    let create = json!({"daemon": id.to_string(), "repository": "angelia", "agent": "claude"});
+    send(&mut client, &coordinator_request("task/create", 2, create)).await;
+    let task = receive(&mut client).await["payload"]["result"].clone();
+    receive(&mut client).await;
+    let task_id = task["id"].as_str().unwrap().to_owned();
+    let update = json!({"task": task_id, "state": "preparing"});
+    send(&mut client, &coordinator_request("task/update", 3, update)).await;
+    receive(&mut client).await;
+    receive(&mut client).await;
+
+    // Another daemon's report, a report the table refuses and a report of
+    // the stored state change nothing, so the first change the subscriber
+    // sees is the daemon's own report.
+    send(&mut other, &report(&task_id, "running")).await;
+    send(&mut daemon, &report(&task_id, "landed")).await;
+    send(&mut daemon, &report(&task_id, "preparing")).await;
+    send(&mut daemon, &report(&task_id, "running")).await;
+    let note = receive(&mut client).await;
+    assert_eq!(note["payload"]["method"], "task/changed");
+    let moved = &note["payload"]["params"]["task"];
+    assert_eq!(moved["state"], "running", "{note}");
+    assert_eq!(moved["revision"], 3, "{note}");
+
+    // Archiving the task tells its daemon.
+    let archive = json!({"task": task_id, "state": "archived"});
+    send(&mut client, &coordinator_request("task/update", 4, archive)).await;
+    assert_eq!(
+        receive(&mut client).await["payload"]["result"]["state"],
+        "archived"
+    );
+    let told = receive(&mut daemon).await;
+    assert_eq!(
+        told["routing"],
+        json!({"tenant": "default", "daemon": id.to_string(), "kind": "task/archived"})
+    );
+    assert_eq!(told["payload"]["params"], json!({"task": task_id}));
+
+    // A later report of the archived task, such as after a reconnect, is
+    // answered with the archive again.
+    send(&mut daemon, &report(&task_id, "review")).await;
+    assert_eq!(
+        receive(&mut daemon).await["payload"]["method"],
+        "task/archived"
+    );
+    drop((daemon, other, client));
+    server.stop().await;
+}

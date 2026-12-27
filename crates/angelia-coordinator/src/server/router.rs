@@ -10,6 +10,7 @@
 //! | client | `daemon_to_client` | `routing.daemon`, as an answer to its request |
 //! | daemon | `daemon_to_client` | `routing.client`, or every client of the tenant |
 //! | daemon | `client_to_daemon` | `routing.client`, as an answer to its request |
+//! | daemon | `daemon_to_coordinator` | the coordinator itself, under ADR 0065 |
 //!
 //! Every message a client sends names the client's tenant, a daemon and a
 //! session that holds [`Permission::UseDaemons`]. The coordinator writes
@@ -173,6 +174,11 @@ pub(super) async fn from_daemon(
     routing.daemon = Some(daemon.clone());
     match method::direction(&routing.kind) {
         Some(Direction::DaemonToClient) => {}
+        // The coordinator is the receiver, so it reads this payload.
+        Some(Direction::DaemonToCoordinator) => {
+            super::tasks::report(server, daemon, tenant, &envelope).await;
+            return;
+        }
         Some(Direction::ClientToDaemon) => {
             let Some(client) = &routing.client else {
                 tracing::warn!(kind = %routing.kind, "refused an answer that names no client");

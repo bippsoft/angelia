@@ -1,4 +1,5 @@
-//! The task methods of ADR 0054, which the coordinator answers from storage.
+//! The task methods of ADR 0054, which the coordinator answers from storage,
+//! and the task reports of ADR 0065 between the coordinator and a daemon.
 //!
 //! `task/create`, `task/list` and `task/update` arrive as an [`rpc::Call`]
 //! once the tenant check passed. After each create and each stored update the
@@ -6,19 +7,30 @@
 //! the tenant that called `task/list` with `subscribe`. A client that sees a
 //! task twice keeps the higher revision, since a change and a listing can
 //! cross on the way.
+//!
+//! A daemon sends `task/report` for its own tasks, and the coordinator
+//! stores the state it names when the transition table allows the move. A
+//! report of the stored state changes nothing, so a daemon can repeat its
+//! reports after a reconnect. A report for a task of another daemon or
+//! tenant is dropped. When a task is archived, by a client or before a
+//! daemon's report arrives, the coordinator sends `task/archived` to the
+//! task's daemon, which stops its agent. A daemon that is not connected
+//! then learns of the archive when it reports the task again after it
+//! reconnects.
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use angelia_protocol::agent::{TaskArchived, TaskReport};
 use angelia_protocol::method::{
-    NotificationMethod as _, RequestMethod as _, TaskChangedNotice, TaskCreate, TaskList,
-    TaskUpdate,
+    NotificationMethod as _, RequestMethod as _, TaskArchivedNotice, TaskChangedNotice, TaskCreate,
+    TaskList, TaskReportNotice, TaskUpdate,
 };
 use angelia_protocol::task::{
-    Task, TaskChanged, TaskCreateParams, TaskListParams, TaskListResult, TaskTransitionRefused,
-    TaskUpdateParams,
+    Task, TaskChanged, TaskCreateParams, TaskListParams, TaskListResult, TaskState,
+    TaskTransitionRefused, TaskUpdateParams,
 };
 use angelia_protocol::{
-    ClientId, Envelope, ErrorObject, Message, Response, Routing, TenantId, error_code,
+    ClientId, DaemonId, Envelope, ErrorObject, Message, Response, Routing, TenantId, error_code,
 };
 use serde_json::Value;
 
@@ -141,7 +153,12 @@ async fn update(
         .await
         .map_err(|error| internal(&error))?;
     match outcome {
-        UpdateOutcome::Updated(task) => changed(server, tenant, task),
+        UpdateOutcome::Updated(task) => {
+            if task.state == TaskState::Archived {
+                archived(server, &task).await;
+            }
+            changed(server, tenant, task)
+        }
         UpdateOutcome::Refused { task, to } => {
             let mut error = ErrorObject::new(
                 error_code::TASK_TRANSITION_REFUSED,
@@ -159,6 +176,110 @@ async fn update(
             Err(error)
         }
         UpdateOutcome::Unknown => Err(not_found()),
+    }
+}
+
+/// Takes `task/report` from the daemon `daemon` of `tenant`. A report that
+/// does not decode or names a task of another daemon is dropped, since a
+/// notification has no answer.
+pub(super) async fn report(
+    server: &Server,
+    daemon: &DaemonId,
+    tenant: &TenantId,
+    envelope: &Envelope,
+) {
+    let params = match envelope.frame() {
+        Ok(Message::Notification(notification))
+            if notification.method == TaskReportNotice::NAME =>
+        {
+            notification.params
+        }
+        _ => {
+            tracing::warn!("dropped a task report that is not a `task/report` notification");
+            return;
+        }
+    };
+    let report: TaskReport = match rpc::params(params) {
+        Ok(report) => report,
+        Err(error) => {
+            tracing::warn!(message = %error.message, "dropped a task report that does not decode");
+            return;
+        }
+    };
+    let Some(id) = storage::TaskId::parse(report.task.as_str()) else {
+        tracing::warn!(task = %report.task, "dropped a report for a task id that is not one");
+        return;
+    };
+    let task = match server.storage.task(tenant.as_str(), id).await {
+        Ok(Some(task)) if task.daemon.to_string() == daemon.as_str() => task,
+        Ok(_) => {
+            tracing::warn!(task = %id, "dropped a report for a task this daemon does not hold");
+            return;
+        }
+        Err(error) => {
+            tracing::error!(%error, "cannot read the task of a report");
+            return;
+        }
+    };
+    if task.state == TaskState::Archived {
+        archived(server, &task).await;
+        return;
+    }
+    if task.state == report.state {
+        return;
+    }
+    let change = TaskChange {
+        state: Some(report.state),
+        workspace: None,
+    };
+    match server
+        .storage
+        .update_task(tenant.as_str(), id, &change, SystemTime::now())
+        .await
+    {
+        Ok(UpdateOutcome::Updated(task)) => {
+            tracing::info!(task = %id, state = task.state.as_str(), "stored a task report");
+            let _ = changed(server, tenant, task);
+        }
+        Ok(UpdateOutcome::Refused { task, .. }) if task.state == TaskState::Archived => {
+            archived(server, &task).await;
+        }
+        Ok(UpdateOutcome::Refused { task, to }) => tracing::info!(
+            task = %id,
+            from = task.state.as_str(),
+            to = to.as_str(),
+            "refused a task report the transition table does not allow",
+        ),
+        Ok(UpdateOutcome::Unknown) => {}
+        Err(error) => tracing::error!(%error, "cannot store a task report"),
+    }
+}
+
+/// Sends `task/archived` to the daemon of `task` when it is connected to
+/// this replica.
+async fn archived(server: &Server, task: &storage::Task) {
+    let params = TaskArchived {
+        task: task.id.to_string().as_str().into(),
+    };
+    let Ok(notice) = TaskArchivedNotice::notification(&params) else {
+        return;
+    };
+    let routing = Routing {
+        daemon: Some(task.daemon.to_string().into()),
+        ..Routing::new(task.tenant.as_str().into(), TaskArchivedNotice::NAME)
+    };
+    let Some(text) = rpc::envelope(routing, &Message::Notification(notice))
+        .and_then(|envelope| serde_json::to_string(&envelope).ok())
+    else {
+        return;
+    };
+    if server
+        .daemon_connections
+        .send(task.daemon, text)
+        .await
+        .is_err()
+    {
+        tracing::debug!(daemon = %task.daemon, task = %task.id, "the daemon of an archived task is not connected");
     }
 }
 

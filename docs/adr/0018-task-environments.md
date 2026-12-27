@@ -3,6 +3,7 @@
 - Status: Accepted
 - Date: 2026-12-19
 - Amended: 2026-12-26, the flake cache key covers `flake.nix` and every tracked `.nix` file under ADR 0062
+- Amended: 2026-12-27, the fallback flake, its key and the protected flake files under ADR 0066
 
 ## Context
 
@@ -19,11 +20,11 @@ Before an agent starts, the daemon resolves and builds the task environment in t
 3. `devenv.nix`.
 4. A fallback flake generated from Angelia project configuration, for repositories with no Nix.
 
-Flake and fallback environments are built with `nix print-dev-env` and cached under a key that covers the system, the flake output, `flake.lock` and every `.nix` file git tracks in the workspace, so a change to `flake.nix` that leaves `flake.lock` unchanged still rebuilds the shell. [ADR 0062](0062-flake-devshell-environments.md) defines the key, the project configuration that names a shell and the status a client receives. The agent process is launched inside the result.
+Flake and fallback environments are built with `nix print-dev-env`. A flake shell is cached under a key that covers the system, the flake output, `flake.lock` and every `.nix` file git tracks in the workspace, so a change to `flake.nix` that leaves `flake.lock` unchanged still rebuilds the shell. [ADR 0062](0062-flake-devshell-environments.md) defines that key, the project configuration that names a shell and the status a client receives. The fallback flake lives in the daemon's state directory, takes the daemon's own nixpkgs as its input and is cached under a key over its generated text, which [ADR 0066](0066-generated-fallback-flakes.md) defines with the `packages` of project configuration. The agent process is launched inside the result.
 
 The daemon allows an `.envrc` only when its content hash matches a hash the user approved for that repository. A changed `.envrc`, including one an agent edited, becomes an approval request in the UI and is never allowed automatically.
 
-During a task the agent may not edit `flake.nix` or `flake.lock`. Environment changes go through Nix MCP tools that arrive in M2, and drift in `flake.lock` is flagged in the UI.
+During a task the agent may not edit `flake.nix` or `flake.lock`, and ADR 0066 clears their write bits in the task workspace before the environment resolves. Environment changes go through Nix MCP tools that arrive in M2, and drift in `flake.lock` is flagged in the UI.
 
 The first slice covers `.envrc`, the flake shell and the fallback. devenv support, the Nix MCP tools and a binary cache per coordinator belong to M2. Sandbox tiers generated from the same configuration belong to M3.
 

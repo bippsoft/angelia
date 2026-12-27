@@ -303,7 +303,7 @@ export interface Envelope {
 
 /** The environment the daemon resolved for a task. */
 export interface Environment {
-  /** The devShell, when the source is `flake`. */
+  /** The devShell, when the source is `flake` or `fallback`. */
   flake?: FlakeShell | null;
   /** The names of the variables the environment sets, sorted. */
   set: string[];
@@ -331,7 +331,12 @@ export type EnvironmentSource =
    */
   | "envrc"
   /** A devShell of the workspace's flake, built with `nix print-dev-env`. */
-  | "flake";
+  | "flake"
+  /**
+   * The devShell of a flake the daemon generated from the repository's
+   * `packages`, for a workspace without Nix.
+   */
+  | "fallback";
 
 /** How far the daemon has come with the devShell of a task. */
 export type EnvironmentState =
@@ -433,6 +438,7 @@ export interface FlakeShell {
   /**
    * The SHA-256 of `flake.lock` in the workspace, in hexadecimal. It is
    * absent when the workspace has no lock file, and then nothing is cached.
+   * The generated fallback has no lock file and is cached all the same.
    */
   lock?: string | null;
   /**
@@ -639,6 +645,12 @@ export interface Repository {
    */
   id: RepositoryId;
   /**
+   * The nixpkgs attribute paths, such as `python3` or
+   * `python3Packages.requests`, that the generated fallback flake of
+   * ADR 0066 puts in the shell of a workspace without Nix.
+   */
+  packages?: string[];
+  /**
    * The absolute path of the repository root on the daemon host, with
    * symbolic links resolved.
    */
@@ -678,6 +690,13 @@ export interface RepositoryRefusedData {
 
 /** The params of `repository/register`. */
 export interface RepositoryRegisterParams {
+  /**
+   * The nixpkgs attribute paths the generated fallback flake puts in the
+   * shell of a workspace without Nix. Each is one or more names joined by
+   * `.`, and a name holds only ASCII letters, digits, `_`, `-`, `+` and
+   * `'`. Registering again replaces the list.
+   */
+  packages?: string[];
   /** The absolute path of the repository root on the daemon host. */
   path: string;
   /**

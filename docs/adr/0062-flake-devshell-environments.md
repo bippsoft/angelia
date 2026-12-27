@@ -2,6 +2,7 @@
 
 - Status: Accepted
 - Date: 2026-12-26
+- Amended: 2026-12-27, a workspace with neither source gets the generated fallback of ADR 0066
 
 ## Context
 
@@ -20,7 +21,7 @@ No other tool's source was studied, so ADR 0003 calls for no specification step.
 
 **Project configuration.** Project configuration is per registered repository and lives in the daemon's registry under [ADR 0055](0055-repository-registration-and-version-control-detection.md). Its first member is `shell`, the devShell name that replaces `default`. `repository/register` takes it, `Repository` carries it, and a registration replaces it, so registering without it returns to `default`. A name starts with a letter or `_` and holds only ASCII letters, digits, `_`, `-` and `'`, so it stands in a flake output path without quoting. Any other name is invalid params, -32602.
 
-**Source order.** The daemon tries the flake when the `.envrc` source of ADR 0061 does not apply, which is when the workspace has no `.envrc`. A workspace with `flake.nix` at its root uses the flake. A workspace with neither is refused as ADR 0061 describes.
+**Source order.** The daemon tries the flake when the `.envrc` source of ADR 0061 does not apply, which is when the workspace has no `.envrc`. A workspace with `flake.nix` at its root uses the flake. A workspace with neither gets the generated fallback flake of [ADR 0066](0066-generated-fallback-flakes.md), unless it has `devenv.nix`, which is refused until M2.
 
 **Methods.** The flake shell is resolved by `environment/resolve` of ADR 0061, which gains an optional `rebuild` param. `EnvironmentSource` gains `flake`. `Environment` gains an optional `flake` member, a `FlakeShell` with the flake output as `shell`, the SHA-256 of `flake.lock` as `lock`, `lock_drift`, `cache_hit` and `build_ms`, which is what the environment view of ADR 0059 shows. `environment/status` is a new notification in the direction `daemon_to_client`. The daemon sends it while the shell builds and once more when the build is ready or has failed, and that last one goes out before the answer to the request. It carries an `EnvironmentStatus` with the `task`, the `source`, the `state` of `building`, `ready` or `failed`, the flake output as `shell`, up to 40 lines of the build as `log`, and an `error` once failed. The daemon sends it under the routing of the request without `client` and `request`, so the coordinator passes it to every client of the tenant under [ADR 0051](0051-routing-between-clients-and-daemons.md), and no thread is involved. A failed build is refused with `error_code::ENVIRONMENT_REFUSED`, -32007, whose `data` is that `EnvironmentStatus` in the `failed` state, so the client that asked gets the last lines with the refusal.
 

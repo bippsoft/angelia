@@ -42,6 +42,11 @@ pub struct Repository {
     /// in place of `default`. It is the project configuration of ADR 0018.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub shell: Option<String>,
+    /// The nixpkgs attribute paths, such as `python3` or
+    /// `python3Packages.requests`, that the generated fallback flake of
+    /// ADR 0066 puts in the shell of a workspace without Nix.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub packages: Vec<String>,
 }
 
 /// The params of `repository/register`.
@@ -55,6 +60,12 @@ pub struct RepositoryRegisterParams {
     /// replaces it, so a registration without it returns to `default`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub shell: Option<String>,
+    /// The nixpkgs attribute paths the generated fallback flake puts in the
+    /// shell of a workspace without Nix. Each is one or more names joined by
+    /// `.`, and a name holds only ASCII letters, digits, `_`, `-`, `+` and
+    /// `'`. Registering again replaces the list.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub packages: Vec<String>,
 }
 
 /// The params of `repository/list`.
@@ -91,6 +102,7 @@ mod tests {
             path: "/srv/app".into(),
             vcs: Vcs::Jj,
             shell: None,
+            packages: Vec::new(),
         };
         let value = serde_json::to_value(&repository).unwrap();
         assert_eq!(

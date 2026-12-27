@@ -133,6 +133,34 @@ fn a_registration_names_a_devshell_and_the_next_one_replaces_it() {
 }
 
 #[test]
+fn a_registration_lists_fallback_packages_and_the_next_one_replaces_them() {
+    let temp = TempDir::new();
+    let git = temp.repository("lib", "git", &["init", "-q"]);
+    let state = temp.0.join("state");
+    let registry = Registry::load(&state, Tools::default()).unwrap();
+    let packages = vec!["python3".to_owned(), "python3Packages.requests".to_owned()];
+    let listed = block_on(registry.register_with(path(&git), None, &packages)).unwrap();
+    assert_eq!(listed.packages, packages);
+    let reloaded = Registry::load(&state, Tools::default()).unwrap();
+    assert_eq!(reloaded.list(), vec![listed.clone()]);
+    let plain = block_on(registry.register(path(&git), None)).unwrap();
+    assert_eq!((plain.id, plain.packages), (listed.id, Vec::new()));
+
+    for package in ["", "a..b", ".a", "a.", "a b", "a\"b", "${x}", "a\\b"] {
+        let packages = [package.to_owned()];
+        let error = block_on(registry.register_with(path(&git), None, &packages)).unwrap_err();
+        assert!(
+            matches!(&error, RegisterError::Package(_)),
+            "{package}: {error:?}"
+        );
+        assert_eq!(error.to_error_object().code, error_code::INVALID_PARAMS);
+    }
+    for package in ["hello", "gtk+3", "7zz", "python3Packages.requests", "rust'"] {
+        assert!(check_package(package).is_ok(), "{package}");
+    }
+}
+
+#[test]
 fn a_jj_repository_without_colocation_is_refused_with_the_command() {
     let temp = TempDir::new();
     let dir = temp.repository("app", "jj", &["git", "init", "--no-colocate"]);

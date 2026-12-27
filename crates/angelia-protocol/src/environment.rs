@@ -1,5 +1,5 @@
-//! The environment a daemon resolves for a task, under ADR 0018 and
-//! ADR 0061.
+//! The environment a daemon resolves for a task, under ADR 0018, ADR 0061,
+//! ADR 0062 and ADR 0066.
 //!
 //! A client asks the daemon to resolve the environment of a task that has a
 //! workspace, and the daemon answers with the [`Environment`] it found. The
@@ -20,8 +20,14 @@
 //! of the tenant. A failed build is refused with
 //! [`error_code::ENVIRONMENT_REFUSED`](crate::error_code), whose `data` is
 //! the [`EnvironmentStatus`] in the `failed` state with the last lines of
-//! the build. These methods concern no thread, so their envelopes leave
-//! `routing.thread` out.
+//! the build.
+//!
+//! A workspace with no `.envrc`, no `flake.nix` and no `devenv.nix` gets
+//! the devShell of a flake the daemon generates from the repository's
+//! `packages` under ADR 0066. The flake lives in the daemon's state
+//! directory and never in the workspace. The answer names the source
+//! `fallback` and carries a [`FlakeShell`] as for a flake. These methods
+//! concern no thread, so their envelopes leave `routing.thread` out.
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -38,6 +44,9 @@ pub enum EnvironmentSource {
     Envrc,
     /// A devShell of the workspace's flake, built with `nix print-dev-env`.
     Flake,
+    /// The devShell of a flake the daemon generated from the repository's
+    /// `packages`, for a workspace without Nix.
+    Fallback,
 }
 
 /// How far the daemon has come with the devShell of a task.
@@ -59,6 +68,7 @@ pub struct FlakeShell {
     pub shell: String,
     /// The SHA-256 of `flake.lock` in the workspace, in hexadecimal. It is
     /// absent when the workspace has no lock file, and then nothing is cached.
+    /// The generated fallback has no lock file and is cached all the same.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lock: Option<String>,
     /// Whether `flake.lock` in the workspace differs from the one at the
@@ -101,7 +111,7 @@ pub struct Environment {
     pub set: Vec<String>,
     /// The names of the variables the environment removes, sorted.
     pub unset: Vec<String>,
-    /// The devShell, when the source is `flake`.
+    /// The devShell, when the source is `flake` or `fallback`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub flake: Option<FlakeShell>,
 }

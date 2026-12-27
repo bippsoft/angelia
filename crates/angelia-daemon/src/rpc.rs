@@ -4,12 +4,13 @@
 //! ADR 0055 from its [`Registry`], `workspace/create` and `workspace/remove`
 //! of ADR 0057 and `workspace/diff` of ADR 0063 from its [`Workspaces`],
 //! `environment/resolve` and `envrc/approve` of ADR 0061 from its
-//! [`Approvals`] in the workspace of the task, and every other request with
-//! method not found. The answer keeps the routing of the request, which names the
-//! client in `routing.client` and the id in `routing.request`, so the
-//! coordinator returns it to the client that asked. A request whose payload
-//! method differs from its kind is an invalid request, as ADR 0008 requires
-//! of a receiver. Notifications and responses get no answer.
+//! [`Approvals`], [`DevShells`] and [`Fallback`] in the workspace of the
+//! task, and every other request with method not found. The answer keeps
+//! the routing of the request, which names the client in `routing.client`
+//! and the id in `routing.request`, so the coordinator returns it to the
+//! client that asked. A request whose payload method differs from its kind
+//! is an invalid request, as ADR 0008 requires of a receiver. Notifications
+//! and responses get no answer.
 //!
 //! A `task/archived` notification from the coordinator stops the agent of
 //! the task under ADR 0065, and `environment/resolve` is refused while the
@@ -49,8 +50,9 @@ use serde_json::Value;
 use crate::agent::Supervisor;
 use crate::enroll::EnrollError;
 use crate::environment::envrc::Approvals;
+use crate::environment::fallback::Fallback;
 use crate::environment::flake::DevShells;
-use crate::environment::{self, EnvironmentError, Sources};
+use crate::environment::{self, EnvironmentError, Project, Sources};
 use crate::repository::{Registry, Tools};
 use crate::workspace::Workspaces;
 
@@ -62,6 +64,7 @@ pub struct Host {
     pub approvals: Approvals,
     pub devshells: DevShells,
     pub agents: Supervisor,
+    pub fallback: Fallback,
     /// The text of each notification the daemon sends on its own, which
     /// the open connection passes to the coordinator.
     pub notices: tokio::sync::broadcast::Sender<String>,
@@ -79,6 +82,7 @@ impl Host {
             workspaces: Workspaces::load(state)?,
             approvals: Approvals::load(state)?,
             devshells: DevShells::new(state, "nix".into()),
+            fallback: Fallback::from_env(state),
             notices,
         })
     }
@@ -148,7 +152,7 @@ async fn call(host: &Host, routing: &Routing, request: Request) -> Result<Value,
             let params: RepositoryRegisterParams = params(request.params)?;
             let shell = params.shell.as_deref();
             let repository = registry
-                .register(&params.path, shell)
+                .register_with(&params.path, shell, &params.packages)
                 .await
                 .map_err(|error| {
                     eprintln!("Refused to register {}: {error}.", params.path);
@@ -225,24 +229,26 @@ async fn call(host: &Host, routing: &Routing, request: Request) -> Result<Value,
             let sources = Sources {
                 approvals: &host.approvals,
                 devshells: &host.devshells,
+                fallback: &host.fallback,
                 tools: registry.tools(),
             };
-            let shell = registry
-                .get(&workspace.repository)
-                .and_then(|repository| repository.shell);
+            let repository = registry.get(&workspace.repository);
+            let project = Project {
+                shell: repository
+                    .as_ref()
+                    .and_then(|repository| repository.shell.as_deref()),
+                packages: repository
+                    .as_ref()
+                    .map_or(&[], |repository| repository.packages.as_slice()),
+            };
             let status = |status: &EnvironmentStatus| host.environment_status(routing, status);
-            let (resolved, flake) = environment::resolve(
-                &sources,
-                &workspace,
-                shell.as_deref(),
-                params.rebuild,
-                &status,
-            )
-            .await
-            .map_err(|error| {
-                eprintln!("Refused the environment of task {}: {error}.", params.task);
-                error.to_error_object()
-            })?;
+            let (resolved, flake) =
+                environment::resolve(&sources, &workspace, project, params.rebuild, &status)
+                    .await
+                    .map_err(|error| {
+                        eprintln!("Refused the environment of task {}: {error}.", params.task);
+                        error.to_error_object()
+                    })?;
             println!(
                 "Resolved the environment of task {} from its {:?} with {} variables set and {} removed.",
                 params.task,

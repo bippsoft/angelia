@@ -44,6 +44,11 @@ pub enum RegisterError {
     )]
     Shell(String),
 
+    #[error(
+        "`{0}` is not a nixpkgs attribute path, which joins one or more names by `.`, each holding only ASCII letters, digits, `_`, `-`, `+` and `'`"
+    )]
+    Package(String),
+
     #[error("cannot open {}: {source}", path.display())]
     Unreadable {
         path: PathBuf,
@@ -78,7 +83,9 @@ impl RegisterError {
     /// The JSON-RPC error a client receives for this refusal.
     pub fn to_error_object(&self) -> ErrorObject {
         let code = match self {
-            RegisterError::Relative(_) | RegisterError::Shell(_) => error_code::INVALID_PARAMS,
+            RegisterError::Relative(_) | RegisterError::Shell(_) | RegisterError::Package(_) => {
+                error_code::INVALID_PARAMS
+            }
             RegisterError::State(_) => error_code::INTERNAL_ERROR,
             _ => error_code::REPOSITORY_REFUSED,
         };
@@ -298,6 +305,22 @@ fn check_shell(shell: &str) -> Result<(), RegisterError> {
     }
 }
 
+/// Fails unless `package` is a nixpkgs attribute path whose names can each
+/// stand in a quoted Nix attribute name without an escape.
+fn check_package(package: &str) -> Result<(), RegisterError> {
+    let fits = package.split('.').all(|name| {
+        !name.is_empty()
+            && name
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || "_-+'".contains(c))
+    });
+    if fits {
+        Ok(())
+    } else {
+        Err(RegisterError::Package(package.to_owned()))
+    }
+}
+
 /// `major.minor` from a version such as `0.48.0` or `2.39.5`.
 fn parse_version(version: &str) -> Option<(u64, u64)> {
     let mut parts = version.split('.');
@@ -390,17 +413,37 @@ impl Registry {
     }
 
     /// Registers the repository at `path` with the devShell `shell` of its
-    /// flake. A path registered before keeps its id and takes the version
-    /// control detected now and the `shell` given now.
+    /// flake and no `packages` for the fallback.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "tests register without packages")
+    )]
     pub async fn register(
         &self,
         path: &str,
         shell: Option<&str>,
     ) -> Result<Repository, RegisterError> {
+        self.register_with(path, shell, &[]).await
+    }
+
+    /// Registers the repository at `path` with the devShell `shell` of its
+    /// flake and the nixpkgs `packages` of its generated fallback flake. A
+    /// path registered before keeps its id and takes the version control
+    /// detected now and the `shell` and `packages` given now.
+    pub async fn register_with(
+        &self,
+        path: &str,
+        shell: Option<&str>,
+        packages: &[String],
+    ) -> Result<Repository, RegisterError> {
         if let Some(shell) = shell {
             check_shell(shell)?;
         }
+        for package in packages {
+            check_package(package)?;
+        }
         let shell = shell.map(str::to_owned);
+        let packages = packages.to_vec();
         let (root, vcs) = self.tools.detect(path).await?;
         let path = utf8(&root)?.to_owned();
         let mut repositories = self.lock();
@@ -409,6 +452,7 @@ impl Registry {
             Some(known) => {
                 known.vcs = vcs;
                 known.shell = shell;
+                known.packages = packages;
                 known.clone()
             }
             None => {
@@ -417,6 +461,7 @@ impl Registry {
                     path,
                     vcs,
                     shell,
+                    packages,
                 };
                 updated.push(repository.clone());
                 repository

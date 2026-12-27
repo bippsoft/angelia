@@ -26,6 +26,7 @@ use std::time::{Duration, Instant};
 use angelia_protocol::environment::{
     EnvironmentSource, EnvironmentState, EnvironmentStatus, FlakeShell,
 };
+use angelia_protocol::task::TaskId;
 use angelia_protocol::workspace::Workspace;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
@@ -88,6 +89,27 @@ struct Variable {
 #[derive(Deserialize)]
 struct DevEnv {
     variables: BTreeMap<String, Variable>,
+}
+
+/// One devShell to take from the cache or build.
+pub(super) struct Shell<'a> {
+    pub task: &'a TaskId,
+    pub source: EnvironmentSource,
+    /// The flake reference before `#`, such as the workspace path or
+    /// `path:<dir>`.
+    pub flake: &'a str,
+    /// The flake output, such as `devShells.x86_64-linux.default`.
+    pub output: &'a str,
+    /// The cache key, or `None` to build without caching.
+    pub key: Option<&'a str>,
+}
+
+/// The variables of a devShell and how the daemon came by them.
+pub(super) struct Built {
+    pub variables: BTreeMap<String, String>,
+    pub cache_hit: bool,
+    /// How long the build took, or the one that filled the cache.
+    pub build_ms: u64,
 }
 
 /// The devShells of this daemon and the cache that keeps them.
@@ -153,48 +175,81 @@ impl DevShells {
             Some(_) => key(tools, root, &output).await.map_err(refused)?,
             None => None,
         };
-        let Some(key) = key else {
-            let (variables, build_ms) = self.build(workspace, &output, None, status).await?;
-            flake.build_ms = build_ms;
-            return Ok(Some((resolved(variables), flake)));
+        let shell = Shell {
+            task: &workspace.task,
+            source: EnvironmentSource::Flake,
+            flake: &workspace.path,
+            output: &output,
+            key: key.as_deref(),
+        };
+        let built = self.shell(&shell, rebuild, &|| Ok(()), status).await?;
+        flake.cache_hit = built.cache_hit;
+        flake.build_ms = built.build_ms;
+        Ok(Some((
+            resolved(EnvironmentSource::Flake, built.variables),
+            flake,
+        )))
+    }
+
+    /// Takes `shell` from the cache, or builds it after `prepare` ran and
+    /// caches it when it has a key. `rebuild` skips the cache.
+    pub(super) async fn shell(
+        &self,
+        shell: &Shell<'_>,
+        rebuild: bool,
+        prepare: &(dyn Fn() -> Result<(), EnvironmentError> + Sync),
+        status: &(dyn Fn(&EnvironmentStatus) + Sync),
+    ) -> Result<Built, EnvironmentError> {
+        let Some(key) = shell.key else {
+            prepare()?;
+            let (variables, build_ms) = self.build(shell, status).await?;
+            return Ok(Built {
+                variables,
+                cache_hit: false,
+                build_ms,
+            });
         };
         let building = self
             .building
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .entry(key.clone())
+            .entry(key.to_owned())
             .or_default()
             .clone();
         let _building = building.lock().await;
         let entry = self.state.join(DIR).join(format!("{key}.json"));
         if !rebuild
-            && self.state.join(DIR).join(&key).exists()
+            && self.state.join(DIR).join(key).exists()
             && let Some(cached) = read_optional(&entry)?
             && let Ok(cached) = serde_json::from_slice::<Cached>(&cached)
         {
-            flake.cache_hit = true;
-            flake.build_ms = cached.build_ms;
-            return Ok(Some((resolved(cached.variables), flake)));
+            return Ok(Built {
+                variables: cached.variables,
+                cache_hit: true,
+                build_ms: cached.build_ms,
+            });
         }
-        let (variables, build_ms) = self.build(workspace, &output, Some(&key), status).await?;
-        flake.build_ms = build_ms;
+        prepare()?;
+        let (variables, build_ms) = self.build(shell, status).await?;
         let cached = Cached {
-            shell: output,
+            shell: shell.output.to_owned(),
             build_ms,
             variables,
         };
         let text = serde_json::to_vec_pretty(&cached).expect("the cache entry serializes");
         enroll::write_private(&self.state.join(DIR), &format!("{key}.json"), &text)?;
-        Ok(Some((resolved(cached.variables), flake)))
+        Ok(Built {
+            variables: cached.variables,
+            cache_hit: false,
+            build_ms,
+        })
     }
 
     /// Runs `nix print-dev-env` and returns the shell's variables and how
     /// long the build took in milliseconds.
     async fn build(
         &self,
-        workspace: &Workspace,
-        output: &str,
-        key: Option<&str>,
+        shell: &Shell<'_>,
         status: &(dyn Fn(&EnvironmentStatus) + Sync),
     ) -> Result<(BTreeMap<String, String>, u64), EnvironmentError> {
         let mut command = tokio::process::Command::new(&self.nix);
@@ -213,7 +268,7 @@ impl DevShells {
             .kill_on_drop(true)
             .env_remove("GIT_DIR")
             .env_remove("GIT_WORK_TREE");
-        if let Some(key) = key {
+        if let Some(key) = shell.key {
             let dir = self.state.join(DIR);
             std::fs::DirBuilder::new()
                 .recursive(true)
@@ -224,13 +279,13 @@ impl DevShells {
                 })?;
             command.arg("--profile").arg(dir.join(key));
         }
-        command.arg(format!("{}#{output}", workspace.path));
+        command.arg(format!("{}#{}", shell.flake, shell.output));
 
         let mut environment = EnvironmentStatus {
-            task: workspace.task.clone(),
-            source: EnvironmentSource::Flake,
+            task: shell.task.clone(),
+            source: shell.source,
             state: EnvironmentState::Building,
-            shell: output.to_owned(),
+            shell: shell.output.to_owned(),
             log: Vec::new(),
             error: None,
         };
@@ -260,9 +315,13 @@ impl DevShells {
     }
 }
 
-/// The shell's `variables` as a change to the daemon's own environment. The
-/// shell's `PATH` goes before the daemon's, as in `nix develop`.
-fn resolved(mut variables: BTreeMap<String, String>) -> ResolvedEnvironment {
+/// The `variables` of a shell from `source` as a change to the daemon's own
+/// environment. The shell's `PATH` goes before the daemon's, as in
+/// `nix develop`.
+pub(super) fn resolved(
+    source: EnvironmentSource,
+    mut variables: BTreeMap<String, String>,
+) -> ResolvedEnvironment {
     let inherited = std::env::var("PATH").unwrap_or_default();
     if !inherited.is_empty() {
         match variables.get_mut("PATH") {
@@ -273,7 +332,7 @@ fn resolved(mut variables: BTreeMap<String, String>) -> ResolvedEnvironment {
         }
     }
     ResolvedEnvironment {
-        source: EnvironmentSource::Flake,
+        source,
         set: variables,
         unset: BTreeSet::new(),
     }

@@ -38,6 +38,17 @@
 # a task workspace, sends `environment/status` while it builds, takes the
 # second resolution from its cache, rebuilds after `flake.nix` alone
 # changes, and refuses a shell the flake lacks with the failed build.
+# Resolving clears the write bits of `flake.nix` and `flake.lock` in the
+# workspace under ADR 0018.
+#
+# Under ADR 0066 a client registers a git repository without Nix and names
+# `hello` in its `packages`. The daemon generates a flake in its state
+# directory whose input is the nixpkgs its package pins, which is the
+# node's own, and builds `mkShell` from it. The node holds the inputs of that
+# shell through `system.extraDependencies`, so the build runs offline. The
+# workspace stays clean, the shell has `hello` on its `PATH`, the second
+# resolution comes from the cache, and a rebuild writes the generated flake
+# again over an edit to it.
 #
 # Last, the daemon switches to the `developer` specialisation, which runs it
 # as the developer user `alice` under ADR 0036. The state directory passes to
@@ -145,6 +156,10 @@ pkgs.testers.runNixOSTest {
         root = "root";
         version = 7;
       };
+
+      # The outputs the generated fallback flake of ADR 0066 needs, from the
+      # same nixpkgs the daemon package pins, so its build needs no network.
+      system.extraDependencies = [ (pkgs.mkShell { packages = [ pkgs.hello ]; }).inputDerivation ];
 
       environment.systemPackages = [
         pkgs.curl
@@ -633,6 +648,8 @@ pkgs.testers.runNixOSTest {
           assert shell_env.startswith("/nix/store/") and shell_env.endswith("-env"), shell_env
           machine.succeed(f"test -f {shell_env}")
           assert as_daemon(shell_workspace, "git status --porcelain") == "", "the build wrote into the workspace"
+          modes = as_daemon(shell_workspace, "stat -c %a flake.nix flake.lock").split()
+          assert len(modes) == 2 and all(int(mode, 8) & 0o222 == 0 for mode in modes), f"an agent could edit the flake: {modes}"
 
           hit = daemon_call_answered(44, "environment/resolve", {"task": shell_task})[-1]["payload"]["result"]["flake"]
           assert hit["cache_hit"] and hit["build_ms"] == flake["build_ms"], hit
@@ -649,6 +666,57 @@ pkgs.testers.runNixOSTest {
           assert any("missing" in line for line in failed["log"]), error
 
           answer = daemon_call(48, "workspace/remove", {"task": shell_task, "force": True})
+          assert answer["payload"]["result"] == {"removed": True}, answer
+
+      with subtest("a repository without Nix gets the generated fallback flake"):
+          plain_repo = f"{repos}/nonix"
+          machine.succeed(f"install -d -o angelia-daemon -g angelia-daemon {plain_repo}")
+          as_daemon(plain_repo, "sh -c 'echo one > README && git init -q && git add README'")
+          as_daemon(plain_repo, "git -c user.name=Test -c user.email=test@example.com commit -q -m one")
+          answer = daemon_call(50, "repository/register", {"path": plain_repo, "packages": ["hello"]})
+          plain = answer["payload"]["result"]
+          assert plain["packages"] == ["hello"], answer
+          plain_task = new_task(51, plain["id"])
+          answer = daemon_call(52, "workspace/create", {"task": plain_task, "repository": plain["id"]})
+          plain_workspace = answer["payload"]["result"]["path"]
+
+          messages = daemon_call_answered(53, "environment/resolve", {"task": plain_task})
+          built = messages[-1]["payload"]["result"]
+          assert built["source"] == "fallback" and "PATH" in built["set"], built
+          fallback = built["flake"]
+          assert fallback["shell"] == "devShells.${nodes.machine.nixpkgs.hostPlatform.system}.default", built
+          assert not fallback["cache_hit"] and "lock" not in fallback, built
+          statuses = [m["payload"]["params"] for m in messages if m["routing"]["kind"] == "environment/status"]
+          assert statuses and all(s["source"] == "fallback" for s in statuses), messages
+          assert statuses[-1]["state"] == "ready", messages
+
+          # The flake lives in the state directory, and its input is the
+          # nixpkgs of the daemon package.
+          assert as_daemon(plain_workspace, "git status --porcelain --ignored") == "", "the fallback wrote into the workspace"
+          machine.fail(f"test -e {plain_workspace}/flake.nix")
+          generated = machine.succeed("ls ${daemonState}/fallback/*/flake.nix").split()
+          assert len(generated) == 1, generated
+          machine.succeed(f"test \"$(stat -c '%U %a' {generated[0]})\" = 'angelia-daemon 600'")
+          text = machine.succeed(f"cat {generated[0]}")
+          nixpkgs = machine.succeed(
+              f"tr '\\0' '\\n' < /proc/$(systemctl show --value -p MainPID {daemon_unit})/environ"
+              " | sed -n 's/^ANGELIA_NIXPKGS=//p'"
+          ).strip()
+          assert nixpkgs.startswith("/nix/store/") and f'"path:{nixpkgs}"' in text, (nixpkgs, text)
+          key = generated[0].split("/")[-2]
+          entry = json.loads(machine.succeed(f"cat ${daemonState}/environments/{key}.json"))
+          assert any(part.endswith("/bin") and "-hello-" in part for part in entry["variables"]["PATH"].split(":")), entry
+
+          hit = daemon_call_answered(54, "environment/resolve", {"task": plain_task})[-1]["payload"]["result"]
+          assert hit["source"] == "fallback" and hit["flake"]["cache_hit"], hit
+
+          # An edit to the generated flake does not reach the next build.
+          machine.succeed(f"echo '{{ outputs = _: {{ }}; }}' > {generated[0]}")
+          rebuilt = daemon_call_answered(55, "environment/resolve", {"task": plain_task, "rebuild": True})[-1]["payload"]["result"]
+          assert rebuilt["source"] == "fallback" and not rebuilt["flake"]["cache_hit"], rebuilt
+          assert machine.succeed(f"cat {generated[0]}") == text
+
+          answer = daemon_call(56, "workspace/remove", {"task": plain_task, "force": True})
           assert answer["payload"]["result"] == {"removed": True}, answer
 
       with subtest("a restart rotates the daemon token and the old one is refused"):
@@ -672,7 +740,7 @@ pkgs.testers.runNixOSTest {
 
           # The new process read the registry from the state directory.
           answer = daemon_call(9, "repository/list", {})
-          assert answer["payload"]["result"] == {"repositories": [app, lib, shell_app]}, answer
+          assert answer["payload"]["result"] == {"repositories": [app, lib, shell_app, plain]}, answer
 
       with subtest("revoking the daemon closes its connection and stops the unit"):
           status, _ = request("POST", f"/api/v1/daemons/{daemon_id}/revoke", session)
@@ -789,7 +857,7 @@ pkgs.testers.runNixOSTest {
           registered = answer["payload"]["result"]
           assert registered["vcs"] == "jj" and registered["path"] == site, answer
           answer = developer_call(21, "repository/list", {})
-          assert answer["payload"]["result"] == {"repositories": [app, lib, shell_app, registered]}, answer
+          assert answer["payload"]["result"] == {"repositories": [app, lib, shell_app, plain, registered]}, answer
 
           print(machine.succeed("systemd-analyze security --no-pager angelia-daemon.service"))
           machine.succeed("systemd-analyze security --no-pager --threshold=50 angelia-daemon.service")

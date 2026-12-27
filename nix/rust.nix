@@ -94,10 +94,21 @@
       );
 
       programs = {
+        # The generated fallback flake of ADR 0066 takes the nixpkgs this
+        # flake pins as its input, so the wrapper names that store path and
+        # the daemon's closure holds it. `--set-default` lets an operator
+        # point the daemon at another nixpkgs.
         angelia-daemon = mkProgram {
           crate = "angelia-daemon";
           bin = "angelia-daemon";
           license = lib.licenses.asl20;
+          extraArgs = {
+            nativeBuildInputs = [ pkgs.makeBinaryWrapper ];
+            postInstall = ''
+              wrapProgram $out/bin/angelia-daemon \
+                --set-default ANGELIA_NIXPKGS ${inputs.nixpkgs}
+            '';
+          };
         };
         # `nix/packages.nix` wraps this build with the web client as `angelia-coordinator`.
         angelia-coordinator-unwrapped = mkProgram {

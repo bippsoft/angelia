@@ -664,6 +664,7 @@ mod tests {
         let register = RepositoryRegisterParams {
             path: "/srv/app".into(),
             shell: Some("ci".into()),
+            packages: vec!["python3Packages.requests".into()],
         };
         assert_eq!(
             request_round_trip::<RepositoryRegister>(&register),
@@ -910,7 +911,7 @@ mod tests {
             "Diff = {changes, output?}",
             "Environment = {flake?, set, source, task, unset}",
             "EnvironmentResolveParams = {rebuild?, task}",
-            "EnvironmentSource = envrc | flake",
+            "EnvironmentSource = envrc | flake | fallback",
             "EnvironmentState = building | ready | failed",
             "EnvironmentStatus = {error?, log?, shell, source, state, task}",
             "EnvrcApprovalRequest = {content, path, repository, sha256, task}",
@@ -925,11 +926,11 @@ mod tests {
             "ItemNotification = {item, turn}",
             "ItemStatus = pending | in_progress | completed | failed",
             "Question = {choices?, free_text?, header?, id, multiple?, recommended?, text}",
-            "Repository = {id, path, shell?, vcs}",
+            "Repository = {id, packages?, path, shell?, vcs}",
             "RepositoryId = string",
             "RepositoryListParams = object",
             "RepositoryListResult = {repositories}",
-            "RepositoryRegisterParams = {path, shell?}",
+            "RepositoryRegisterParams = {packages?, path, shell?}",
             "RuleId = string",
             "RuleTarget = call {input, tool} | file {path, tool} | directory {path, tool}",
             "Task = {agent, created_at, daemon, id, repository, revision, state, updated_at, workspace?}",

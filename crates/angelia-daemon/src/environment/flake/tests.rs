@@ -234,7 +234,7 @@ fn a_build_is_cached_and_a_hit_runs_no_nix() {
 #[test]
 fn the_shell_path_goes_before_the_daemon_path() {
     let variables = BTreeMap::from([("PATH".to_owned(), "/nix/store/0000-cargo/bin".to_owned())]);
-    let resolved = resolved(variables);
+    let resolved = resolved(EnvironmentSource::Flake, variables);
     let path = &resolved.set["PATH"];
     assert!(path.starts_with("/nix/store/0000-cargo/bin"), "{path}");
     if let Ok(inherited) = std::env::var("PATH")

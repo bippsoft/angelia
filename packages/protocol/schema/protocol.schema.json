@@ -604,7 +604,7 @@
               "type": "null"
             }
           ],
-          "description": "The devShell, when the source is `flake`."
+          "description": "The devShell, when the source is `flake` or `fallback`."
         },
         "set": {
           "description": "The names of the variables the environment sets, sorted.",
@@ -665,6 +665,11 @@
         {
           "const": "flake",
           "description": "A devShell of the workspace's flake, built with `nix print-dev-env`.",
+          "type": "string"
+        },
+        {
+          "const": "fallback",
+          "description": "The devShell of a flake the daemon generated from the repository's\n`packages`, for a workspace without Nix.",
           "type": "string"
         }
       ]
@@ -867,7 +872,7 @@
           "type": "boolean"
         },
         "lock": {
-          "description": "The SHA-256 of `flake.lock` in the workspace, in hexadecimal. It is\nabsent when the workspace has no lock file, and then nothing is cached.",
+          "description": "The SHA-256 of `flake.lock` in the workspace, in hexadecimal. It is\nabsent when the workspace has no lock file, and then nothing is cached.\nThe generated fallback has no lock file and is cached all the same.",
           "type": [
             "string",
             "null"
@@ -1280,6 +1285,13 @@
           "$ref": "#/$defs/RepositoryId",
           "description": "The daemon's id for the repository. Registering the same path again\nkeeps it."
         },
+        "packages": {
+          "description": "The nixpkgs attribute paths, such as `python3` or\n`python3Packages.requests`, that the generated fallback flake of\nADR 0066 puts in the shell of a workspace without Nix.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
         "path": {
           "description": "The absolute path of the repository root on the daemon host, with\nsymbolic links resolved.",
           "type": "string"
@@ -1343,6 +1355,13 @@
     "RepositoryRegisterParams": {
       "description": "The params of `repository/register`.",
       "properties": {
+        "packages": {
+          "description": "The nixpkgs attribute paths the generated fallback flake puts in the\nshell of a workspace without Nix. Each is one or more names joined by\n`.`, and a name holds only ASCII letters, digits, `_`, `-`, `+` and\n`'`. Registering again replaces the list.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
         "path": {
           "description": "The absolute path of the repository root on the daemon host.",
           "type": "string"

@@ -1,10 +1,15 @@
-//! The environment of each task, under ADR 0018, ADR 0061 and ADR 0062.
+//! The environment of each task, under ADR 0018, ADR 0061, ADR 0062 and
+//! ADR 0066.
 //!
 //! Before an agent starts, the daemon resolves the environment of its task
 //! inside the task workspace. ADR 0018 orders the sources, and each source
 //! has its own module that answers `None` when the workspace does not use
-//! it, so the next one is tried. This build knows the first two sources, an
-//! approved `.envrc` in [`envrc`] and the flake devShell in [`flake`].
+//! it, so the next one is tried. This build knows an approved `.envrc` in
+//! [`envrc`], the flake devShell in [`flake`] and the generated fallback
+//! flake in [`fallback`]. A workspace with `devenv.nix` and neither of the
+//! first two is refused, since devenv arrives in M2. Before any source, the
+//! daemon clears the write bits of `flake.nix` and `flake.lock` in the
+//! workspace, which ADR 0018 forbids an agent to edit.
 //!
 //! A [`ResolvedEnvironment`] is a change to the daemon's own environment,
 //! the variables to set and the ones to remove. Applied to a process, it
@@ -12,6 +17,8 @@
 //! worktree.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::os::unix::fs::PermissionsExt as _;
+use std::path::Path;
 
 use angelia_protocol::environment::{
     Environment, EnvironmentSource, EnvironmentStatus, EnvrcApprovalRequest, FlakeShell,
@@ -24,6 +31,7 @@ use crate::enroll::EnrollError;
 use crate::repository::Tools;
 
 pub mod envrc;
+pub mod fallback;
 pub mod flake;
 
 /// The variables direnv keeps its own state in. The daemon's environment
@@ -125,33 +133,89 @@ impl EnvironmentError {
 pub struct Sources<'a> {
     pub approvals: &'a envrc::Approvals,
     pub devshells: &'a flake::DevShells,
+    pub fallback: &'a fallback::Fallback,
     pub tools: &'a Tools,
 }
 
+/// The project configuration of the repository a workspace belongs to.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Project<'a> {
+    /// The devShell of the flake, in place of `default`.
+    pub shell: Option<&'a str>,
+    /// The nixpkgs attribute paths of the generated fallback flake.
+    pub packages: &'a [String],
+}
+
+/// The files at the root of a workspace that an agent may not edit during
+/// a task under ADR 0018.
+pub const PROTECTED: [&str; 2] = ["flake.nix", "flake.lock"];
+
 /// Resolves the environment of `workspace` from the first source it uses,
-/// in the order of ADR 0018. `shell` names the devShell of the repository,
+/// in the order of ADR 0018, with the configuration of its `project`.
 /// `rebuild` skips the cache of devShells, and `status` receives the status
 /// of a devShell while it builds. A devShell comes with what the
-/// environment view shows of it.
+/// environment view shows of it. The files of [`PROTECTED`] lose their
+/// write bits first.
 pub async fn resolve(
     sources: &Sources<'_>,
     workspace: &Workspace,
-    shell: Option<&str>,
+    project: Project<'_>,
     rebuild: bool,
     status: &(dyn Fn(&EnvironmentStatus) + Sync),
 ) -> Result<(ResolvedEnvironment, Option<FlakeShell>), EnvironmentError> {
+    let root = Path::new(&workspace.path);
+    protect(root)?;
     if let Some(environment) = sources.approvals.resolve(sources.tools, workspace).await? {
         return Ok((environment, None));
     }
     let built = sources
         .devshells
-        .resolve(sources.tools, workspace, shell, rebuild, status)
+        .resolve(sources.tools, workspace, project.shell, rebuild, status)
         .await?;
     if let Some((environment, flake)) = built {
         return Ok((environment, Some(flake)));
     }
-    Err(EnvironmentError::Refused(format!(
-        "the workspace at {} has no .envrc and no flake.nix, and this daemon resolves no other source yet",
-        workspace.path
-    )))
+    if root.join("devenv.nix").exists() {
+        return Err(EnvironmentError::Refused(format!(
+            "the workspace at {} has devenv.nix and no .envrc or flake.nix, and devenv environments arrive in M2",
+            workspace.path
+        )));
+    }
+    let (environment, flake) = sources
+        .fallback
+        .resolve(
+            sources.devshells,
+            workspace,
+            project.packages,
+            rebuild,
+            status,
+        )
+        .await?;
+    Ok((environment, Some(flake)))
 }
+
+/// Clears the write bits of each file of [`PROTECTED`] at `root`, so a
+/// write that opens one fails. A symbolic link and a missing file
+/// stay as they are.
+fn protect(root: &Path) -> Result<(), EnvironmentError> {
+    for name in PROTECTED {
+        let path = root.join(name);
+        let metadata = match std::fs::symlink_metadata(&path) {
+            Ok(metadata) => metadata,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(source) => return Err(EnrollError::State { path, source }.into()),
+        };
+        let mode = metadata.permissions().mode();
+        if metadata.is_file() && mode & 0o222 != 0 {
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(mode & !0o222))
+                .map_err(|source| EnrollError::State {
+                    path: path.clone(),
+                    source,
+                })?;
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests;

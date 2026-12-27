@@ -1891,6 +1891,26 @@
         }
       ]
     },
+    "Whitespace": {
+      "description": "Which whitespace changes a workspace diff leaves out.",
+      "oneOf": [
+        {
+          "const": "show",
+          "description": "Every change shows.",
+          "type": "string"
+        },
+        {
+          "const": "ignore_amount",
+          "description": "A change in the amount of whitespace is left out, as `git diff -b`\ndoes.",
+          "type": "string"
+        },
+        {
+          "const": "ignore_all",
+          "description": "Every change of whitespace is left out, as `git diff -w` does.",
+          "type": "string"
+        }
+      ]
+    },
     "Workspace": {
       "description": "The workspace of one task.",
       "properties": {
@@ -1939,6 +1959,160 @@
       "required": [
         "task",
         "repository"
+      ],
+      "type": "object"
+    },
+    "WorkspaceDiff": {
+      "description": "One page of the diff of a workspace against its base. The totals cover\nevery changed file, and `changes` holds the files of the page.",
+      "properties": {
+        "added": {
+          "description": "The lines added across every file.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "base": {
+          "description": "The full hexadecimal id of the commit the workspace started from.",
+          "type": "string"
+        },
+        "changes": {
+          "description": "The files of this page, sorted by path.",
+          "items": {
+            "$ref": "#/$defs/WorkspaceFileChange"
+          },
+          "type": "array"
+        },
+        "files": {
+          "description": "The number of changed files.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "next": {
+          "description": "The `offset` of the next page, left out on the last one.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "removed": {
+          "description": "The lines removed across every file.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "task": {
+          "$ref": "#/$defs/TaskId"
+        },
+        "tree": {
+          "description": "The full hexadecimal id of the git tree the diff compares the base\nwith. Landing commits this tree, and a later page names it.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "task",
+        "base",
+        "tree",
+        "files",
+        "added",
+        "removed",
+        "changes"
+      ],
+      "type": "object"
+    },
+    "WorkspaceDiffParams": {
+      "description": "The params of `workspace/diff`, which diffs a workspace against its base\nunder ADR 0063.",
+      "properties": {
+        "limit": {
+          "description": "The most files the page holds. The daemon takes 100 when it is left\nout, and a value outside 1 to 200 counts as the nearer bound.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "offset": {
+          "description": "The index of the first file of the page in the sorted list of\nchanged files.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "task": {
+          "$ref": "#/$defs/TaskId"
+        },
+        "tree": {
+          "description": "The tree an earlier page named, so every page of one review diffs\nthe same tree. Without it the daemon snapshots the workspace.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "whitespace": {
+          "$ref": "#/$defs/Whitespace",
+          "description": "Which whitespace changes the hunks and the line counts leave out."
+        }
+      },
+      "required": [
+        "task"
+      ],
+      "type": "object"
+    },
+    "WorkspaceFileChange": {
+      "description": "A change to one file in a [`WorkspaceDiff`]. Its first four members have\nthe names and meaning of a `FileChange` in a session.",
+      "properties": {
+        "added": {
+          "description": "The lines added, zero for a binary file.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "binary": {
+          "description": "The file is binary, so the diff holds no hunks.",
+          "type": "boolean"
+        },
+        "change": {
+          "$ref": "#/$defs/FileChangeKind",
+          "description": "Whether the file is added, deleted or updated."
+        },
+        "diff": {
+          "description": "The unified diff from its first hunk header, empty for a binary\nfile, an omitted file or a change without hunks.",
+          "type": "string"
+        },
+        "new_path": {
+          "description": "The path after a rename.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "omitted": {
+          "description": "The diff of the file is too large for one page, so it is left out\nand only the counts are given.",
+          "type": "boolean"
+        },
+        "path": {
+          "description": "The path relative to the workspace root, before a rename.",
+          "type": "string"
+        },
+        "removed": {
+          "description": "The lines removed, zero for a binary file.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "whitespace_only": {
+          "description": "The file is updated and every line it changes differs only in\nwhitespace.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "path",
+        "change",
+        "diff",
+        "added",
+        "removed"
       ],
       "type": "object"
     },

@@ -30,6 +30,7 @@
 //! | `task/changed` | notification | coordinator to client | [`TaskChanged`] | |
 //! | `workspace/create` | request | client to daemon | [`WorkspaceCreateParams`] | [`Workspace`] |
 //! | `workspace/remove` | request | client to daemon | [`WorkspaceRemoveParams`] | [`WorkspaceRemoveResult`] |
+//! | `workspace/diff` | request | client to daemon | [`WorkspaceDiffParams`] | [`WorkspaceDiff`] |
 
 use schemars::JsonSchema;
 use serde::de::DeserializeOwned;
@@ -45,7 +46,8 @@ use crate::task::{
     Task, TaskChanged, TaskCreateParams, TaskListParams, TaskListResult, TaskUpdateParams,
 };
 use crate::workspace::{
-    Workspace, WorkspaceCreateParams, WorkspaceRemoveParams, WorkspaceRemoveResult,
+    Workspace, WorkspaceCreateParams, WorkspaceDiff, WorkspaceDiffParams, WorkspaceRemoveParams,
+    WorkspaceRemoveResult,
 };
 use crate::{Id, Notification, Params, Request, TenantId};
 
@@ -89,6 +91,7 @@ pub fn direction(name: &str) -> Option<Direction> {
         TaskChangedNotice::NAME => TaskChangedNotice::DIRECTION,
         WorkspaceCreate::NAME => WorkspaceCreate::DIRECTION,
         WorkspaceRemove::NAME => WorkspaceRemove::DIRECTION,
+        WorkspaceDiffRead::NAME => WorkspaceDiffRead::DIRECTION,
         _ => return None,
     })
 }
@@ -268,6 +271,11 @@ method! {
     WorkspaceRemove = "workspace/remove", request WorkspaceRemoveParams => WorkspaceRemoveResult, ClientToDaemon
 }
 
+method! {
+    /// Returns one page of the diff of a task's workspace against its base.
+    WorkspaceDiffRead = "workspace/diff", request WorkspaceDiffParams => WorkspaceDiff, ClientToDaemon
+}
+
 /// The params of `thread/read`. The thread is `routing.thread`.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct ThreadReadParams {}
@@ -407,6 +415,7 @@ mod tests {
             TaskChangedNotice::NAME,
             WorkspaceCreate::NAME,
             WorkspaceRemove::NAME,
+            WorkspaceDiffRead::NAME,
         ];
         assert_eq!(
             names,
@@ -430,6 +439,7 @@ mod tests {
                 "task/changed",
                 "workspace/create",
                 "workspace/remove",
+                "workspace/diff",
             ]
         );
     }
@@ -481,6 +491,7 @@ mod tests {
             notification::<TaskChangedNotice>(),
             request::<WorkspaceCreate>(),
             request::<WorkspaceRemove>(),
+            request::<WorkspaceDiffRead>(),
         ];
         for (name, _, bound) in bound {
             assert_eq!(direction(name), Some(bound), "{name}");
@@ -612,6 +623,14 @@ mod tests {
             force: true,
         };
         assert_eq!(request_round_trip::<WorkspaceRemove>(&remove), remove);
+        let diff = WorkspaceDiffParams {
+            task: "ta-1".into(),
+            tree: Some("4b825dc642cb6eb9a060e54bf8d69288fbee4904".into()),
+            offset: 100,
+            limit: Some(50),
+            whitespace: crate::workspace::Whitespace::IgnoreAmount,
+        };
+        assert_eq!(request_round_trip::<WorkspaceDiffRead>(&diff), diff);
 
         let started = TurnNotification {
             turn: Turn {
@@ -723,6 +742,8 @@ mod tests {
         generator.subschema_for::<Workspace>();
         generator.subschema_for::<WorkspaceRemoveParams>();
         generator.subschema_for::<WorkspaceRemoveResult>();
+        generator.subschema_for::<WorkspaceDiffParams>();
+        generator.subschema_for::<WorkspaceDiff>();
         let expected = [
             "AccountSession = {display_name?, expires_at, tenant, user_id, username}",
             "AccountSessionParams = object",
@@ -783,8 +804,12 @@ mod tests {
             "TurnStatus = in_progress | completed | interrupted | failed",
             "Usage = {cached_input_tokens?, context_tokens?, context_window?, cost_usd?, input_tokens, output_tokens}",
             "Vcs = jj | git",
+            "Whitespace = show | ignore_amount | ignore_all",
             "Workspace = {base, path, repository, task, vcs}",
             "WorkspaceCreateParams = {repository, task}",
+            "WorkspaceDiff = {added, base, changes, files, next?, removed, task, tree}",
+            "WorkspaceDiffParams = {limit?, offset?, task, tree?, whitespace?}",
+            "WorkspaceFileChange = {added, binary?, change, diff, new_path?, omitted?, path, removed, whitespace_only?}",
             "WorkspaceRemoveParams = {force?, task}",
             "WorkspaceRemoveResult = {removed}",
         ];

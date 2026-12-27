@@ -923,6 +923,18 @@ export type Vcs =
   /** A git repository without jj. */
   | "git";
 
+/** Which whitespace changes a workspace diff leaves out. */
+export type Whitespace =
+  /** Every change shows. */
+  | "show"
+  /**
+   * A change in the amount of whitespace is left out, as `git diff -b`
+   * does.
+   */
+  | "ignore_amount"
+  /** Every change of whitespace is left out, as `git diff -w` does. */
+  | "ignore_all";
+
 /** The workspace of one task. */
 export interface Workspace {
   /** The full hexadecimal id of the git commit the workspace started from. */
@@ -947,6 +959,90 @@ export interface WorkspaceCreateParams {
    * characters.
    */
   task: TaskId;
+}
+
+/**
+ * One page of the diff of a workspace against its base. The totals cover
+ * every changed file, and `changes` holds the files of the page.
+ */
+export interface WorkspaceDiff {
+  /** The lines added across every file. */
+  added: number;
+  /** The full hexadecimal id of the commit the workspace started from. */
+  base: string;
+  /** The files of this page, sorted by path. */
+  changes: WorkspaceFileChange[];
+  /** The number of changed files. */
+  files: number;
+  /** The `offset` of the next page, left out on the last one. */
+  next?: number | null;
+  /** The lines removed across every file. */
+  removed: number;
+  task: TaskId;
+  /**
+   * The full hexadecimal id of the git tree the diff compares the base
+   * with. Landing commits this tree, and a later page names it.
+   */
+  tree: string;
+}
+
+/**
+ * The params of `workspace/diff`, which diffs a workspace against its base
+ * under ADR 0063.
+ */
+export interface WorkspaceDiffParams {
+  /**
+   * The most files the page holds. The daemon takes 100 when it is left
+   * out, and a value outside 1 to 200 counts as the nearer bound.
+   */
+  limit?: number | null;
+  /**
+   * The index of the first file of the page in the sorted list of
+   * changed files.
+   */
+  offset?: number;
+  task: TaskId;
+  /**
+   * The tree an earlier page named, so every page of one review diffs
+   * the same tree. Without it the daemon snapshots the workspace.
+   */
+  tree?: string | null;
+  /** Which whitespace changes the hunks and the line counts leave out. */
+  whitespace?: Whitespace;
+}
+
+/**
+ * A change to one file in a [`WorkspaceDiff`]. Its first four members have
+ * the names and meaning of a `FileChange` in a session.
+ */
+export interface WorkspaceFileChange {
+  /** The lines added, zero for a binary file. */
+  added: number;
+  /** The file is binary, so the diff holds no hunks. */
+  binary?: boolean;
+  /** Whether the file is added, deleted or updated. */
+  change: FileChangeKind;
+  /**
+   * The unified diff from its first hunk header, empty for a binary
+   * file, an omitted file or a change without hunks.
+   */
+  diff: string;
+  /** The path after a rename. */
+  new_path?: string | null;
+  /**
+   * The diff of the file is too large for one page, so it is left out
+   * and only the counts are given.
+   */
+  omitted?: boolean;
+  /** The path relative to the workspace root, before a rename. */
+  path: string;
+  /** The lines removed, zero for a binary file. */
+  removed: number;
+  /**
+   * The file is updated and every line it changes differs only in
+   * whitespace.
+   */
+  whitespace_only?: boolean;
 }
 
 /** The params of `workspace/remove`. */

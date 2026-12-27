@@ -27,6 +27,8 @@ import type {
   TurnStartResult,
   Workspace,
   WorkspaceCreateParams,
+  WorkspaceDiff,
+  WorkspaceDiffParams,
   WorkspaceRemoveParams,
   WorkspaceRemoveResult,
 } from "./types.ts";
@@ -98,6 +100,11 @@ export interface RequestMethods {
     params: WorkspaceRemoveParams;
     result: WorkspaceRemoveResult;
   };
+  "workspace/diff": {
+    direction: "client_to_daemon";
+    params: WorkspaceDiffParams;
+    result: WorkspaceDiff;
+  };
 }
 
 /** The notification methods by name, with their params. */
@@ -152,6 +159,7 @@ export const requestMethods = [
   "task/update",
   "workspace/create",
   "workspace/remove",
+  "workspace/diff",
 ] as const satisfies readonly RequestMethod[];
 
 /** Every notification method, in the order of `method.rs`. */
@@ -173,6 +181,7 @@ export const clientToDaemonMethods = [
   "repository/list",
   "workspace/create",
   "workspace/remove",
+  "workspace/diff",
 ] as const satisfies readonly Method[];
 
 /** Every method whose request or notification the daemon sends, in the order of `method.rs`. */

@@ -30,7 +30,7 @@ All three programs speak one protocol, JSON-RPC 2.0 over WebSocket. Its types ar
 4. The daemon resolves and builds the environment, in order from an approved `.envrc`, the flake `devShell`, `devenv.nix`, or a generated fallback flake ([ADR 0018](adr/0018-task-environments.md)).
 5. The daemon starts the agent inside that environment through its structured protocol and streams Items to the coordinator.
 6. Tool approvals arrive in the client as an approval dock. Approval rules stored in the coordinator can answer them, and every automatic answer is audited ([ADR 0019](adr/0019-agent-permissions-and-approval-rules.md)).
-7. The user reviews the diff, batches inline comments back to the agent, and repeats until the change is ready.
+7. The user reviews the diff, batches inline comments back to the agent, and repeats until the change is ready. The daemon serves the diff in pages against the task base, compared with the git tree that landing commits, with renames, binary files, whitespace options and line counts for each file ([ADR 0063](adr/0063-workspace-diffs.md)).
 8. The user starts a landing, and the flow below runs.
 
 ### Landing
@@ -167,3 +167,4 @@ Angelia is in prerelease. No version numbers are cut until these milestones are 
 | [0057](adr/0057-task-workspaces.md) | Task workspaces |
 | [0058](adr/0058-session-sidebar.md) | Session sidebar |
 | [0059](adr/0059-interface-design.md) | Interface design |
+| [0063](adr/0063-workspace-diffs.md) | Workspace diffs |

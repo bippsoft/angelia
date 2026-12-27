@@ -192,6 +192,17 @@
       "result": {
         "$ref": "protocol.schema.json#/$defs/WorkspaceRemoveResult"
       }
+    },
+    {
+      "direction": "client_to_daemon",
+      "frame": "request",
+      "method": "workspace/diff",
+      "params": {
+        "$ref": "protocol.schema.json#/$defs/WorkspaceDiffParams"
+      },
+      "result": {
+        "$ref": "protocol.schema.json#/$defs/WorkspaceDiff"
+      }
     }
   ]
 }

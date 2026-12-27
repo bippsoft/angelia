@@ -17,7 +17,7 @@ use angelia_protocol::method::{
     NotificationMethod, RepositoryList, RepositoryRegister, RequestMethod, TaskChangedNotice,
     TaskCreate, TaskList, TaskUpdate, ThreadRead, ThreadReadParams, TurnCompleted, TurnInterrupt,
     TurnInterruptParams, TurnNotification, TurnStart, TurnStartParams, TurnStartResult,
-    TurnStarted, WorkspaceCreate, WorkspaceRemove,
+    TurnStarted, WorkspaceCreate, WorkspaceDiffRead, WorkspaceRemove,
 };
 use angelia_protocol::repository::{
     Repository, RepositoryId, RepositoryListParams, RepositoryListResult, RepositoryRefusedData,
@@ -32,7 +32,8 @@ use angelia_protocol::task::{
     TaskTransitionRefused, TaskUpdateParams,
 };
 use angelia_protocol::workspace::{
-    Workspace, WorkspaceCreateParams, WorkspaceRemoveParams, WorkspaceRemoveResult,
+    Whitespace, Workspace, WorkspaceCreateParams, WorkspaceDiff, WorkspaceDiffParams,
+    WorkspaceFileChange, WorkspaceRemoveParams, WorkspaceRemoveResult,
 };
 use angelia_protocol::{
     DaemonId, Envelope, ErrorObject, Id, JsonRpcVersion, Message, Notification, Outcome, Params,
@@ -165,6 +166,7 @@ fn methods(generator: &mut SchemaGenerator) -> Vec<Method> {
         notification::<TaskChangedNotice>(generator),
         request::<WorkspaceCreate>(generator),
         request::<WorkspaceRemove>(generator),
+        request::<WorkspaceDiffRead>(generator),
     ]
 }
 
@@ -207,6 +209,7 @@ fn definitions(generator: &mut SchemaGenerator) -> Result<(), String> {
         TaskUpdateParams, TaskChanged, TaskTransitionRefused,
         // Task workspaces on a daemon.
         Workspace, WorkspaceCreateParams, WorkspaceRemoveParams, WorkspaceRemoveResult,
+        WorkspaceDiffParams, Whitespace, WorkspaceDiff, WorkspaceFileChange,
     );
     Ok(())
 }

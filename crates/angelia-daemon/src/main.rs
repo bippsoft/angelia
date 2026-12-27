@@ -9,6 +9,7 @@ use url::Url;
 mod client;
 mod dial;
 mod enroll;
+mod environment;
 #[expect(dead_code, reason = "the landing flow of issue #47 calls the forge")]
 mod forge;
 mod repository;

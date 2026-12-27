@@ -66,16 +66,9 @@ in
       coordinatorUrl = "https://coordinator.example:8470";
       storePath = "${builtins.storeDir}/00000000000000000000000000000000-secret/secret";
 
-      # `jj` and `git` from `daemon-tools`, without the unfree `claude`, as in
-      # `nix/nixos.nix`.
-      testTools = pkgs.buildEnv {
-        name = "angelia-test-tools";
-        paths = with config.packages.daemon-tools.tools; [
-          jj
-          git
-        ];
-        pathsToLink = [ "/bin" ];
-      };
+      # The tools of `daemon-tools` that are not agents, without the unfree
+      # `claude`, as in `nix/nixos.nix`.
+      inherit (config.packages.daemon-tools) testTools;
 
       enableBoth = settings: daemon: {
         services.angelia-coordinator = {

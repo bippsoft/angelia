@@ -75,8 +75,9 @@
         let
           craneLib = inputs.crane.mkLib pkgs;
 
-          # The jj the daemon runs and full git, under the floors in `nix/agents.nix`.
-          inherit (config.packages.daemon-tools.devShell) jj git;
+          # The jj and direnv the daemon runs and full git, under the floors in
+          # `nix/agents.nix`.
+          inherit (config.packages.daemon-tools.devShell) jj git direnv;
         in
         {
           treefmt = {
@@ -125,6 +126,7 @@
               pkgs.just
               jj
               git
+              direnv
             ]
             ++ config.pre-commit.settings.enabledPackages;
 

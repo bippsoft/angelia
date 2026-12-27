@@ -88,13 +88,15 @@ impl RegisterError {
     }
 }
 
-/// The `jj` and `git` programs the daemon runs, found on `PATH` unless a
-/// test names others. A test also names the home directory they run in,
-/// since `jj` keeps the configuration of a workspace below it.
+/// The `jj`, `git` and `direnv` programs the daemon runs, found on `PATH`
+/// unless a test names others. A test also names the home directory they
+/// run in, since `jj` keeps the configuration of a workspace below it and
+/// `direnv` its allow list.
 #[derive(Debug, Clone)]
 pub struct Tools {
     pub jj: PathBuf,
     pub git: PathBuf,
+    pub direnv: PathBuf,
     pub home: Option<PathBuf>,
 }
 
@@ -103,6 +105,7 @@ impl Default for Tools {
         Self {
             jj: PathBuf::from("jj"),
             git: PathBuf::from("git"),
+            direnv: PathBuf::from("direnv"),
             home: None,
         }
     }

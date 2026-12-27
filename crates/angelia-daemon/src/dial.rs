@@ -20,9 +20,9 @@
 //! [`rpc::answer`] in a task of its own, so a slow `jj` or `git` holds up
 //! neither the pings nor other requests. Answers still running when the
 //! connection ends are dropped, since the coordinator has already answered
-//! those requests with -32001 under ADR 0051. The registry of ADR 0055 and
-//! the workspaces of ADR 0057 are read from the state directory once at the
-//! start and kept across connections.
+//! those requests with -32001 under ADR 0051. The registry of ADR 0055, the
+//! workspaces of ADR 0057 and the `.envrc` approvals of ADR 0061 are read
+//! from the state directory once at the start and kept across connections.
 //!
 //! The run ends on SIGTERM or SIGINT with close code 1001, on a refused
 //! token, on close code 4003, and on a problem on this host such as an

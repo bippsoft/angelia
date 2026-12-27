@@ -15,7 +15,11 @@
 # client registers a colocated jj repository and a git repository on the
 # daemon, a jj repository without colocation is refused with the command
 # that enables it, and the registry outlives a restart of the daemon. A
-# client stores a task for the daemon and moves it under ADR 0054. A
+# client stores a task for the daemon and moves it under ADR 0054, and
+# creates and removes task workspaces under ADR 0057. Under ADR 0061 an
+# `.envrc` in a workspace is refused until the client approves its hash, the
+# environment it loads names the variables the user's own direnv sets, and
+# an edited `.envrc` needs a new approval. A
 # second use of the join token is refused, a restart of the daemon rotates
 # its token, and
 # once the owner revokes the daemon the coordinator closes its connection,
@@ -32,7 +36,9 @@
 # unit can write that home while the home of `bob` stays hidden.
 #
 # `testTools` stands in for `daemon-tools`, so the test closure holds no
-# unfree `claude` binary and needs no Cachix filter, per ADR 0036.
+# unfree `claude` binary and needs no Cachix filter, per ADR 0036. It is
+# `daemon-tools.testTools`, which holds `jj`, `git` and `direnv`, and the test
+# checks that each one is on the daemon's `PATH`.
 {
   pkgs,
   modules,
@@ -358,6 +364,10 @@ pkgs.testers.runNixOSTest {
           assert "HOME=/var/lib/angelia-daemon" in environment, environment
           path = next(e for e in environment if e.startswith("PATH=")).removeprefix("PATH=").split(":")
           assert "${testTools}/bin" in path, path
+          # Each tool the daemon runs resolves on that `PATH`, or the first
+          # request that needs it fails to spawn the program.
+          for tool in ["jj", "git", "direnv"]:
+              machine.succeed(" || ".join(f"test -x {directory}/{tool}" for directory in path))
 
       with subtest("the daemon dials again after the coordinator restarts"):
           pid = show(daemon_unit, "MainPID")
@@ -498,6 +508,43 @@ pkgs.testers.runNixOSTest {
           assert as_daemon(f"{repos}/app", "jj workspace list -T 'name'") == "default"
           answer = daemon_call(27, "workspace/remove", {"task": app_task})
           assert answer["payload"]["result"] == {"removed": False}, answer
+
+      with subtest("an .envrc runs only once the user approves its content"):
+          as_daemon(f"{repos}/lib", "sh -c 'echo export GREETING=hello > .envrc && git add .envrc'")
+          as_daemon(f"{repos}/lib", "git -c user.name=Test -c user.email=test@example.com commit -q -m envrc")
+          env_task = new_task(30, lib["id"])
+          answer = daemon_call(31, "workspace/create", {"task": env_task, "repository": lib["id"]})
+          env_workspace = answer["payload"]["result"]["path"]
+
+          answer = daemon_call(32, "environment/resolve", {"task": env_task})
+          error = answer["payload"]["error"]
+          assert error["code"] == -32006, answer
+          approval = error["data"]
+          assert approval["repository"] == lib["id"] and approval["path"] == f"{env_workspace}/.envrc", answer
+          assert approval["content"] == "export GREETING=hello\n", answer
+          assert approval["sha256"] == as_daemon(env_workspace, "sha256sum .envrc").split()[0], answer
+
+          answer = daemon_call(33, "envrc/approve", {"task": env_task, "sha256": approval["sha256"]})
+          assert answer["payload"]["result"] is None, answer
+          machine.succeed("test \"$(stat -c '%U %a' ${daemonState}/envrc-approvals.json)\" = 'angelia-daemon 600'")
+          answer = daemon_call(34, "environment/resolve", {"task": env_task})
+          environment = answer["payload"]["result"]
+          assert environment["source"] == "envrc" and "GREETING" in environment["set"], answer
+          # The daemon allowed the file for its user, so that user's own
+          # direnv in the same worktree loads it and sets the same variables.
+          shell = json.loads(as_daemon(env_workspace, "direnv export json"))
+          assert sorted(name for name, value in shell.items() if value is not None) == environment["set"], shell
+          assert shell["GREETING"] == "hello", shell
+
+          # An edit, as an agent could make, needs a new approval and does not run.
+          as_daemon(env_workspace, "sh -c 'echo touch ran >> .envrc'")
+          answer = daemon_call(35, "environment/resolve", {"task": env_task})
+          error = answer["payload"]["error"]
+          assert error["code"] == -32006, answer
+          assert error["data"]["sha256"] != approval["sha256"], answer
+          machine.fail(f"test -e {env_workspace}/ran")
+          answer = daemon_call(36, "workspace/remove", {"task": env_task, "force": True})
+          assert answer["payload"]["result"] == {"removed": True}, answer
 
       with subtest("a restart rotates the daemon token and the old one is refused"):
           before = show(daemon_unit, "InvocationID")

@@ -152,15 +152,9 @@ in
         } [ "database.url" ]
         && expectFailed "state directory outside /var/lib" { stateDir = "/srv/angelia"; } [ "stateDir" ];
 
-      # `jj` and `git` from `daemon-tools`, without the unfree `claude`.
-      testTools = pkgs.buildEnv {
-        name = "angelia-test-tools";
-        paths = with config.packages.daemon-tools.tools; [
-          jj
-          git
-        ];
-        pathsToLink = [ "/bin" ];
-      };
+      # The tools of `daemon-tools` that are not agents, without the unfree
+      # `claude`.
+      inherit (config.packages.daemon-tools) testTools;
     in
     {
       checks = lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux {

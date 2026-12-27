@@ -1,10 +1,10 @@
-# The agent and version control binaries the daemon runs, per ADRs 0015, 0016,
-# 0017 and 0032. `claude` and `codex` come from the `llm-agents` input and
-# `jj` and `git` from `nixpkgs`, so a bump is a `flake.lock` change to one of
-# those two inputs.
+# The agent, version control and environment binaries the daemon runs, per
+# ADRs 0015, 0016, 0017, 0032 and 0061. `claude` and `codex` come from the
+# `llm-agents` input and `jj`, `git` and `direnv` from `nixpkgs`, so a bump is a
+# `flake.lock` change to one of those two inputs.
 #
-# `packages.daemon-tools` joins the four into one `bin/` for the daemon package
-# and the NixOS module. Its `tools` and `versions` attributes give each package
+# `packages.daemon-tools` joins the five into one `bin/` for the daemon package
+# and the NixOS module, and its `testTools` holds the three that are not agents. Its `tools` and `versions` attributes give each package
 # and its version by name, and `devShell` gives the jj and full git the
 # devShell uses under the same floors. `checks.daemon-tools` runs each binary's
 # `--version` in the sandbox, and on Linux it also hashes the `claude` binary.
@@ -80,13 +80,15 @@
         inherit (upstreamClaude) meta;
       };
 
-      # ADR 0017 sets the jj and git floors. The claude and codex floors are
-      # the versions first locked, so a lock change cannot move them backwards.
+      # ADR 0017 sets the jj and git floors. The claude, codex and direnv
+      # floors are the versions first locked, so a lock change cannot move
+      # them backwards.
       floors = {
         claude = "2.1.356";
         codex = "0.179.0";
         jj = "0.47";
         git = "2.42";
+        direnv = "2.38.2";
       };
 
       # The daemon takes `gitMinimal` for a smaller closure, and the devShell
@@ -96,6 +98,7 @@
         codex = llmAgents.codex;
         jj = pkgs.jujutsu;
         git = pkgs.gitMinimal;
+        direnv = pkgs.direnv;
       };
 
       pin =
@@ -119,8 +122,22 @@
         passthru = {
           inherit tools floors;
           versions = lib.mapAttrs (_: package: package.version) tools;
+          # Every tool the daemon runs itself, without the agents, so the
+          # module tests need no unfree `claude`. The VM tests put it on the
+          # daemon's `PATH` in place of `daemon-tools`, and taking it from
+          # here keeps that `PATH` in step with what the module ships.
+          testTools = pkgs.buildEnv {
+            name = "angelia-test-tools";
+            paths = lib.attrValues (
+              removeAttrs tools [
+                "claude"
+                "codex"
+              ]
+            );
+            pathsToLink = [ "/bin" ];
+          };
           devShell = {
-            inherit (tools) jj;
+            inherit (tools) jj direnv;
             git = pin "git" pkgs.git;
           };
         };

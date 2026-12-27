@@ -2,8 +2,10 @@
 //!
 //! The daemon answers `repository/register` and `repository/list` of
 //! ADR 0055 from its [`Registry`], `workspace/create` and `workspace/remove`
-//! of ADR 0057 and `workspace/diff` of ADR 0063 from its [`Workspaces`], and
-//! every other request with method not found. The answer keeps the routing of the request, which names the
+//! of ADR 0057 and `workspace/diff` of ADR 0063 from its [`Workspaces`],
+//! `environment/resolve` and `envrc/approve` of ADR 0061 from its
+//! [`Approvals`] in the workspace of the task, and every other request with
+//! method not found. The answer keeps the routing of the request, which names the
 //! client in `routing.client` and the id in `routing.request`, so the
 //! coordinator returns it to the client that asked. A request whose payload
 //! method differs from its kind is an invalid request, as ADR 0008 requires
@@ -12,13 +14,15 @@
 use std::path::Path;
 use std::sync::Arc;
 
+use angelia_protocol::environment::{EnvironmentResolveParams, EnvrcApproveParams};
 use angelia_protocol::method::{
-    RepositoryList, RepositoryRegister, RequestMethod, WorkspaceCreate, WorkspaceDiffRead,
-    WorkspaceRemove,
+    EnvironmentResolve, EnvrcApprove, RepositoryList, RepositoryRegister, RequestMethod,
+    WorkspaceCreate, WorkspaceDiffRead, WorkspaceRemove,
 };
 use angelia_protocol::repository::{
     RepositoryListParams, RepositoryListResult, RepositoryRegisterParams, Vcs,
 };
+use angelia_protocol::task::TaskId;
 use angelia_protocol::workspace::{
     WorkspaceCreateParams, WorkspaceDiffParams, WorkspaceRemoveParams, WorkspaceRemoveResult,
 };
@@ -26,6 +30,8 @@ use angelia_protocol::{Envelope, ErrorObject, Message, Params, Request, Response
 use serde_json::Value;
 
 use crate::enroll::EnrollError;
+use crate::environment::envrc::Approvals;
+use crate::environment::{self, EnvironmentError};
 use crate::repository::{Registry, Tools};
 use crate::workspace::Workspaces;
 
@@ -34,6 +40,7 @@ use crate::workspace::Workspaces;
 pub struct Host {
     pub registry: Registry,
     pub workspaces: Workspaces,
+    pub approvals: Approvals,
 }
 
 impl Host {
@@ -41,6 +48,7 @@ impl Host {
         Ok(Self {
             registry: Registry::load(state, tools)?,
             workspaces: Workspaces::load(state)?,
+            approvals: Approvals::load(state)?,
         })
     }
 }
@@ -140,11 +148,59 @@ async fn call(host: &Host, request: Request) -> Result<Value, ErrorObject> {
                 })?;
             result::<WorkspaceDiffRead>(&diff)
         }
+        EnvironmentResolve::NAME => {
+            let params: EnvironmentResolveParams = params(request.params)?;
+            let workspace = workspace_of(host, &params.task).await?;
+            let resolved = environment::resolve(&host.approvals, registry.tools(), &workspace)
+                .await
+                .map_err(|error| {
+                    eprintln!("Refused the environment of task {}: {error}.", params.task);
+                    error.to_error_object()
+                })?;
+            println!(
+                "Resolved the environment of task {} from its {:?} with {} variables set and {} removed.",
+                params.task,
+                resolved.source,
+                resolved.set.len(),
+                resolved.unset.len()
+            );
+            result::<EnvironmentResolve>(&resolved.describe(params.task))
+        }
+        EnvrcApprove::NAME => {
+            let params: EnvrcApproveParams = params(request.params)?;
+            let workspace = workspace_of(host, &params.task).await?;
+            host.approvals
+                .approve(&workspace, &params.sha256)
+                .map_err(|error| {
+                    eprintln!(
+                        "Refused to approve the .envrc of task {}: {error}.",
+                        params.task
+                    );
+                    error.to_error_object()
+                })?;
+            println!(
+                "Approved the .envrc with the SHA-256 {} for the repository {}.",
+                params.sha256, workspace.repository
+            );
+            result::<EnvrcApprove>(&())
+        }
         method => Err(ErrorObject::new(
             error_code::METHOD_NOT_FOUND,
             format!("the method `{method}` is not available on this daemon"),
         )),
     }
+}
+
+/// The workspace of `task`, whose environment the environment methods
+/// concern.
+async fn workspace_of(
+    host: &Host,
+    task: &TaskId,
+) -> Result<angelia_protocol::workspace::Workspace, ErrorObject> {
+    host.workspaces.get(task).await.ok_or_else(|| {
+        EnvironmentError::Refused(format!("the task {task} has no workspace on this daemon"))
+            .to_error_object()
+    })
 }
 
 /// Decodes named params, treating absent params as an empty object.
@@ -316,6 +372,39 @@ mod tests {
         assert_eq!(
             answer["payload"]["error"]["code"],
             error_code::WORKSPACE_REFUSED
+        );
+    }
+
+    #[test]
+    fn environment_requests_need_a_task_with_a_workspace() {
+        let temp = TempDir::new();
+        let request = |method: &str, params: Value| {
+            routed(
+                method,
+                json!({"jsonrpc": "2.0", "id": 7, "method": method, "params": params}),
+            )
+        };
+        let resolve = request("environment/resolve", json!({"task": "ta-1"}));
+        let approve = request(
+            "envrc/approve",
+            json!({"task": "ta-1", "sha256": "0".repeat(64)}),
+        );
+        for text in [resolve, approve] {
+            let answer = parse(answer_in(&temp, text));
+            let error = &answer["payload"]["error"];
+            assert_eq!(error["code"], error_code::ENVIRONMENT_REFUSED, "{answer}");
+            assert_eq!(
+                error["message"],
+                "the task ta-1 has no workspace on this daemon"
+            );
+        }
+        let answer = parse(answer_in(
+            &temp,
+            request("envrc/approve", json!({"task": "ta-1"})),
+        ));
+        assert_eq!(
+            answer["payload"]["error"]["code"],
+            error_code::INVALID_PARAMS
         );
     }
 

@@ -188,6 +188,12 @@ impl Workspaces {
         Ok(workspace)
     }
 
+    /// The workspace of `task`, if it has one.
+    pub async fn get(&self, task: &TaskId) -> Option<Workspace> {
+        let workspaces = self.workspaces.lock().await;
+        workspaces.iter().find(|known| known.task == *task).cloned()
+    }
+
     /// Removes the workspace of `task`, and returns false when the task has
     /// none. Without `force` a workspace that holds changes since its base
     /// is refused.

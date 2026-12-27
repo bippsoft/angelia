@@ -486,6 +486,11 @@ pkgs.testers.runNixOSTest {
           answer = daemon_call(25, "workspace/remove", {"task": lib_task, "force": True})
           assert answer["payload"]["result"] == {"removed": True}, answer
           machine.fail(f"test -e {lib_workspace}")
+          # The forced removal kept the agent's file in an unsigned commit.
+          kept = f"refs/angelia/removed/{lib_task}"
+          assert as_daemon(f"{repos}/lib", f"git cat-file -t {kept}:draft") == "blob", kept
+          assert "gpgsig" not in as_daemon(f"{repos}/lib", f"git cat-file -p {kept}"), kept
+          assert as_daemon(f"{repos}/lib", "git status --porcelain") == ""
 
           answer = daemon_call(26, "workspace/remove", {"task": app_task})
           assert answer["payload"]["result"] == {"removed": True}, answer

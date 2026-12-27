@@ -2,6 +2,7 @@
 
 - Status: Accepted
 - Date: 2026-12-24
+- Amended: 2026-12-26, a forced removal of a git workspace keeps its files in `refs/angelia/removed/<task>` under issue #129
 
 ## Context
 
@@ -15,6 +16,9 @@ The pinned `jj` 0.48.0 and `git` 2.56.1 behave as follows, as running them shows
 - `jj workspace forget` removes the git worktree of a colocated workspace and leaves its files. The forgotten working-copy commit stays visible in the repository.
 - `git config --worktree` needs `extensions.worktreeConfig` in the shared configuration. The extension takes effect at repository format version 0 as well. A value in the worktree's `config.worktree` overrides the user's global one.
 - `git worktree remove` refuses a worktree with modified or untracked files unless it is given `--force`.
+- `git add --all` with `GIT_INDEX_FILE` naming another file stages the working tree into that file, leaves ignored files out and leaves the worktree's own index alone.
+- `git commit-tree` does not sign under `commit.gpgsign = true`, and `--no-gpg-sign` keeps it from signing whatever option came before.
+- `git update-ref` given an empty old value refuses a ref that already exists.
 
 No other tool's source was studied, so ADR 0003 calls for no specification step.
 
@@ -30,7 +34,15 @@ No other tool's source was studied, so ADR 0003 calls for no specification step.
 
 **Repeats.** A `workspace/create` for a task that already has its workspace in the same repository returns that workspace, so a client can repeat a request that ended with -32001 under [ADR 0051](0051-routing-between-clients-and-daemons.md). A task has at most one workspace, and a request that names another repository for it is refused. A `workspace/remove` for a task without a workspace returns `removed: false`.
 
-**Removal.** A workspace holds changes when it differs from its base. In jj that is a non-empty commit in `<base>..@`, and reading it snapshots the working copy. In git that is any modified or untracked file in `git status --porcelain`, or a `HEAD` other than the base. Without `force` the daemon refuses a workspace that holds changes. With `force`, or without changes, a jj workspace is forgotten with `jj workspace forget`, its directory is deleted and its workspace configuration file goes too. The snapshot keeps the agent's files in a visible jj commit, so a forced removal loses nothing in jj. A git workspace is removed with `git worktree remove --force`, which discards uncommitted files and leaves commits after the base reachable only from a branch the agent made.
+**Removal.** A workspace holds changes when it differs from its base. In jj that is a non-empty commit in `<base>..@`, and reading it snapshots the working copy. In git that is any modified or untracked file in `git status --porcelain`, or a `HEAD` other than the base. Without `force` the daemon refuses a workspace that holds changes. With `force`, or without changes, a jj workspace is forgotten with `jj workspace forget`, its directory is deleted and its workspace configuration file goes too. The snapshot keeps the agent's files in a visible jj commit, so a forced removal loses nothing in jj. A git workspace is removed with `git worktree remove --force`, which discards uncommitted files, so a git workspace that holds changes is first kept in a ref.
+
+**Removed ref.** Before a git workspace that holds changes is removed, the daemon writes one commit under `refs/angelia/removed/<task>` in the repository. Its tree is the snapshot of [ADR 0063](0063-workspace-diffs.md), the tree a review of the workspace shows, and its first parent is the workspace's `HEAD`, so commits after the base stay reachable without a branch. That snapshot runs `git add --all` and `git write-tree` on a copy of the worktree's index, so the index the agent staged stays as it is. The commit is made with `git commit-tree --no-gpg-sign` and stored with `git update-ref`. The index, the branches and the working tree of the repository root stay as they were, and the commit is unsigned whatever the user's configuration says. Its author and committer are `Angelia <angelia@localhost>`, since the daemon's user may have no git identity and the files are the agent's work. Its message names the task and the base. A removal without changes writes no ref, and a forced removal of a workspace that `git status` cannot read goes ahead without one. When the ref cannot be written, the workspace stays and the removal is refused with the cause.
+
+Ignored files are left out. They are build outputs, caches and installed dependencies that the project makes again, they are often far larger than the tracked tree, and they often hold credentials such as `.env` files, which have no place in the object store of the repository.
+
+When the ref already exists from an earlier removal of the same task, the new commit takes it as its second parent, so every earlier removal stays reachable. `git update-ref` is given the value read before, so a ref that another writer moved in between fails the removal instead of being overwritten.
+
+A user restores a removed workspace with `git worktree add --detach <path> refs/angelia/removed/<task>` and then `git -C <path> reset HEAD^`. That checks out the agent's `HEAD` with its files uncommitted again, as the workspace held them. `git for-each-ref refs/angelia/removed/` lists the refs, and `git update-ref -d refs/angelia/removed/<task>` deletes one. Git keeps no reflog for a ref under `refs/angelia/` by default, so the objects go at a later `git gc` once they are older than `gc.pruneExpire`.
 
 **State.** The records live in `workspaces.json` in the state directory, mode 0600, and the whole file is replaced by one rename on each change, as `repositories.json` is. A record is written after its workspace exists and is dropped after its workspace is gone. A creation that fails after its command made the directory removes what it made, so a repeated request starts afresh. One lock covers every creation and removal, so two requests for one task cannot both make a workspace.
 
@@ -40,7 +52,7 @@ No other tool's source was studied, so ADR 0003 calls for no specification step.
 
 Issue #41 reads the base from `workspaces.json` and diffs the workspace against it, and the landing of ADR 0020 squashes onto the target tip whatever the base was. Issues #32 and #33 resolve the environment in the workspace path. A client records that path on the task with `task/update`, and the NixOS VM test of [ADR 0036](0036-nixos-modules.md) creates and removes workspaces through the coordinator.
 
-The daemon changes two things outside the workspace. It enables `extensions.worktreeConfig` in the user's repository, and creating a jj workspace snapshots the working copy at the repository root, as any jj command there does. A user who rewrites the base in the root workspace leaves the task's jj workspace stale, and its removal then needs `force`.
+The daemon changes three things outside the workspace. It enables `extensions.worktreeConfig` in the user's repository. Creating a jj workspace snapshots the working copy at the repository root, as any jj command there does. A forced removal of a git workspace with changes writes a ref and its objects into the repository. Those refs collect until the user deletes them, since no request lists or deletes them yet. A ref under `refs/angelia/` is no branch, so `git push` and `git clone` leave it out under their default refspecs. A user who rewrites the base in the root workspace leaves the task's jj workspace stale, and its removal then needs `force`.
 
 A crash between making a workspace and writing its record leaves a directory that no record names. A later creation for the task refuses it with its path, and the user removes it with `jj workspace forget` or `git worktree remove`. A repository registered again under another version control keeps its earlier workspaces, which removal handles with the version control they were made with.
 

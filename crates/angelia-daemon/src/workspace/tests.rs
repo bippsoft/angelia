@@ -271,3 +271,124 @@ fn two_requests_for_one_task_make_one_workspace() {
     let (first, second) = block_on(async { tokio::join!(create(), create()) });
     assert_eq!(first.unwrap(), second.unwrap());
 }
+
+#[test]
+fn a_forced_git_removal_keeps_head_and_files_in_a_ref() {
+    let fixture = Fixture::new();
+    let lib = fixture.repository("lib", Vcs::Git);
+    let root = Path::new(&lib.path);
+    fixture.sign_everything();
+    let reference = format!("{}ta-1", removed::PREFIX);
+    let index = || std::fs::read(root.join(".git/index")).unwrap();
+    let branches = [
+        "for-each-ref",
+        "--format=%(refname) %(objectname)",
+        "refs/heads",
+    ];
+    let (root_index, root_branches) = (index(), fixture.run(root, "git", &branches));
+
+    // The agent commits once and leaves a change, a new file and an ignored
+    // file behind.
+    let workspace = fixture.create("ta-1", &lib).unwrap();
+    let path = PathBuf::from(&workspace.path);
+    std::fs::write(path.join(".gitignore"), "secret\n").unwrap();
+    fixture.run(&path, "git", &["add", ".gitignore"]);
+    fixture.run(&path, "git", &["commit", "-q", "-m", "two"]);
+    let head = fixture.run(&path, "git", &["rev-parse", "HEAD"]);
+    std::fs::write(path.join("README"), "changed\n").unwrap();
+    std::fs::write(path.join("draft"), "draft\n").unwrap();
+    std::fs::write(path.join("secret"), "secret\n").unwrap();
+    assert!(fixture.remove("ta-1", true).unwrap());
+    assert!(!path.exists());
+
+    // One unsigned commit on top of the agent's `HEAD` holds the files.
+    let kept = fixture.run(root, "git", &["cat-file", "-p", &reference]);
+    assert!(!kept.contains("gpgsig"), "{kept}");
+    assert!(
+        kept.contains(&format!("started from {}", workspace.base)),
+        "{kept}"
+    );
+    let parents = fixture.run(root, "git", &["rev-list", "--parents", "-n1", &reference]);
+    assert_eq!(
+        parents.split(' ').skip(1).collect::<Vec<_>>(),
+        [head.as_str()]
+    );
+    let show = |name: &str| format!("{reference}:{name}");
+    assert_eq!(
+        fixture.run(root, "git", &["show", &show("README")]),
+        "changed"
+    );
+    assert_eq!(fixture.run(root, "git", &["show", &show("draft")]), "draft");
+    let mut ignored = fixture.command(root, "git", &["cat-file", "-e", &show("secret")]);
+    assert!(!ignored.output().unwrap().status.success());
+
+    // The repository root is as it was.
+    assert_eq!(fixture.run(root, "git", &["status", "--porcelain"]), "");
+    assert_eq!(index(), root_index);
+    assert_eq!(fixture.run(root, "git", &branches), root_branches);
+
+    // The files come back uncommitted on top of the agent's `HEAD`.
+    let restored = fixture.temp.0.join("restored");
+    let restored_path = restored.to_str().unwrap();
+    fixture.run(
+        root,
+        "git",
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "--detach",
+            restored_path,
+            &reference,
+        ],
+    );
+    fixture.run(&restored, "git", &["reset", "-q", "HEAD^"]);
+    assert_eq!(fixture.run(&restored, "git", &["rev-parse", "HEAD"]), head);
+    let status = fixture.run(&restored, "git", &["status", "--porcelain"]);
+    assert_eq!(status, "M README\n?? draft");
+    fixture.run(
+        root,
+        "git",
+        &["worktree", "remove", "--force", restored_path],
+    );
+
+    // A second removal for the task keeps the first one as a parent.
+    let first = fixture.run(root, "git", &["rev-parse", &reference]);
+    let again = fixture.create("ta-1", &lib).unwrap();
+    std::fs::write(Path::new(&again.path).join("draft"), "again\n").unwrap();
+    assert!(fixture.remove("ta-1", true).unwrap());
+    let parents = fixture.run(root, "git", &["rev-list", "--parents", "-n1", &reference]);
+    let parents: Vec<_> = parents.split(' ').skip(1).collect();
+    assert_eq!(parents, [workspace.base.as_str(), first.as_str()]);
+    assert_eq!(fixture.run(root, "git", &["show", &show("draft")]), "again");
+}
+
+#[test]
+fn a_git_removal_without_changes_writes_no_ref() {
+    let fixture = Fixture::new();
+    let lib = fixture.repository("lib", Vcs::Git);
+    let root = Path::new(&lib.path);
+    for (task, force) in [("ta-1", false), ("ta-2", true)] {
+        fixture.create(task, &lib).unwrap();
+        assert!(fixture.remove(task, force).unwrap());
+    }
+    let refs = ["for-each-ref", removed::PREFIX];
+    assert_eq!(fixture.run(root, "git", &refs), "");
+}
+
+#[test]
+fn a_git_workspace_whose_files_cannot_be_kept_stays() {
+    let fixture = Fixture::new();
+    let lib = fixture.repository("lib", Vcs::Git);
+    let root = Path::new(&lib.path);
+    // A ref below the name stops git from writing the ref itself.
+    let below = format!("{}ta-1/other", removed::PREFIX);
+    fixture.run(root, "git", &["update-ref", &below, "HEAD"]);
+
+    let workspace = fixture.create("ta-1", &lib).unwrap();
+    std::fs::write(Path::new(&workspace.path).join("draft"), "draft\n").unwrap();
+    refused(fixture.remove("ta-1", true), "could not be kept");
+    assert!(Path::new(&workspace.path).join("draft").exists());
+    let reloaded = Workspaces::load(&fixture.temp.0.join("state")).unwrap();
+    assert_eq!(reloaded.workspaces.into_inner(), vec![workspace]);
+}

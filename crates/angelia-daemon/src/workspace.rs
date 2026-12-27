@@ -11,10 +11,11 @@
 //! configuration.
 //!
 //! Removal refuses a workspace that holds changes since its base unless the
-//! client forces it. The records live in `workspaces.json` in the state
-//! directory, mode 0600, and are written whole on every change. One lock
-//! covers every creation and removal, so two requests for one task cannot
-//! interleave.
+//! client forces it. A forced removal of a git workspace with changes first
+//! keeps its files and its `HEAD` in `refs/angelia/removed/<task>`. The
+//! records live in `workspaces.json` in the state directory, mode 0600, and
+//! are written whole on every change. One lock covers every creation and
+//! removal, so two requests for one task cannot interleave.
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -219,11 +220,28 @@ impl Workspaces {
         } else {
             Ok(false)
         };
-        if !force && changed? {
+        let changed = match changed {
+            Ok(changed) => changed,
+            // A forced removal goes ahead in a workspace the check cannot
+            // read, and then nothing is kept.
+            Err(_) if force => false,
+            Err(error) => return Err(error),
+        };
+        if !force && changed {
             return Err(WorkspaceError::Refused(format!(
-                "the workspace of task {task} holds changes since its base {}, so remove it with `force` to discard them",
+                "the workspace of task {task} holds changes since its base {}, so only a removal with `force` takes it away",
                 workspace.base
             )));
+        }
+        // In git the agent's files and commits go into a ref first, and a
+        // workspace whose files cannot be kept stays.
+        if changed && repo.vcs == Vcs::Git {
+            removed::keep(tools, &workspace).await.map_err(|error| {
+                WorkspaceError::Refused(format!(
+                    "the workspace of task {task} stays, since its files could not be kept in {}{task}: {error}",
+                    removed::PREFIX
+                ))
+            })?;
         }
         discard(tools, &repo, &workspace).await?;
         let mut updated = workspaces.clone();
@@ -468,6 +486,7 @@ fn remove_dir(path: &Path) -> Result<(), EnrollError> {
 }
 
 mod diff;
+mod removed;
 
 #[cfg(test)]
 mod tests;

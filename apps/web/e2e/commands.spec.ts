@@ -77,14 +77,17 @@ test("the shortcut list is generated from the registry", async ({
     "sidebar.next": /^(Alt\+J|\u2325J)Next session$/,
     "sidebar.previous": /^(Alt\+K|\u2325K)Previous session$/,
     "sidebar.attention": /^(Alt\+A|\u2325A)Next session that needs you$/,
+    "details.toggle": /^(Alt\+D|\u2325D)Turn details on or off$/,
+    "inspector.toggle": /^(Alt\+I|\u2325I)Show or hide the inspector$/,
   };
   for (const [id, text] of Object.entries(rows))
     await expect(help.locator(`tr[data-command="${id}"]`)).toHaveText(text);
-  await expect(help.getByRole("table")).toHaveCount(4);
+  await expect(help.getByRole("table")).toHaveCount(5);
   await expect(help.locator("caption")).toHaveText([
     "General",
     "Appearance",
     "Sidebar",
+    "Layout",
     "Session",
   ]);
 

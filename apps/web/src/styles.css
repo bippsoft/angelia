@@ -1,7 +1,8 @@
 /*
- * The shell's styles. Colors and type come from the token theme, which
+ * The client's styles. Colors and type come from the token theme, which
  * `applyTheme` sets as custom properties on the root element under ADR 0048
- * and ADR 0059.
+ * and ADR 0059. A surface takes the next layer up from its container, and a
+ * border takes the token of the layer the element sits on.
  */
 :root {
   font-family: var(--font-interface);
@@ -20,7 +21,8 @@ body {
 }
 
 h1,
-h2 {
+h2,
+h3 {
   font-size: 1rem;
   margin: 0 0 0.75rem;
 }
@@ -30,37 +32,60 @@ a,
   color: var(--color-accent_text);
 }
 
+a:hover {
+  color: var(--color-foreground);
+}
+
+code,
+kbd,
+pre,
+input,
+textarea {
+  font-family: var(--font-code);
+}
+
+code {
+  color: var(--color-accent_text);
+}
+
 button {
   font: inherit;
+  font-weight: bold;
   color: var(--color-on_accent);
   background: var(--color-accent);
-  border: 0;
-  padding: 0.35rem 0.9rem;
+  border: 1px solid var(--color-accent);
+  min-height: 32px;
+  padding: 0 0.9rem;
   cursor: pointer;
 }
 
 button:disabled {
   opacity: 0.6;
-  cursor: progress;
+  cursor: default;
 }
 
 button.link {
+  font-weight: normal;
+  color: var(--color-accent_text);
   background: none;
+  border: 0;
+  min-height: 0;
   padding: 0 0.25rem;
   text-decoration: underline;
 }
 
 input {
-  font: inherit;
+  font-size: inherit;
   color: var(--color-foreground);
-  background: var(--color-background);
-  border: 1px solid var(--color-border_0);
+  background: var(--color-layer_2);
+  border: 1px solid var(--color-border_2);
   padding: 0.35rem 0.5rem;
   width: 100%;
 }
 
 input:focus,
-button:focus-visible {
+button:focus-visible,
+a:focus-visible {
   outline: 1px solid var(--color-accent);
   outline-offset: 1px;
 }
@@ -76,13 +101,15 @@ form {
   gap: 0.75rem;
 }
 
-code,
-kbd {
-  font-family: var(--font-code);
+.icon {
+  width: 15px;
+  height: 15px;
+  flex: none;
+  vertical-align: -2px;
 }
 
-code {
-  color: var(--color-accent_text);
+.icon.flipped {
+  transform: rotate(180deg);
 }
 
 .brand {
@@ -90,12 +117,17 @@ code {
   font-weight: bold;
 }
 
+/* Setup, login and the error screens outside the shell. */
 .card {
   max-width: 28rem;
   margin: 10vh auto;
   padding: 1.5rem;
   background: var(--color-layer_1);
-  border: 1px solid var(--color-border_0);
+  border: 1px solid var(--color-border_1);
+}
+
+.card input {
+  background: var(--color-layer_2);
 }
 
 .error {
@@ -123,97 +155,153 @@ code {
   padding: 0;
 }
 
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* The three full-height columns of ADR 0059. */
 .shell {
-  min-height: 100vh;
+  display: flex;
+  height: 100vh;
+}
+
+.column {
   display: flex;
   flex-direction: column;
-}
-
-.shell-header {
-  display: flex;
-  align-items: center;
-  gap: 1rem;
-  padding: 0.4rem 1rem;
-  background: var(--color-layer_1);
-  border-bottom: 1px solid var(--color-border_0);
-}
-
-.shell-body {
-  flex: 1;
-  display: flex;
+  min-width: 0;
   min-height: 0;
 }
 
-.shell-main {
+/* The three column headers share one height. */
+.column-header {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  height: 57px;
+  padding: 0 12px 0 14px;
+  border-bottom: 1px solid var(--color-border_0);
+}
+
+.column-header h1,
+.column-header h2 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  font-size: 14px;
+  white-space: nowrap;
+}
+
+.column-body {
   flex: 1;
-  padding: 1rem;
-}
-
-.sidebar {
-  width: 18rem;
-  flex-shrink: 0;
   overflow-y: auto;
-  padding: 0.75rem 0;
-  background: var(--color-layer_1);
-  border-right: 1px solid var(--color-border_0);
 }
 
-.sidebar h2,
-.sidebar > p {
-  padding: 0 1rem;
-}
-
-.sidebar ul {
+.column-body ul {
   list-style: none;
   margin: 0;
   padding: 0;
 }
 
-.task-row {
+.column-footer {
+  flex: none;
   display: grid;
-  grid-template-columns: 1.5rem 1fr auto;
-  padding: 0.25rem 1rem 0.25rem 0.5rem;
+  gap: 2px;
+  padding: 10px 14px;
+  border-top: 1px solid var(--color-border_0);
+  color: var(--color-muted);
+}
+
+.padded {
+  padding: 10px 14px;
+}
+
+.count {
+  padding: 0 6px;
+  font-weight: normal;
+  color: var(--color-warning);
+  border: 1px solid var(--color-warning);
+}
+
+.icon-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 36px;
+  min-height: 36px;
+  padding: 0 10px;
+  color: var(--color-foreground);
+  background: var(--color-layer_2);
+  border: 1px solid var(--color-border_2);
+}
+
+/* The session column, which lists the settings sections in Settings. */
+.sessions {
+  flex: 0 0 250px;
+  border-right: 1px solid var(--color-border_0);
+}
+
+.task-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  min-height: 40px;
+  padding: 10px 14px 8px 12px;
   border-left: 2px solid transparent;
   color: inherit;
   text-decoration: none;
 }
 
-.task-row:hover,
+.task-row:hover {
+  background: var(--color-selection);
+  color: inherit;
+}
+
 .task-row[aria-current="page"] {
   background: var(--color-selection);
+  border-left-color: var(--color-accent);
 }
 
 .task-row:focus-visible {
-  outline: 1px solid var(--color-accent);
   outline-offset: -1px;
 }
 
-.icon {
-  width: 15px;
-  height: 15px;
-  flex: none;
-  vertical-align: -2px;
-}
-
 .task-row .icon {
-  grid-row: span 2;
-  margin-top: 3px;
+  margin-top: 2px;
   color: var(--color-muted);
 }
 
+.task-text {
+  flex: 1;
+  min-width: 0;
+}
+
 .task-name {
+  display: block;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
+.task-row[data-attention] .task-name {
+  font-weight: bold;
+}
+
 .task-meta {
-  grid-column: 2 / -1;
+  display: block;
   color: var(--color-muted);
 }
 
 /* The unread mark of ADR 0059, an 8 px square in the accent color. */
 .unread {
+  flex: none;
   align-self: center;
   width: 8px;
   height: 8px;
@@ -229,64 +317,39 @@ code {
   color: var(--color-success);
 }
 
+.task-row[data-state="landed"],
+.task-row[data-state="failed"] {
+  color: var(--color-muted);
+}
+
 .task-row[data-state="failed"] .icon,
 .task-row[data-state="failed"] .task-state {
   color: var(--color-danger);
 }
 
-.task-row[data-attention] {
-  border-left-color: var(--color-warning);
-}
-
 .task-row[data-attention] .icon,
-.task-row[data-attention] .task-state,
-.attention-count {
+.task-row[data-attention] .task-state {
   color: var(--color-warning);
 }
 
-.attention-count {
-  margin-left: 0.75rem;
-  font-weight: normal;
-}
-
-.visually-hidden {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  overflow: hidden;
-  clip-path: inset(50%);
-  white-space: nowrap;
-}
-
-@media (max-width: 40rem) {
-  .shell-body {
-    flex-direction: column;
-  }
-
-  .sidebar {
-    width: auto;
-    max-height: 40vh;
-    border-right: 0;
-    border-bottom: 1px solid var(--color-border_0);
-  }
-}
-
-.spacer {
-  flex: 1;
+.footer-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
 }
 
 .user {
-  color: var(--color-muted);
+  color: var(--color-foreground);
 }
 
 .connection {
-  display: inline-flex;
+  display: flex;
   align-items: center;
-  gap: 0.4rem;
-  color: var(--color-muted);
+  gap: 8px;
 }
 
 .status-mark {
+  flex: none;
   width: 8px;
   height: 8px;
   background: var(--color-warning);
@@ -301,6 +364,154 @@ code {
   background: var(--color-danger);
 }
 
+/* The center column with its header, the open view and the status line. */
+.center {
+  flex: 1;
+}
+
+.center-header {
+  padding: 0 12px 0 16px;
+}
+
+.center-header h1 {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.title-state {
+  font-weight: normal;
+  color: var(--color-muted);
+}
+
+.title-state[data-attention] {
+  color: var(--color-warning);
+}
+
+.title-state[data-state="failed"] {
+  color: var(--color-danger);
+}
+
+.tabs {
+  display: flex;
+  gap: 2px;
+  min-width: 0;
+  overflow-x: auto;
+}
+
+.tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 32px;
+  padding: 0 8px;
+  font-weight: normal;
+  color: var(--color-muted);
+  background: none;
+  border: 0;
+  text-decoration: none;
+}
+
+.tab[aria-current="page"] {
+  color: var(--color-foreground);
+  background: var(--color-selection);
+}
+
+button.tab:disabled {
+  opacity: 0.5;
+}
+
+.view {
+  flex: 1;
+  overflow-y: auto;
+  padding: 18px 20px;
+}
+
+.status-line {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  color: var(--color-muted);
+  background: var(--color-layer_1);
+  border-top: 1px solid var(--color-border_0);
+}
+
+.segment {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 32px;
+  padding: 0 12px;
+  border-right: 1px solid var(--color-border_1);
+}
+
+.segment.current {
+  color: var(--color-foreground);
+  background: var(--color-selection);
+}
+
+button.segment {
+  font-weight: normal;
+  color: var(--color-foreground);
+  background: none;
+  border: 0;
+  border-left: 1px solid var(--color-border_1);
+}
+
+.segment.end {
+  margin-left: auto;
+}
+
+.swatch {
+  width: 10px;
+  height: 10px;
+  background: var(--color-accent);
+}
+
+/* The inspector and its rail. */
+.inspector {
+  flex: 0 0 290px;
+  border-left: 1px solid var(--color-border_0);
+}
+
+.inspector-rail {
+  flex: 0 0 56px;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 0;
+  border-left: 1px solid var(--color-border_0);
+}
+
+.inspector-section {
+  display: grid;
+  gap: 6px;
+  padding: 12px 14px;
+  border-bottom: 1px solid var(--color-border_0);
+}
+
+.inspector-section h3 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+}
+
+.item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 28px;
+  margin: 0;
+  color: var(--color-foreground);
+  text-decoration: none;
+}
+
+.item.attention {
+  color: var(--color-warning);
+}
+
+/* The views. */
 .home dl,
 .task-page dl {
   display: grid;
@@ -318,6 +529,154 @@ code {
   margin: 0;
 }
 
+.settings {
+  margin: -18px -20px;
+}
+
+.toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 16px;
+  background: var(--color-layer_1);
+  border-bottom: 1px solid var(--color-border_1);
+}
+
+.toolbar h2 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+}
+
+.settings-body {
+  display: grid;
+  gap: 12px;
+  padding: 14px 16px;
+}
+
+.panel {
+  margin: 0;
+  padding: 12px 14px;
+  background: var(--color-layer_1);
+  border: 1px solid var(--color-border_1);
+}
+
+.panel h3,
+.panel legend {
+  font-weight: bold;
+  margin: 0 0 4px;
+  padding: 0;
+}
+
+.panel p {
+  margin: 0;
+}
+
+.setting {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.setting > div {
+  flex: 1 1 320px;
+  min-width: 0;
+}
+
+.toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 40px;
+  padding: 0 8px;
+  font-weight: normal;
+  color: var(--color-foreground);
+  background: var(--color-layer_2);
+  border: 1px solid var(--color-border_2);
+}
+
+.toggle-states {
+  display: inline-flex;
+  border: 1px solid var(--color-border_2);
+}
+
+.toggle-states span {
+  padding: 0 6px;
+  color: var(--color-muted);
+}
+
+.toggle-states span[data-on] {
+  color: var(--color-on_accent);
+  background: var(--color-accent);
+}
+
+.choices {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
+  gap: 8px;
+  margin: 6px 0;
+}
+
+.choice {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+  padding: 0 10px;
+  color: var(--color-foreground);
+  background: var(--color-layer_2);
+  border: 1px solid var(--color-border_2);
+  cursor: pointer;
+}
+
+.choice:has(input:checked) {
+  border-color: var(--color-accent);
+}
+
+.choice input {
+  width: auto;
+  margin: 0;
+  accent-color: var(--color-accent);
+}
+
+.swatches {
+  display: inline-flex;
+  gap: 3px;
+  padding: 4px;
+  border: 1px solid var(--color-border_2);
+}
+
+.swatches span {
+  width: 10px;
+  height: 16px;
+}
+
+/* A narrow window stacks the columns, after the inspector has collapsed. */
+@media (max-width: 40rem) {
+  .shell {
+    flex-direction: column;
+    height: auto;
+    min-height: 100vh;
+  }
+
+  .sessions {
+    flex: none;
+    max-height: 40vh;
+    border-right: 0;
+    border-bottom: 1px solid var(--color-border_0);
+  }
+
+  .inspector-rail,
+  .inspector {
+    display: none;
+  }
+}
+
 ::selection {
   background: var(--color-selection);
 }
@@ -325,14 +684,16 @@ code {
 kbd {
   font-size: inherit;
   color: var(--color-muted);
-  border: 1px solid var(--color-border_0);
+  background: var(--color-layer_3);
+  border: 1px solid var(--color-border_2);
   padding: 0 0.3rem;
 }
 
+/* The command palette and the shortcut list. */
 dialog {
   color: inherit;
   background: var(--color-layer_1);
-  border: 1px solid var(--color-border_0);
+  border: 1px solid var(--color-border_1);
   padding: 0;
   width: min(36rem, calc(100vw - 2rem));
   margin: 12vh auto auto;
@@ -343,8 +704,9 @@ dialog::backdrop {
 }
 
 .palette input {
+  background: var(--color-layer_1);
   border: 0;
-  border-bottom: 1px solid var(--color-border_0);
+  border-bottom: 1px solid var(--color-border_1);
   padding: 0.6rem 0.8rem;
 }
 
@@ -392,6 +754,7 @@ dialog::backdrop {
 
 .shortcut-help caption {
   text-align: left;
+  font-weight: bold;
   color: var(--color-accent_text);
 }
 
@@ -405,7 +768,7 @@ dialog::backdrop {
   gap: 0.75rem;
   margin-top: 1rem;
   padding-top: 1rem;
-  border-top: 1px solid var(--color-border_0);
+  border-top: 1px solid var(--color-border_1);
 }
 
 .passkeys {

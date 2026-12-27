@@ -1,20 +1,24 @@
 import {
   ConnectionClosedError,
-  type ConnectionState,
   describeClose,
   describeUnsupportedVersion,
+  needsUser,
   UnsupportedVersionError,
 } from "@angelia/client";
-import { useCommands } from "@angelia/ui";
+import { Icon, type IconName, useCommands } from "@angelia/ui";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import {
   type ErrorComponentProps,
+  Link,
   Outlet,
+  useLocation,
   useNavigate,
+  useParams,
   useRouter,
 } from "@tanstack/react-router";
-import { useEffect, useState } from "react";
+import { useEffect } from "react";
 
+import { useAppearance } from "../appearance.ts";
 import { registry } from "../commands.ts";
 import {
   api,
@@ -25,16 +29,29 @@ import {
   useProblems,
   useSession,
 } from "../connection.ts";
+import { toggleDetails, toggleInspector, useLayout } from "../layout.ts";
 import { describeApiError } from "../messages.ts";
-import { resetTasks } from "../tasks.ts";
+import { useSidebarCommands } from "../sidebar-commands.ts";
+import { resetTasks, TASK_STATES, useTasks } from "../tasks.ts";
+import { SessionFooter } from "./footer.tsx";
+import { Inspector } from "./inspector.tsx";
+import { SettingsNav } from "./settings.tsx";
 import { Sidebar } from "./sidebar.tsx";
 
-/** The layout around every screen that needs a session. */
+/**
+ * The three columns of ADR 0059 around every screen that needs a session.
+ * The session column, or the settings sections in Settings, sits on the
+ * left, the open view with its header and status line in the center, and
+ * the inspector or its rail on the right.
+ */
 export function Shell() {
   const session = useSession();
   const state = useConnectionState();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
+  const inSettings = useLocation({
+    select: (location) => location.pathname.startsWith("/settings"),
+  });
 
   const logout = useMutation({
     mutationFn: async () => {
@@ -53,8 +70,29 @@ export function Shell() {
     },
   });
 
-  // Re-render once the palette command registers, for the shortcut shown.
+  // Re-render once a command registers, for the shortcuts shown.
   useCommands(registry);
+  useSidebarCommands();
+  useEffect(
+    () =>
+      registry.register([
+        {
+          id: "details.toggle",
+          title: "Turn details on or off",
+          group: "Layout",
+          shortcut: "Alt+D",
+          run: toggleDetails,
+        },
+        {
+          id: "inspector.toggle",
+          title: "Show or hide the inspector",
+          group: "Layout",
+          shortcut: "Alt+I",
+          run: toggleInspector,
+        },
+      ]),
+    [],
+  );
   const { mutate: logOut, isPending: loggingOut } = logout;
   useEffect(
     () =>
@@ -79,111 +117,172 @@ export function Shell() {
     [logOut, loggingOut],
   );
 
-  // A final close that logging in again does not fix replaces the screen.
+  // A final close that logging in again does not fix replaces the view.
   const blocked =
     state.status === "closed" &&
     ["unsupported_version", "refused", "transport"].includes(state.reason.kind)
       ? describeClose(state.reason)
       : undefined;
 
+  const footer = (
+    <SessionFooter
+      state={state}
+      user={session?.display_name ?? session?.username}
+      loggingOut={logout.isPending}
+      onLogOut={() => logout.mutate()}
+      hint={
+        inSettings
+          ? "Settings are kept in this browser"
+          : `${registry.keys("sidebar.next")} and ${registry.keys("sidebar.previous")} move · ${registry.keys("sidebar.attention")} opens the next that needs you`
+      }
+    />
+  );
+
   return (
     <div className="shell">
-      <header className="shell-header">
-        <span className="brand">angelia</span>
-        <ConnectionStatus state={state} />
-        <span className="spacer" />
-        {session !== undefined && (
-          <span className="user" title={`user ${session.user_id}`}>
-            {session.display_name ?? session.username}
-          </span>
-        )}
-        <button
-          type="button"
-          className="link"
-          aria-keyshortcuts={registry.ariaKeys("palette.open")}
-          onClick={() => registry.run("palette.open")}
-        >
-          Commands <kbd>{registry.keys("palette.open")}</kbd>
-        </button>
-        <button
-          type="button"
-          aria-keyshortcuts={registry.ariaKeys("session.logout")}
-          onClick={() => logout.mutate()}
-          disabled={logout.isPending}
-        >
-          Log out
-        </button>
-      </header>
-      {logout.isError && (
-        <p role="alert" className="error banner">
-          Logging out failed. {describeApiError(logout.error)}
-        </p>
-      )}
-      <Problems />
-      {blocked === undefined ? (
-        <div className="shell-body">
-          <Sidebar />
-          <main className="shell-main">
-            <Outlet />
-          </main>
-        </div>
+      {inSettings ? (
+        <SettingsNav footer={footer} />
       ) : (
-        <main className="shell-main">
-          <p role="alert" className="error">
-            {blocked}
-          </p>
-        </main>
+        <Sidebar footer={footer} />
       )}
+      <main className="column center">
+        <CenterHeader inSettings={inSettings} />
+        {logout.isError && (
+          <p role="alert" className="error banner">
+            Logging out failed. {describeApiError(logout.error)}
+          </p>
+        )}
+        <Problems />
+        <div className="view">
+          {blocked === undefined ? (
+            <Outlet />
+          ) : (
+            <p role="alert" className="error">
+              {blocked}
+            </p>
+          )}
+        </div>
+        <StatusLine />
+      </main>
+      <Inspector />
     </div>
   );
 }
 
-function ConnectionStatus({ state }: { state: ConnectionState }) {
-  const [now, setNow] = useState(() => Date.now());
-  const waiting = state.status === "waiting";
+/** The views of ADR 0059 that have no data yet, shown and disabled. */
+const LATER_VIEWS: readonly { name: string; icon: IconName }[] = [
+  { name: "Review", icon: "eye" },
+  { name: "Terminal", icon: "term" },
+  { name: "Preview", icon: "globe" },
+  { name: "Repo", icon: "repo" },
+  { name: "Agents", icon: "bot" },
+];
 
-  useEffect(() => {
-    if (!waiting) return;
-    const timer = setInterval(() => setNow(Date.now()), 250);
-    return () => clearInterval(timer);
-  }, [waiting]);
+/** The title of the open task with its state, and the view tabs. */
+function CenterHeader({ inSettings }: { inSettings: boolean }) {
+  const { taskId } = useParams({ strict: false });
+  const view = useTasks();
+  const task = taskId === undefined ? undefined : view.tasks.get(taskId);
+  const state = task === undefined ? undefined : TASK_STATES[task.state];
 
-  let label: string;
-  switch (state.status) {
-    case "idle":
-      label = "Not connected";
-      break;
-    case "connecting":
-      label = state.attempt === 0 ? "Connecting" : "Reconnecting";
-      break;
-    case "open":
-      label = "Connected";
-      break;
-    case "waiting":
-      label = `Reconnecting in ${Math.max(0, Math.ceil((state.retryAt - now) / 1000))} s`;
-      break;
-    case "closed":
-      label = "Disconnected";
-      break;
-  }
+  let title = "angelia";
+  if (inSettings) title = "Settings";
+  else if (task !== undefined) title = task.repository;
+  else if (taskId !== undefined)
+    title = view.listed ? "No such session" : "Listing sessions";
 
   return (
-    <span className="connection" data-state={state.status}>
-      <span className="status-mark" aria-hidden="true" />
-      <span role="status" aria-label="Connection">
-        {label}
-      </span>
-      {waiting && (
-        <button
-          type="button"
-          className="link"
-          aria-keyshortcuts={registry.ariaKeys("connection.retry")}
-          onClick={() => client.retryNow()}
+    <header className="column-header center-header">
+      <h1>
+        {title}{" "}
+        {!inSettings && task !== undefined && state !== undefined && (
+          <span
+            className="title-state"
+            data-state={task.state}
+            data-attention={needsUser(task.state) ? "" : undefined}
+          >
+            {state.label}
+          </span>
+        )}
+      </h1>
+      <nav className="tabs" aria-label="Views">
+        {taskId === undefined ? (
+          <Link
+            to="/"
+            className="tab"
+            aria-current={!inSettings ? "page" : undefined}
+          >
+            <Icon name="chat" />
+            Chat
+          </Link>
+        ) : (
+          <Link
+            to="/tasks/$taskId"
+            params={{ taskId }}
+            className="tab"
+            aria-current={!inSettings ? "page" : undefined}
+          >
+            <Icon name="chat" />
+            Chat
+          </Link>
+        )}
+        {LATER_VIEWS.map(({ name, icon }) => (
+          <button
+            key={name}
+            type="button"
+            className="tab"
+            disabled
+            title="Not built yet"
+          >
+            <Icon name={icon} />
+            {name}
+          </button>
+        ))}
+        <Link
+          to="/settings"
+          className="tab"
+          aria-current={inSettings ? "page" : undefined}
         >
-          Retry now
-        </button>
+          <Icon name="sliders" />
+          Settings
+        </Link>
+      </nav>
+    </header>
+  );
+}
+
+/** The status line below the open view. */
+function StatusLine() {
+  const { taskId } = useParams({ strict: false });
+  const task = useTasks().tasks.get(taskId ?? "");
+  const { theme } = useAppearance();
+  const { details } = useLayout();
+  return (
+    <footer className="status-line">
+      {task !== undefined && (
+        <span className="segment current" title="Agent">
+          <Icon name="bot" />
+          {task.agent}
+        </span>
       )}
-    </span>
+      {details && (
+        <span className="segment">
+          {registry.keys("palette.open")} commands ·{" "}
+          {registry.keys("inspector.toggle")} inspector ·{" "}
+          {registry.keys("details.toggle")} details
+        </span>
+      )}
+      <button
+        type="button"
+        className="segment end"
+        title="Next theme"
+        aria-keyshortcuts={registry.ariaKeys("theme.next")}
+        onClick={() => registry.run("theme.next")}
+      >
+        <span className="swatch" aria-hidden="true" />
+        {theme.name}
+      </button>
+    </footer>
   );
 }
 

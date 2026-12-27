@@ -24,7 +24,7 @@ The desktop app of [ADR 0053](0053-desktop-app.md) embeds the same build and rea
 
 **Opening a task.** The shell gains the route `/tasks/$taskId`, which shows the task's state, agent, daemon, workspace, revision and change time until the chat surface takes the screen over. The open task lives in the address, so a reload and the back button keep it.
 
-**Commands.** The sidebar registers three commands in the group `Sidebar` while it is mounted.
+**Commands.** The shell registers three commands in the group `Sidebar` while it is mounted, so they stay while Settings replaces the session list.
 
 | Command | Shortcut | Action |
 | --- | --- | --- |

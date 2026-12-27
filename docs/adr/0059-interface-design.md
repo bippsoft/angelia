@@ -3,6 +3,7 @@
 - Status: Accepted
 - Date: 2026-12-26
 - Amended: 2026-12-26, details mode per user and the inspector state per device under ADR 0060
+- Amended: 2026-12-26, departures of the first build in #120
 
 ## Context
 
@@ -100,7 +101,17 @@ The waiting state shown while the local `gpg` takes the PIN belongs to [#64](htt
 
 ## Consequences
 
-[#120](https://github.com/bippsoft/angelia/issues/120) implements the shell, the twenty-token theme format with two font families, the icons, the two commands and the removal of the glyph sets. This record amends ADR 0026, ADR 0048 and ADR 0058, and each amendment marks the parts it supersedes. Until #120 lands, the client follows those records as written, with thirteen tokens, one font family and the glyph sets.
+[#120](https://github.com/bippsoft/angelia/issues/120) implemented the shell, the twenty-token theme format with two font families, the icons, the two commands and the removal of the glyph sets. This record amends ADR 0026, ADR 0048 and ADR 0058, and each of those now describes the client as #120 built it. The font files and their licenses follow [ADR 0064](0064-font-files-in-the-web-build.md).
+
+The first build departs from the Main mockups where the product has no data yet or the mockup left a case open.
+
+- **Session column.** The header has no new task button, since task creation arrives with [#55](https://github.com/bippsoft/angelia/issues/55). The footer shows the connection to the coordinator, the user and Log out in place of the host name, because no Account section exists yet to hold logging out.
+- **Center column.** Review, Terminal, Preview, Repo and Agents are disabled tabs. The status line shows the task's agent in place of the model, and it has no branch, change id or environment alert, since a task carries none of them yet. The font picker is left out while the palette button stays and runs `theme.next`. In Settings the header reads Settings instead of the task title.
+- **Inspector.** No view supplies a section yet. Waiting on you reads the task state alone, so a waiting task shows Answer the agent and a task in review shows Before landing with Review the change. The Plan and the footer show that they have nothing yet. Below 1100 px the inspector collapses to its rail, showing it there lasts until the window changes width, and the stored choice is the one made in a wide window. Below 40 rem the columns stack and the inspector is hidden.
+- **Settings.** Settings lists Appearance alone. Its font card names the one pair the build ships, with no picker, as ADR 0064 records.
+- **Details mode.** In a sidebar row the agent and the state label are secondary text. Without details the row keeps the state label for assistive technology only.
+- **Archived tasks.** The state table gives archived no icon, so an archived task opened by its address shows the dot.
+- **`Alt+D`.** Headless Chromium under Playwright delivers `Alt+D` to the page, so the binding stays. That test drives the page through the DevTools protocol and cannot show what a desktop browser's address bar takes first.
 
 Every theme a deployment supplies through `packages.web.withThemes` must be rewritten to the twenty tokens, as ADR 0048 foresaw for any added token. The Nix build names each missing token, so the deployment learns of it before its users do.
 

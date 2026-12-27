@@ -6,6 +6,7 @@
 // | `/login` | Login, only once the owner exists |
 // | `/` | The shell, which needs a session |
 // | `/tasks/$taskId` | One task, opened from the session sidebar |
+// | `/settings` | Settings, Appearance |
 import { PROTOCOL_VERSION } from "@angelia/client";
 import type { QueryClient } from "@tanstack/react-query";
 import {
@@ -26,6 +27,7 @@ import { Home } from "./routes/home.tsx";
 import { LoginPage } from "./routes/login.tsx";
 import { VersionMismatch } from "./messages.ts";
 import { NotFound, Root, RootError } from "./routes/root.tsx";
+import { AppearancePage } from "./routes/settings.tsx";
 import { SetupPage } from "./routes/setup.tsx";
 import { Shell, ShellError } from "./routes/shell.tsx";
 import { TaskPage } from "./routes/task.tsx";
@@ -132,10 +134,16 @@ const taskRoute = createRoute({
   component: TaskPage,
 });
 
+const settingsRoute = createRoute({
+  getParentRoute: () => shellRoute,
+  path: "settings",
+  component: AppearancePage,
+});
+
 const routeTree = rootRoute.addChildren([
   setupRoute,
   loginRoute,
-  shellRoute.addChildren([homeRoute, taskRoute]),
+  shellRoute.addChildren([homeRoute, taskRoute, settingsRoute]),
 ]);
 
 export const router = createRouter({

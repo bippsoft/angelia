@@ -28,8 +28,12 @@ test("rows follow task changes live and across a coordinator restart", async ({
 
   const task = await tasks.create("angelia", "codex");
   const row = sidebar(page).getByRole("link", { name: /angelia/ });
-  await expect(row).toContainText("codex");
   await expect(row).toContainText("Created");
+  // The agent is secondary text, which details mode adds.
+  await expect(row).not.toContainText("codex");
+  await page.locator("body").click();
+  await page.keyboard.press("Alt+D");
+  await expect(row.locator(".task-meta")).toHaveText("codex · Created");
   await expect(row.locator("[data-icon]")).toHaveAttribute("data-icon", "dot");
   await expect(row).toContainText("unread");
   await expect(row.locator(".unread")).toBeVisible();
@@ -82,12 +86,12 @@ test("keyboard commands move between sessions and to the one that needs you", as
   const rows = sidebar(page).getByRole("link");
   await expect(rows).toHaveCount(3);
   const names = await rows.locator(".task-name").allTextContents();
-  const heading = page.getByRole("main").getByRole("heading");
+  const heading = page.getByRole("main").getByRole("heading", { level: 1 });
   await page.locator("body").click();
 
   await page.keyboard.press("Alt+J");
   await expect(rows.nth(0)).toHaveAttribute("aria-current", "page");
-  await expect(heading).toHaveText(names[0]);
+  await expect(heading).toHaveText(`${names[0]} Created`);
   await expect(rows.nth(0)).not.toContainText("unread");
   await expect(rows.nth(1)).toContainText("unread");
 
@@ -100,17 +104,22 @@ test("keyboard commands move between sessions and to the one that needs you", as
   const betaRow = sidebar(page).getByRole("link", { name: /beta/ });
   await page.keyboard.press("Alt+A");
   await expect(betaRow).toHaveAttribute("aria-current", "page");
-  await expect(heading).toHaveText("beta");
-  await expect(page.getByRole("main")).toContainText("Waiting on you");
+  await expect(heading).toHaveText("beta Waiting on you");
+  await expect(
+    page.getByRole("complementary", { name: "Inspector" }),
+  ).toContainText("Answer the agent");
 
   // A change to the open task is read as it arrives.
   await tasks.move(beta, "review");
   await expect(betaRow).toContainText("Ready for review");
-  await expect(page.getByRole("main")).toContainText("Ready for review");
+  await expect(heading).toHaveText("beta Ready for review");
+  await expect(
+    page.getByRole("region", { name: "Before landing" }),
+  ).toContainText("Review the change");
   await expect(betaRow).not.toContainText("unread");
 
   // The task's own address survives a reload.
   await page.reload();
-  await expect(heading).toHaveText("beta");
+  await expect(heading).toHaveText("beta Ready for review");
   await expect(betaRow).toHaveAttribute("aria-current", "page");
 });

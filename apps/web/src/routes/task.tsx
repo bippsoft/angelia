@@ -4,7 +4,10 @@ import { useEffect } from "react";
 
 import { openTask, TASK_STATES, useTasks } from "../tasks.ts";
 
-/** One task's fields, until the chat surface takes this screen over. */
+/**
+ * One task's fields, until the chat surface takes this view over. The center
+ * header names the task and its state.
+ */
 export function TaskPage() {
   const view = useTasks();
   const { taskId } = useParams({ strict: false });
@@ -17,8 +20,7 @@ export function TaskPage() {
   const task = taskId === undefined ? undefined : view.tasks.get(taskId);
   if (task === undefined)
     return (
-      <section className="task-page">
-        <h2>{view.listed ? "No such session" : "Listing sessions"}</h2>
+      <section className="task-page" aria-label="Session">
         {view.listed && (
           <p className="hint">The coordinator has no task {taskId}.</p>
         )}
@@ -28,8 +30,7 @@ export function TaskPage() {
   const state = TASK_STATES[task.state];
   const changed = new Date(task.updated_at);
   return (
-    <section className="task-page">
-      <h2>{task.repository}</h2>
+    <section className="task-page" aria-label="Session">
       <dl>
         <dt>State</dt>
         <dd data-state={task.state}>

@@ -34,9 +34,9 @@ export const CLOSE_SESSION_EXPIRED = 4001;
 /** The close code the coordinator sends when the session is logged out. */
 export const CLOSE_LOGGED_OUT = 4002;
 
-type ClientSent = Exclude<
+type ClientSent = Extract<
   Direction,
-  "daemon_to_client" | "coordinator_to_client"
+  "client_to_daemon" | "client_to_coordinator"
 >;
 
 /** A request method the client sends, to a daemon or to the coordinator. */

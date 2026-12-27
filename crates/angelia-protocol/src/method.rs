@@ -1,6 +1,8 @@
 //! The JSON-RPC methods of a session, the methods that register
-//! repositories, make task workspaces and resolve their environments on a
-//! daemon, and the methods a client calls on the coordinator itself.
+//! repositories, make task workspaces, resolve their environments and
+//! report their agents on a daemon, the methods a client calls on the
+//! coordinator itself, and the task methods between the coordinator and a
+//! daemon.
 //!
 //! Each method is a marker type that names the method and its params and
 //! result types, so a sender and a receiver agree on both from one place.
@@ -34,11 +36,15 @@
 //! | `environment/resolve` | request | client to daemon | [`EnvironmentResolveParams`] | [`Environment`] |
 //! | `envrc/approve` | request | client to daemon | [`EnvrcApproveParams`] | `null` |
 //! | `environment/status` | notification | daemon to client | [`EnvironmentStatus`] | |
+//! | `agent/status` | notification | daemon to client | [`AgentStatus`] | |
+//! | `task/report` | notification | daemon to coordinator | [`TaskReport`] | |
+//! | `task/archived` | notification | coordinator to daemon | [`TaskArchived`] | |
 
 use schemars::JsonSchema;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
+use crate::agent::{AgentStatus, TaskArchived, TaskReport};
 use crate::approval::{ApprovalParams, ApprovalResponse};
 use crate::ask::{AskParams, AskResponse};
 use crate::environment::{
@@ -71,6 +77,12 @@ pub enum Direction {
     /// The coordinator sends it to clients on its own account. The
     /// coordinator never passes one on from a daemon.
     CoordinatorToClient,
+    /// A daemon sends it and the coordinator handles it. The coordinator
+    /// never passes one on to a client.
+    DaemonToCoordinator,
+    /// The coordinator sends it to a daemon on its own account. The
+    /// coordinator never passes one on from a client.
+    CoordinatorToDaemon,
 }
 
 /// The direction of the method `name`, or `None` for a method this build
@@ -101,6 +113,9 @@ pub fn direction(name: &str) -> Option<Direction> {
         EnvironmentResolve::NAME => EnvironmentResolve::DIRECTION,
         EnvrcApprove::NAME => EnvrcApprove::DIRECTION,
         EnvironmentStatusNotice::NAME => EnvironmentStatusNotice::DIRECTION,
+        AgentStatusNotice::NAME => AgentStatusNotice::DIRECTION,
+        TaskReportNotice::NAME => TaskReportNotice::DIRECTION,
+        TaskArchivedNotice::NAME => TaskArchivedNotice::DIRECTION,
         _ => return None,
     })
 }
@@ -305,6 +320,24 @@ method! {
     EnvironmentStatusNotice = "environment/status", notification EnvironmentStatus, DaemonToClient
 }
 
+method! {
+    /// Reports that the agent process of a task started or exited, to every
+    /// client of the tenant.
+    AgentStatusNotice = "agent/status", notification AgentStatus, DaemonToClient
+}
+
+method! {
+    /// Reports the state a daemon sees one of its tasks in, which the
+    /// coordinator stores when the transition table allows it.
+    TaskReportNotice = "task/report", notification TaskReport, DaemonToCoordinator
+}
+
+method! {
+    /// Tells the daemon of a task that the task was archived, so it stops
+    /// the agent.
+    TaskArchivedNotice = "task/archived", notification TaskArchived, CoordinatorToDaemon
+}
+
 /// The params of `thread/read`. The thread is `routing.thread`.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct ThreadReadParams {}
@@ -448,6 +481,9 @@ mod tests {
             EnvironmentResolve::NAME,
             EnvrcApprove::NAME,
             EnvironmentStatusNotice::NAME,
+            AgentStatusNotice::NAME,
+            TaskReportNotice::NAME,
+            TaskArchivedNotice::NAME,
         ];
         assert_eq!(
             names,
@@ -475,6 +511,9 @@ mod tests {
                 "environment/resolve",
                 "envrc/approve",
                 "environment/status",
+                "agent/status",
+                "task/report",
+                "task/archived",
             ]
         );
     }
@@ -530,6 +569,9 @@ mod tests {
             request::<EnvironmentResolve>(),
             request::<EnvrcApprove>(),
             notification::<EnvironmentStatusNotice>(),
+            notification::<AgentStatusNotice>(),
+            notification::<TaskReportNotice>(),
+            notification::<TaskArchivedNotice>(),
         ];
         for (name, _, bound) in bound {
             assert_eq!(direction(name), Some(bound), "{name}");
@@ -543,6 +585,8 @@ mod tests {
                     Direction::DaemonToClient => "daemon to client",
                     Direction::ClientToCoordinator => "client to coordinator",
                     Direction::CoordinatorToClient => "coordinator to client",
+                    Direction::DaemonToCoordinator => "daemon to coordinator",
+                    Direction::CoordinatorToDaemon => "coordinator to daemon",
                 };
                 (name.to_owned(), frame.to_owned(), direction.to_owned())
             })
@@ -567,6 +611,14 @@ mod tests {
         assert_eq!(
             serde_json::to_value(Direction::CoordinatorToClient).unwrap(),
             json!("coordinator_to_client")
+        );
+        assert_eq!(
+            serde_json::to_value(Direction::DaemonToCoordinator).unwrap(),
+            json!("daemon_to_coordinator")
+        );
+        assert_eq!(
+            serde_json::to_value(Direction::CoordinatorToDaemon).unwrap(),
+            json!("coordinator_to_daemon")
         );
     }
 
@@ -692,6 +744,28 @@ mod tests {
             notification_round_trip::<EnvironmentStatusNotice>(&status),
             status
         );
+        let agent = AgentStatus {
+            task: "ta-1".into(),
+            agent: "codex".into(),
+            state: crate::agent::AgentState::Exited,
+            code: Some(1),
+            signal: None,
+            stopped: None,
+            log: vec!["not logged in".into()],
+        };
+        assert_eq!(notification_round_trip::<AgentStatusNotice>(&agent), agent);
+        let report = TaskReport {
+            task: "ta-1".into(),
+            state: crate::task::TaskState::Review,
+        };
+        assert_eq!(notification_round_trip::<TaskReportNotice>(&report), report);
+        let archived = TaskArchived {
+            task: "ta-1".into(),
+        };
+        assert_eq!(
+            notification_round_trip::<TaskArchivedNotice>(&archived),
+            archived
+        );
 
         let started = TurnNotification {
             turn: Turn {
@@ -810,9 +884,15 @@ mod tests {
         generator.subschema_for::<EnvrcApproveParams>();
         generator.subschema_for::<crate::environment::EnvrcApprovalRequest>();
         generator.subschema_for::<EnvironmentStatus>();
+        generator.subschema_for::<AgentStatus>();
+        generator.subschema_for::<TaskReport>();
+        generator.subschema_for::<TaskArchived>();
         let expected = [
             "AccountSession = {display_name?, expires_at, tenant, user_id, username}",
             "AccountSessionParams = object",
+            "AgentState = running | exited",
+            "AgentStatus = {agent, code?, log?, signal?, state, stopped?, task}",
+            "AgentStop = archive | shutdown | restart",
             "Answer = {choices?, question, text?}",
             "Approval = {decision?, prompt}",
             "ApprovalDecision = {option, rule?, scope}",
@@ -853,11 +933,13 @@ mod tests {
             "RuleId = string",
             "RuleTarget = call {input, tool} | file {path, tool} | directory {path, tool}",
             "Task = {agent, created_at, daemon, id, repository, revision, state, updated_at, workspace?}",
+            "TaskArchived = {task}",
             "TaskChanged = {task}",
             "TaskCreateParams = {agent, daemon, repository}",
             "TaskId = string",
             "TaskListParams = {subscribe?}",
             "TaskListResult = {tasks}",
+            "TaskReport = {state, task}",
             "TaskState = created | preparing | running | waiting | review | landing | landed | failed | archived",
             "TaskUpdateParams = {state?, task, workspace?}",
             "TenantId = string",

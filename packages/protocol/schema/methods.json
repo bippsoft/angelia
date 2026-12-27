@@ -233,6 +233,30 @@
       "params": {
         "$ref": "protocol.schema.json#/$defs/EnvironmentStatus"
       }
+    },
+    {
+      "direction": "daemon_to_client",
+      "frame": "notification",
+      "method": "agent/status",
+      "params": {
+        "$ref": "protocol.schema.json#/$defs/AgentStatus"
+      }
+    },
+    {
+      "direction": "daemon_to_coordinator",
+      "frame": "notification",
+      "method": "task/report",
+      "params": {
+        "$ref": "protocol.schema.json#/$defs/TaskReport"
+      }
+    },
+    {
+      "direction": "coordinator_to_daemon",
+      "frame": "notification",
+      "method": "task/archived",
+      "params": {
+        "$ref": "protocol.schema.json#/$defs/TaskArchived"
+      }
     }
   ]
 }

@@ -42,6 +42,97 @@
       "description": "The params of `account/session`.",
       "type": "object"
     },
+    "AgentState": {
+      "description": "Whether the agent process of a task runs.",
+      "oneOf": [
+        {
+          "const": "running",
+          "description": "The process started and has not exited.",
+          "type": "string"
+        },
+        {
+          "const": "exited",
+          "description": "The process exited.",
+          "type": "string"
+        }
+      ]
+    },
+    "AgentStatus": {
+      "description": "The params of `agent/status`.",
+      "properties": {
+        "agent": {
+          "description": "The binary the daemon runs, such as `claude` or `codex`.",
+          "type": "string"
+        },
+        "code": {
+          "description": "The exit status, once the process exited with one.",
+          "format": "int32",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "log": {
+          "description": "Up to 40 last lines the process wrote to standard error, once it\nexited.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "signal": {
+          "description": "The signal that ended the process, once a signal ended it.",
+          "format": "int32",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "state": {
+          "$ref": "#/$defs/AgentState"
+        },
+        "stopped": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AgentStop"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Why the daemon stopped the process, when it did."
+        },
+        "task": {
+          "$ref": "#/$defs/TaskId",
+          "description": "The task the agent works on."
+        }
+      },
+      "required": [
+        "task",
+        "agent",
+        "state"
+      ],
+      "type": "object"
+    },
+    "AgentStop": {
+      "description": "Why the daemon stopped an agent process. A process that exited without\nbeing asked has none.",
+      "oneOf": [
+        {
+          "const": "archive",
+          "description": "The task was archived.",
+          "type": "string"
+        },
+        {
+          "const": "shutdown",
+          "description": "The daemon is shutting down.",
+          "type": "string"
+        },
+        {
+          "const": "restart",
+          "description": "An adapter starts the agent again, such as with other flags.",
+          "type": "string"
+        }
+      ]
+    },
     "Answer": {
       "description": "The user's answer to one [`Question`].",
       "properties": {
@@ -457,6 +548,16 @@
         {
           "const": "coordinator_to_client",
           "description": "The coordinator sends it to clients on its own account. The\ncoordinator never passes one on from a daemon.",
+          "type": "string"
+        },
+        {
+          "const": "daemon_to_coordinator",
+          "description": "A daemon sends it and the coordinator handles it. The coordinator\nnever passes one on to a client.",
+          "type": "string"
+        },
+        {
+          "const": "coordinator_to_daemon",
+          "description": "The coordinator sends it to a daemon on its own account. The\ncoordinator never passes one on from a client.",
           "type": "string"
         }
       ]
@@ -1535,6 +1636,19 @@
       ],
       "type": "object"
     },
+    "TaskArchived": {
+      "description": "The params of `task/archived`.",
+      "properties": {
+        "task": {
+          "$ref": "#/$defs/TaskId",
+          "description": "The task, which is archived and has no later state."
+        }
+      },
+      "required": [
+        "task"
+      ],
+      "type": "object"
+    },
     "TaskChanged": {
       "description": "The params of `task/changed`.",
       "properties": {
@@ -1598,6 +1712,24 @@
       },
       "required": [
         "tasks"
+      ],
+      "type": "object"
+    },
+    "TaskReport": {
+      "description": "The params of `task/report`.",
+      "properties": {
+        "state": {
+          "$ref": "#/$defs/TaskState",
+          "description": "The state the daemon sees the task in. A state equal to the stored\none changes nothing."
+        },
+        "task": {
+          "$ref": "#/$defs/TaskId",
+          "description": "A task of the daemon that sends the report."
+        }
+      },
+      "required": [
+        "task",
+        "state"
       ],
       "type": "object"
     },

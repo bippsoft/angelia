@@ -23,6 +23,8 @@ export const errorCode = {
   envrcUnapproved: -32006,
   /** The daemon could not resolve a task environment or record an approval. */
   environmentRefused: -32007,
+  /** The daemon refused to start the agent of a task, such as with a flag that skips permissions. */
+  agentRefused: -32008,
 } as const;
 
 /**

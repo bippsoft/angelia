@@ -6,6 +6,7 @@ use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use angelia_protocol::agent::{AgentState, AgentStatus, AgentStop, TaskArchived, TaskReport};
 use angelia_protocol::approval::{
     ApprovalOption, ApprovalOptionKind, ApprovalParams, ApprovalPrompt, ApprovalResponse,
     ApprovalScope, RuleId, RuleTarget,
@@ -16,13 +17,14 @@ use angelia_protocol::environment::{
     EnvrcApprovalRequest, EnvrcApproveParams, FlakeShell,
 };
 use angelia_protocol::method::{
-    AccountSession, AccountSessionParams, AccountSessionRead, ApprovalRequest, AskRequest,
-    Direction, EnvironmentResolve, EnvironmentStatusNotice, EnvrcApprove, ItemDelta,
+    AccountSession, AccountSessionParams, AccountSessionRead, AgentStatusNotice, ApprovalRequest,
+    AskRequest, Direction, EnvironmentResolve, EnvironmentStatusNotice, EnvrcApprove, ItemDelta,
     ItemDeltaParams, ItemNotification, ItemStarted, ItemUpdated, NotificationMethod,
-    RepositoryList, RepositoryRegister, RequestMethod, TaskChangedNotice, TaskCreate, TaskList,
-    TaskUpdate, ThreadRead, ThreadReadParams, TurnCompleted, TurnInterrupt, TurnInterruptParams,
-    TurnNotification, TurnStart, TurnStartParams, TurnStartResult, TurnStarted, WorkspaceCreate,
-    WorkspaceDiffRead, WorkspaceRemove,
+    RepositoryList, RepositoryRegister, RequestMethod, TaskArchivedNotice, TaskChangedNotice,
+    TaskCreate, TaskList, TaskReportNotice, TaskUpdate, ThreadRead, ThreadReadParams,
+    TurnCompleted, TurnInterrupt, TurnInterruptParams, TurnNotification, TurnStart,
+    TurnStartParams, TurnStartResult, TurnStarted, WorkspaceCreate, WorkspaceDiffRead,
+    WorkspaceRemove,
 };
 use angelia_protocol::repository::{
     Repository, RepositoryId, RepositoryListParams, RepositoryListResult, RepositoryRefusedData,
@@ -175,6 +177,9 @@ fn methods(generator: &mut SchemaGenerator) -> Vec<Method> {
         request::<EnvironmentResolve>(generator),
         request::<EnvrcApprove>(generator),
         notification::<EnvironmentStatusNotice>(generator),
+        notification::<AgentStatusNotice>(generator),
+        notification::<TaskReportNotice>(generator),
+        notification::<TaskArchivedNotice>(generator),
     ]
 }
 
@@ -221,6 +226,8 @@ fn definitions(generator: &mut SchemaGenerator) -> Result<(), String> {
         // Task environments on a daemon.
         Environment, EnvironmentSource, EnvironmentResolveParams, EnvrcApprovalRequest,
         EnvrcApproveParams, EnvironmentState, EnvironmentStatus, FlakeShell,
+        // Agent processes on a daemon and the task reports of a daemon.
+        AgentState, AgentStop, AgentStatus, TaskReport, TaskArchived,
     );
     Ok(())
 }
@@ -434,6 +441,8 @@ fn methods_ts(methods: &[Method]) -> Result<String, String> {
         Direction::DaemonToClient,
         Direction::ClientToCoordinator,
         Direction::CoordinatorToClient,
+        Direction::DaemonToCoordinator,
+        Direction::CoordinatorToDaemon,
     ] {
         let (name, doc) = match sender {
             Direction::ClientToDaemon => (
@@ -451,6 +460,14 @@ fn methods_ts(methods: &[Method]) -> Result<String, String> {
             Direction::CoordinatorToClient => (
                 "coordinatorToClientMethods",
                 "Every method the coordinator sends to clients on its own account, in the order of `method.rs`.",
+            ),
+            Direction::DaemonToCoordinator => (
+                "daemonToCoordinatorMethods",
+                "Every method a daemon sends to the coordinator itself, in the order of `method.rs`.",
+            ),
+            Direction::CoordinatorToDaemon => (
+                "coordinatorToDaemonMethods",
+                "Every method the coordinator sends to a daemon on its own account, in the order of `method.rs`.",
             ),
         };
         let methods: Vec<&Method> = methods

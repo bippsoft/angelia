@@ -94,6 +94,7 @@
 //! generation in #18. [`Payload`] has the schema of any JSON value, which
 //! #18 may narrow to the frame schema while payloads stay plaintext.
 
+pub mod agent;
 pub mod approval;
 pub mod ask;
 mod envelope;

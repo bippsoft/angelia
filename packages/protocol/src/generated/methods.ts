@@ -3,6 +3,7 @@
 import type {
   AccountSession,
   AccountSessionParams,
+  AgentStatus,
   ApprovalParams,
   ApprovalResponse,
   AskParams,
@@ -18,10 +19,12 @@ import type {
   RepositoryListResult,
   RepositoryRegisterParams,
   Task,
+  TaskArchived,
   TaskChanged,
   TaskCreateParams,
   TaskListParams,
   TaskListResult,
+  TaskReport,
   TaskUpdateParams,
   Thread,
   ThreadReadParams,
@@ -151,6 +154,18 @@ export interface NotificationMethods {
     direction: "daemon_to_client";
     params: EnvironmentStatus;
   };
+  "agent/status": {
+    direction: "daemon_to_client";
+    params: AgentStatus;
+  };
+  "task/report": {
+    direction: "daemon_to_coordinator";
+    params: TaskReport;
+  };
+  "task/archived": {
+    direction: "coordinator_to_daemon";
+    params: TaskArchived;
+  };
 }
 
 /** A request method name, which is also `routing.kind` of its envelope. */
@@ -191,6 +206,9 @@ export const notificationMethods = [
   "item/delta",
   "task/changed",
   "environment/status",
+  "agent/status",
+  "task/report",
+  "task/archived",
 ] as const satisfies readonly NotificationMethod[];
 
 /** Every method whose request or notification a client sends to a daemon, in the order of `method.rs`. */
@@ -217,6 +235,7 @@ export const daemonToClientMethods = [
   "approval/request",
   "ask/request",
   "environment/status",
+  "agent/status",
 ] as const satisfies readonly Method[];
 
 /** Every method a client calls on the coordinator itself, in the order of `method.rs`. */
@@ -230,4 +249,14 @@ export const clientToCoordinatorMethods = [
 /** Every method the coordinator sends to clients on its own account, in the order of `method.rs`. */
 export const coordinatorToClientMethods = [
   "task/changed",
+] as const satisfies readonly Method[];
+
+/** Every method a daemon sends to the coordinator itself, in the order of `method.rs`. */
+export const daemonToCoordinatorMethods = [
+  "task/report",
+] as const satisfies readonly Method[];
+
+/** Every method the coordinator sends to a daemon on its own account, in the order of `method.rs`. */
+export const coordinatorToDaemonMethods = [
+  "task/archived",
 ] as const satisfies readonly Method[];

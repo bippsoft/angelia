@@ -23,6 +23,45 @@ export interface AccountSession {
 /** The params of `account/session`. */
 export type AccountSessionParams = Record<string, unknown>;
 
+/** Whether the agent process of a task runs. */
+export type AgentState =
+  /** The process started and has not exited. */
+  | "running"
+  /** The process exited. */
+  | "exited";
+
+/** The params of `agent/status`. */
+export interface AgentStatus {
+  /** The binary the daemon runs, such as `claude` or `codex`. */
+  agent: string;
+  /** The exit status, once the process exited with one. */
+  code?: number | null;
+  /**
+   * Up to 40 last lines the process wrote to standard error, once it
+   * exited.
+   */
+  log?: string[];
+  /** The signal that ended the process, once a signal ended it. */
+  signal?: number | null;
+  state: AgentState;
+  /** Why the daemon stopped the process, when it did. */
+  stopped?: AgentStop | null;
+  /** The task the agent works on. */
+  task: TaskId;
+}
+
+/**
+ * Why the daemon stopped an agent process. A process that exited without
+ * being asked has none.
+ */
+export type AgentStop =
+  /** The task was archived. */
+  | "archive"
+  /** The daemon is shutting down. */
+  | "shutdown"
+  /** An adapter starts the agent again, such as with other flags. */
+  | "restart";
+
 /** The user's answer to one [`Question`]. */
 export interface Answer {
   /** The [`Choice::id`] values picked. */
@@ -226,7 +265,17 @@ export type Direction =
    * The coordinator sends it to clients on its own account. The
    * coordinator never passes one on from a daemon.
    */
-  | "coordinator_to_client";
+  | "coordinator_to_client"
+  /**
+   * A daemon sends it and the coordinator handles it. The coordinator
+   * never passes one on to a client.
+   */
+  | "daemon_to_coordinator"
+  /**
+   * The coordinator sends it to a daemon on its own account. The
+   * coordinator never passes one on from a client.
+   */
+  | "coordinator_to_daemon";
 
 /**
  * One message on the wire.
@@ -758,6 +807,12 @@ export interface Task {
   workspace?: string | null;
 }
 
+/** The params of `task/archived`. */
+export interface TaskArchived {
+  /** The task, which is archived and has no later state. */
+  task: TaskId;
+}
+
 /** The params of `task/changed`. */
 export interface TaskChanged {
   /** The task as it is after the change. */
@@ -790,6 +845,17 @@ export interface TaskListParams {
 export interface TaskListResult {
   /** Every task of the tenant, oldest first. */
   tasks: Task[];
+}
+
+/** The params of `task/report`. */
+export interface TaskReport {
+  /**
+   * The state the daemon sees the task in. A state equal to the stored
+   * one changes nothing.
+   */
+  state: TaskState;
+  /** A task of the daemon that sends the report. */
+  task: TaskId;
 }
 
 /** Where a task is in its lifecycle. */

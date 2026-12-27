@@ -66,6 +66,10 @@ pub mod error_code {
     /// [`EnvironmentStatus`](crate::environment::EnvironmentStatus) in the
     /// `failed` state.
     pub const ENVIRONMENT_REFUSED: i64 = -32007;
+    /// The daemon refused to start the agent of a task, such as with a flag
+    /// that skips permissions while no sandbox tier backs the agent, or with
+    /// no agent directory from its own closure.
+    pub const AGENT_REFUSED: i64 = -32008;
 }
 
 /// The `"jsonrpc": "2.0"` member every frame carries.

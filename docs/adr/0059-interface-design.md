@@ -2,6 +2,7 @@
 
 - Status: Accepted
 - Date: 2026-12-26
+- Amended: 2026-12-26, details mode per user and the inspector state per device under ADR 0060
 
 ## Context
 
@@ -68,7 +69,7 @@ The headers of the three columns share one height. The approval card and the que
 
 The unread mark of ADR 0058 is an 8 px square in the accent color.
 
-**Details mode.** Details mode is off by default. Turning it on adds secondary text and key hints throughout the client, and it never changes the Plan. It is a global client setting with its switch in Settings, Appearance.
+**Details mode.** Details mode is off by default. Turning it on adds secondary text and key hints throughout the client, and it never changes the Plan. It is a global client setting with its switch in Settings, Appearance. [ADR 0060](0060-client-settings.md) stores it as the `details` setting of the user, so it follows the user to every client, and stores whether the inspector is shown per device, since a narrow window collapses it.
 
 **Commands.** The registry of ADR 0048 gains two commands in the group `Layout`.
 

@@ -2,6 +2,7 @@
 
 - Status: Accepted
 - Date: 2026-12-19
+- Amended: 2026-12-26, Plan only allowed before a sandbox tier under ADR 0060
 
 ## Context
 
@@ -12,6 +13,8 @@ Approval prompts reach the user many times in a session, and answering the same 
 ## Decision
 
 Until a sandbox tier backs it, agents run only in their default approval mode. The daemon refuses to start an agent in any mode that skips permissions. From M3 a skip-permissions mode is allowed only inside a sandbox tier, and never on the bare host.
+
+**Amendment under ADR 0060.** [ADR 0060](0060-client-settings.md) also allows Plan only before M3, since it permits less than the default mode. In Plan only the daemon runs the agent in its harness's read-only mode and denies every approval for a file change without asking. The denial is an automatic answer, so it is recorded as an approval item and written to the audit log, as an answer by a rule is. The default scope of a rule stays the current task, and no setting changes it.
 
 Every tool approval goes to the UI as a server-initiated request, per [ADR 0008](0008-wire-protocol.md).
 

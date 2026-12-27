@@ -4,6 +4,7 @@
 - Date: 2026-12-23
 - Amended: 2026-12-24, task state and unread glyphs under ADR 0058
 - Amended: 2026-12-26, twenty color tokens, two font families, twelve palettes, icons in place of glyph sets and two layout commands under ADR 0059
+- Amended: 2026-12-26, the palette as a setting of the user, the stored theme as a device cache and user shortcuts under ADR 0060
 
 ## Context
 
@@ -17,7 +18,7 @@ Three facts constrain the design. The coordinator sends `Content-Security-Policy
 
 **Built-in and supplied themes.** `angelia-dark` and `angelia-light` ship in `packages/ui/themes` and are part of every build. A deployment adds themes with `packages.web.withThemes`, which takes a list of attribute sets in the token format or paths to JSON files. It checks them by running `packages/ui/src/check-themes.ts` under Node, which uses the same parser as the client, and writes them as `themes.json` beside `index.html`. A theme the client would refuse fails the Nix build. A supplied theme may not reuse a built-in id. An operator points `settings.webDir` of the coordinator module at the result. The client fetches `/themes.json` at start, and a missing file means the build carries no supplied themes. The `web-themes` flake check builds one supplied theme through `withThemes`. Under ADR 0059 twelve palettes become the built-in themes once issue #121 has checked each against its upstream source, and #121 also chooses the default.
 
-**The chosen theme.** The client stores the chosen theme whole in `localStorage` under `angelia.theme`, so a supplied theme applies before the first paint. Once `themes.json` loads, the stored theme is replaced by its current version, or by the built-in theme of its scheme when the deployment no longer supplies it. Without a stored choice the client follows `prefers-color-scheme`. The choice belongs to the browser and not to the account.
+**The chosen theme.** The client stores the chosen theme whole in `localStorage` under `angelia.theme`, so a supplied theme applies before the first paint. Once `themes.json` loads, the stored theme is replaced by its current version, or by the built-in theme of its scheme when the deployment no longer supplies it. Without a stored choice the client follows `prefers-color-scheme`. The choice belongs to the browser and not to the account. [ADR 0060](0060-client-settings.md) supersedes the last sentence. The chosen palette becomes the `palette` setting of the user, stored on the coordinator, and `angelia.theme` stays on the device as the cache that applies before the first paint. An unset `palette` keeps the `prefers-color-scheme` rule. Until the settings issue of ADR 0060 lands, this paragraph stays in force.
 
 **Glyph sets.** `unicode`, `nerd` and `ascii` name the same 26 glyphs, which cover tool card states, todo states, disclosure, thinking, approvals, questions, the prompt, status line segments, the connection, the task states of the session sidebar and its unread mark. `unicode` stays out of the private use area, `nerd` takes its code points from the Nerd Fonts private use area, and `ascii` holds printable ASCII only. The default font list ends with `Symbols Nerd Font Mono`, so `nerd` renders wherever that font is installed. `unicode` is the default, and the choice is stored under `angelia.glyphs`. ADR 0059 supersedes the glyph sets with the icon sprite in `docs/design/icons/sprite.svg`. Issue #120 removes the sets, the `Symbols Nerd Font Mono` fallback and the `angelia.glyphs` setting, and until it lands the sets stay as described here.
 
@@ -49,12 +50,12 @@ ADR 0059 adds `details.toggle` on `Alt+D` and `inspector.toggle` on `Alt+I`, and
 
 ## Consequences
 
-The web client and the desktop app share the token format, the glyph sets and the registry, since `@angelia/ui` reads no browser global. The desktop app of #62 passes its own platform and storage, while `apps/web/src/commands.ts` and `apps/web/src/appearance.ts` hold the browser wiring.
+The web client and the desktop app share the token format, the glyph sets and the registry, since `@angelia/ui` reads no browser global. The desktop app of #62 passes its own platform and storage, while `apps/web/src/commands.ts` and `apps/web/src/appearance.ts` hold the browser wiring. ADR 0060 names that storage, which is `client.json` in the app's configuration directory, reached through two commands of the app.
 
 Adding a color token is a breaking change for supplied themes, since every theme must set every token. The Nix build reports the missing token, so a deployment learns of it before its users do. Hex colors rule out named colors and gradients in themes.
 
 Every new action costs one command entry. A shortcut conflict throws when the second screen mounts, so it shows in development and in the Playwright tests, not only in use.
 
-The registry has no rebinding yet. User bindings would replace the default shortcut of a command by id, and the conflict check already covers them.
+The registry has no rebinding yet. User bindings would replace the default shortcut of a command by id, and the conflict check already covers them. ADR 0060 adds them as the `shortcuts` setting of the user. An override replaces the default by id, a default that collides with another command's override is left unbound, and the throw stays for two colliding defaults.
 
 The unit tests of `@angelia/ui` run in the `web-test` check, and `apps/web/e2e/commands.spec.ts` drives the palette, the shortcut list, the theme and glyph commands and a theme served as `themes.json` in the `web-e2e` check.

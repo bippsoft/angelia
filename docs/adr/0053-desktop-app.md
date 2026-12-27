@@ -2,6 +2,7 @@
 
 - Status: Accepted
 - Date: 2026-12-23
+- Amended: 2026-12-26, the notification switch and per-device settings in `client.json` under ADR 0060
 
 ## Context
 
@@ -35,11 +36,11 @@ The `desktop-deny` flake check runs the licenses, bans and sources checks on thi
 
 **Passkeys.** The desktop app offers no passkey login and no passkey list, and the password is its login. Under [ADR 0050](0050-passkeys-for-the-owner.md) a WebAuthn origin must be `https`, or `http` on `localhost`, and its host must lie under `webauthn.rpId`, which `tauri://localhost` cannot meet. WebKitGTK has no WebAuthn, and WKWebView allows it only to apps with an associated domain entitlement. Passkeys on the desktop need a native ceremony through the platform authenticator, which a later record can take up.
 
-**Notifications.** The Rust command `notify` shows a native notification through `tauri-plugin-notification`, and the page calls it while the window does not have focus. An `approval/request` from a daemon raises one with the approval's title, which the page sees through `ProtocolClient.observe` beside whatever handler answers it. A `turn/completed` raises one with the turn's status. The page gets no permission of the plugin, so it cannot schedule or remove notifications itself.
+**Notifications.** The Rust command `notify` shows a native notification through `tauri-plugin-notification`, and the page calls it while the window does not have focus. An `approval/request` from a daemon raises one with the approval's title, which the page sees through `ProtocolClient.observe` beside whatever handler answers it. A `turn/completed` raises one with the turn's status. The page gets no permission of the plugin, so it cannot schedule or remove notifications itself. Under [ADR 0060](0060-client-settings.md) the `notifications` setting of the device, on by default, switches both off.
 
 **Package.** `packages.desktop` runs `cargo tauri build` through the `cargo-tauri.hook` of nixpkgs. On macOS it installs `Applications/Angelia.app` and links its binary as `bin/angelia-desktop`. On Linux it installs the tree of the `.deb` bundle, wrapped by `wrapGAppsHook4` with `webkitgtk_4_1` and `glib-networking`. The `desktop` flake check builds the package and runs the crate's unit tests. The `desktop-clippy` check runs `cargo clippy --all-targets -- -D warnings` on the workspace, as `rust-clippy` does on the server workspace. A headless smoke test would need a display server and a WebKit session inside the build sandbox, so the check stops at a compiled and bundled app.
 
-**Capabilities.** `build.rs` declares an app manifest, so Tauri checks each of the app's own commands against `capabilities/main.json`. That capability applies to the `main` window and to local content only. It allows the five commands above and grants no `core` permission and no plugin permission. The content security policy is the coordinator's policy for HTML with `connect-src` limited to Tauri's IPC.
+**Capabilities.** `build.rs` declares an app manifest, so Tauri checks each of the app's own commands against `capabilities/main.json`. That capability applies to the `main` window and to local content only. It allows the five commands above and grants no `core` permission and no plugin permission. ADR 0060 adds `device_settings_read` and `device_settings_write`, which read `client.json` in the configuration directory and replace one of its per-device keys. They never touch `settings.json`, so the page cannot change `coordinatorUrl`. The content security policy is the coordinator's policy for HTML with `connect-src` limited to Tauri's IPC.
 
 ## Consequences
 

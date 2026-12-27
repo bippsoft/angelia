@@ -3,6 +3,7 @@
 - Status: Accepted
 - Date: 2026-12-19
 - Amended: 2026-12-26, interface and code faces, icons in place of glyph sets, the inspector and the composer under ADR 0059
+- Amended: 2026-12-26, thinking blocks, inline diffs and failed tool cards as settings of the user under ADR 0060
 
 ## Context
 
@@ -26,6 +27,8 @@ The first slice contains:
 - a composer with history search
 
 **Amendment under ADR 0059.** [ADR 0059](0059-interface-design.md) supersedes the monospace type and the selectable glyph sets of this record. The interface uses a sans face and keeps a monospace face for code, diffs, paths and terminal text, and icons from one sprite replace the glyph sets. The approval dock is a card inside the chat column, and an inspector column beside the chat holds the plan, the items waiting on the user, context use and cost. The composer controls ADR 0059 draws are each checked across Claude Code, Codex and ACP by the issue that builds them, as this record requires. Issue #120 implements the change, and until it lands the client keeps the monospace type and the glyph sets described here.
+
+**Amendment under ADR 0060.** [ADR 0060](0060-client-settings.md) makes the toggle for thinking blocks the `thinking_blocks` setting of the user, on by default, with each block folded until opened. Inline diffs show in edit cards unless the user turns off `inline_diffs`, and then the diff opens with the card as tool output does. A failed tool card opens by itself unless the user turns off `open_failed_tools`. ADR 0060 records the check of the composer controls across the three adapters.
 
 Later milestones add a subagent roster with per-agent cards, rewind and branching session navigation, effort cycling, a color-blind palette, and handoff to `$EDITOR`, which only the desktop client can offer. A permissive approval mode as the default and shared guest sessions are not adopted.
 

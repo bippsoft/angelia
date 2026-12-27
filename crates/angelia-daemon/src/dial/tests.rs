@@ -432,13 +432,12 @@ async fn enrollment_waits_for_the_coordinator_and_a_stop_closes_as_going_away() 
 }
 
 #[tokio::test]
-async fn a_silent_connection_is_dropped_and_rotation_keeps_the_connection() {
+async fn a_silent_connection_is_dropped_and_dialed_again() {
     let fake = Fake::new(&["agd_first"], &[step(Then::Mute), step(Then::Hold)]);
     let url = coordinator(&fake).await;
     let dir = TempDir::new();
     let timing = Timing {
         silence_limit: Duration::from_millis(100),
-        rotation_interval: Duration::from_millis(200),
         ..FAST
     };
     let (stop, stopped) = oneshot::channel::<()>();
@@ -446,10 +445,37 @@ async fn a_silent_connection_is_dropped_and_rotation_keeps_the_connection() {
         let _ = stopped.await;
     }));
 
+    // A slow runner can make the held connection look silent too and add a
+    // third connection, which this test does not mind.
     until("the second connection", || {
-        fake.upgrades.lock().unwrap().len() == 2
+        fake.upgrades.lock().unwrap().len() >= 2
     })
     .await;
+    stop.send(()).unwrap();
+    running.await.unwrap().unwrap();
+}
+
+#[tokio::test]
+async fn rotation_keeps_the_connection() {
+    let fake = Fake::new(&["agd_first"], &[step(Then::Hold)]);
+    let url = coordinator(&fake).await;
+    let dir = TempDir::new();
+    // The daemon, the fake and the test share one thread, and each rotation
+    // writes the token with two blocking fsyncs on it. Meanwhile no pong is
+    // read, so the next ping counts the stall as silence. The silence limit
+    // is longer than every wait in this test, so no stall can drop the held
+    // connection.
+    let timing = Timing {
+        silence_limit: Duration::from_secs(60),
+        rotation_interval: Duration::from_millis(100),
+        ..FAST
+    };
+    let (stop, stopped) = oneshot::channel::<()>();
+    let running = tokio::spawn(run(options(url, &dir, Some("agd_first")), timing, async {
+        let _ = stopped.await;
+    }));
+
+    until("the first ping", || fake.pings.load(Ordering::SeqCst) > 0).await;
     // The fake counts a rotation when its request arrives, before the daemon
     // stores the answer, and a stop drops a rotation still in flight. So the
     // test waits for the stored token and not for the count.
@@ -462,7 +488,7 @@ async fn a_silent_connection_is_dropped_and_rotation_keeps_the_connection() {
     })
     .await;
     // The held connection stayed open through the rotations.
-    assert_eq!(fake.upgrades.lock().unwrap().len(), 2);
+    assert_eq!(fake.upgrades.lock().unwrap().len(), 1);
     stop.send(()).unwrap();
     running.await.unwrap().unwrap();
 }

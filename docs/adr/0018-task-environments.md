@@ -2,6 +2,7 @@
 
 - Status: Accepted
 - Date: 2026-12-19
+- Amended: 2026-12-26, the flake cache key covers `flake.nix` and every tracked `.nix` file under ADR 0062
 
 ## Context
 
@@ -18,7 +19,7 @@ Before an agent starts, the daemon resolves and builds the task environment in t
 3. `devenv.nix`.
 4. A fallback flake generated from Angelia project configuration, for repositories with no Nix.
 
-Flake and fallback environments are built with `nix print-dev-env` and cached by the lock file hash. The agent process is launched inside the result.
+Flake and fallback environments are built with `nix print-dev-env` and cached under a key that covers the system, the flake output, `flake.lock` and every `.nix` file git tracks in the workspace, so a change to `flake.nix` that leaves `flake.lock` unchanged still rebuilds the shell. [ADR 0062](0062-flake-devshell-environments.md) defines the key, the project configuration that names a shell and the status a client receives. The agent process is launched inside the result.
 
 The daemon allows an `.envrc` only when its content hash matches a hash the user approved for that repository. A changed `.envrc`, including one an agent edited, becomes an approval request in the UI and is never allowed automatically.
 

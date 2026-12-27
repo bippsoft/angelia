@@ -62,6 +62,9 @@ pub mod error_code {
     pub const ENVRC_UNAPPROVED: i64 = -32006;
     /// The daemon could not resolve the environment of a task or record an
     /// approval, such as a task without a workspace or a failing `direnv`.
+    /// For a devShell whose build failed, the `data` member is an
+    /// [`EnvironmentStatus`](crate::environment::EnvironmentStatus) in the
+    /// `failed` state.
     pub const ENVIRONMENT_REFUSED: i64 = -32007;
 }
 

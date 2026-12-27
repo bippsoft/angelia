@@ -81,7 +81,7 @@ impl Fixture {
                 self.run(&dir, "git", &["commit", "-q", "-m", "one"]);
             }
         }
-        block_on(self.registry.register(dir.to_str().unwrap())).unwrap()
+        block_on(self.registry.register(dir.to_str().unwrap(), None)).unwrap()
     }
 
     /// The workspace of `task`, as a path.

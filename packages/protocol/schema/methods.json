@@ -225,6 +225,14 @@
       "result": {
         "type": "null"
       }
+    },
+    {
+      "direction": "daemon_to_client",
+      "frame": "notification",
+      "method": "environment/status",
+      "params": {
+        "$ref": "protocol.schema.json#/$defs/EnvironmentStatus"
+      }
     }
   ]
 }

@@ -494,6 +494,17 @@
     "Environment": {
       "description": "The environment the daemon resolved for a task.",
       "properties": {
+        "flake": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/FlakeShell"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The devShell, when the source is `flake`."
+        },
         "set": {
           "description": "The names of the variables the environment sets, sorted.",
           "items": {
@@ -528,6 +539,10 @@
     "EnvironmentResolveParams": {
       "description": "The params of `environment/resolve`.",
       "properties": {
+        "rebuild": {
+          "description": "Build the devShell again even when the cache holds it.",
+          "type": "boolean"
+        },
         "task": {
           "$ref": "#/$defs/TaskId",
           "description": "A task that has a workspace on the daemon."
@@ -545,8 +560,73 @@
           "const": "envrc",
           "description": "The `.envrc` at the root of the workspace, loaded through\n`direnv export json`.",
           "type": "string"
+        },
+        {
+          "const": "flake",
+          "description": "A devShell of the workspace's flake, built with `nix print-dev-env`.",
+          "type": "string"
         }
       ]
+    },
+    "EnvironmentState": {
+      "description": "How far the daemon has come with the devShell of a task.",
+      "oneOf": [
+        {
+          "const": "building",
+          "description": "The daemon is building the shell, and the agent waits.",
+          "type": "string"
+        },
+        {
+          "const": "ready",
+          "description": "The shell is ready for the agent.",
+          "type": "string"
+        },
+        {
+          "const": "failed",
+          "description": "The build failed, so the agent cannot start.",
+          "type": "string"
+        }
+      ]
+    },
+    "EnvironmentStatus": {
+      "description": "The params of `environment/status`, and the `data` of the error a failed\nbuild is refused with.",
+      "properties": {
+        "error": {
+          "description": "Why the build failed, in the `failed` state.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "log": {
+          "description": "The last lines the build printed, oldest first, at most 40 of them.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "shell": {
+          "description": "The flake output the daemon builds.",
+          "type": "string"
+        },
+        "source": {
+          "$ref": "#/$defs/EnvironmentSource"
+        },
+        "state": {
+          "$ref": "#/$defs/EnvironmentState"
+        },
+        "task": {
+          "$ref": "#/$defs/TaskId",
+          "description": "The task whose environment builds."
+        }
+      },
+      "required": [
+        "task",
+        "source",
+        "state",
+        "shell"
+      ],
+      "type": "object"
     },
     "EnvrcApprovalRequest": {
       "description": "The `data` member of an [`error_code::ENVRC_UNAPPROVED`](crate::error_code)\nerror, which asks the user to approve an `.envrc`.",
@@ -671,6 +751,43 @@
           "type": "string"
         }
       ]
+    },
+    "FlakeShell": {
+      "description": "What the environment view shows of a devShell the daemon resolved.",
+      "properties": {
+        "build_ms": {
+          "description": "How long the build took in milliseconds. A cache hit reports the\nbuild that filled the cache.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "cache_hit": {
+          "description": "Whether the daemon took the shell from its cache and skipped\nevaluation.",
+          "type": "boolean"
+        },
+        "lock": {
+          "description": "The SHA-256 of `flake.lock` in the workspace, in hexadecimal. It is\nabsent when the workspace has no lock file, and then nothing is cached.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "lock_drift": {
+          "description": "Whether `flake.lock` in the workspace differs from the one at the\ntask base, including a lock file added or removed since then.",
+          "type": "boolean"
+        },
+        "shell": {
+          "description": "The flake output, such as `devShells.x86_64-linux.default`.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "shell",
+        "lock_drift",
+        "cache_hit",
+        "build_ms"
+      ],
+      "type": "object"
     },
     "Id": {
       "anyOf": [
@@ -1066,6 +1183,13 @@
           "description": "The absolute path of the repository root on the daemon host, with\nsymbolic links resolved.",
           "type": "string"
         },
+        "shell": {
+          "description": "The devShell of the repository's flake that task environments use,\nin place of `default`. It is the project configuration of ADR 0018.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "vcs": {
           "$ref": "#/$defs/Vcs",
           "description": "The version control the daemon detected at registration."
@@ -1121,6 +1245,13 @@
         "path": {
           "description": "The absolute path of the repository root on the daemon host.",
           "type": "string"
+        },
+        "shell": {
+          "description": "The devShell of the repository's flake that task environments use,\nin place of `default`. A name starts with a letter or `_` and holds\nonly ASCII letters, digits, `_`, `-` and `'`. Registering again\nreplaces it, so a registration without it returns to `default`.",
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "required": [

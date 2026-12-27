@@ -12,7 +12,15 @@
 //! the `data` member of the error is the [`EnvrcApprovalRequest`] a client
 //! shows. The user approves it with `envrc/approve`, which names the hash the
 //! request showed, so an `.envrc` that changed in between is refused again.
-//! These methods concern no thread, so their envelopes leave
+//!
+//! A workspace without an `.envrc` gets the devShell of its flake under
+//! ADR 0062, and the answer then carries a [`FlakeShell`] with what the
+//! environment view shows of the build. While the shell builds, the daemon
+//! sends `environment/status` with an [`EnvironmentStatus`] to every client
+//! of the tenant. A failed build is refused with
+//! [`error_code::ENVIRONMENT_REFUSED`](crate::error_code), whose `data` is
+//! the [`EnvironmentStatus`] in the `failed` state with the last lines of
+//! the build. These methods concern no thread, so their envelopes leave
 //! `routing.thread` out.
 
 use schemars::JsonSchema;
@@ -28,6 +36,58 @@ pub enum EnvironmentSource {
     /// The `.envrc` at the root of the workspace, loaded through
     /// `direnv export json`.
     Envrc,
+    /// A devShell of the workspace's flake, built with `nix print-dev-env`.
+    Flake,
+}
+
+/// How far the daemon has come with the devShell of a task.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum EnvironmentState {
+    /// The daemon is building the shell, and the agent waits.
+    Building,
+    /// The shell is ready for the agent.
+    Ready,
+    /// The build failed, so the agent cannot start.
+    Failed,
+}
+
+/// What the environment view shows of a devShell the daemon resolved.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct FlakeShell {
+    /// The flake output, such as `devShells.x86_64-linux.default`.
+    pub shell: String,
+    /// The SHA-256 of `flake.lock` in the workspace, in hexadecimal. It is
+    /// absent when the workspace has no lock file, and then nothing is cached.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lock: Option<String>,
+    /// Whether `flake.lock` in the workspace differs from the one at the
+    /// task base, including a lock file added or removed since then.
+    pub lock_drift: bool,
+    /// Whether the daemon took the shell from its cache and skipped
+    /// evaluation.
+    pub cache_hit: bool,
+    /// How long the build took in milliseconds. A cache hit reports the
+    /// build that filled the cache.
+    pub build_ms: u64,
+}
+
+/// The params of `environment/status`, and the `data` of the error a failed
+/// build is refused with.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct EnvironmentStatus {
+    /// The task whose environment builds.
+    pub task: TaskId,
+    pub source: EnvironmentSource,
+    pub state: EnvironmentState,
+    /// The flake output the daemon builds.
+    pub shell: String,
+    /// The last lines the build printed, oldest first, at most 40 of them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub log: Vec<String>,
+    /// Why the build failed, in the `failed` state.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
 }
 
 /// The environment the daemon resolved for a task.
@@ -41,6 +101,9 @@ pub struct Environment {
     pub set: Vec<String>,
     /// The names of the variables the environment removes, sorted.
     pub unset: Vec<String>,
+    /// The devShell, when the source is `flake`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub flake: Option<FlakeShell>,
 }
 
 /// The params of `environment/resolve`.
@@ -48,6 +111,9 @@ pub struct Environment {
 pub struct EnvironmentResolveParams {
     /// A task that has a workspace on the daemon.
     pub task: TaskId,
+    /// Build the devShell again even when the cache holds it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub rebuild: bool,
 }
 
 /// The `data` member of an [`error_code::ENVRC_UNAPPROVED`](crate::error_code)
@@ -89,6 +155,7 @@ mod tests {
             source: EnvironmentSource::Envrc,
             set: vec!["FOO".into(), "PATH".into()],
             unset: vec!["EDITOR".into()],
+            flake: None,
         };
         let wire =
             json!({"task": "ta-1", "source": "envrc", "set": ["FOO", "PATH"], "unset": ["EDITOR"]});
@@ -98,5 +165,52 @@ mod tests {
             environment
         );
         assert!(serde_json::from_value::<EnvironmentSource>(json!("nix")).is_err());
+    }
+
+    #[test]
+    fn a_flake_environment_carries_its_shell() {
+        let environment = Environment {
+            task: "ta-1".into(),
+            source: EnvironmentSource::Flake,
+            set: vec!["PATH".into()],
+            unset: Vec::new(),
+            flake: Some(FlakeShell {
+                shell: "devShells.x86_64-linux.default".into(),
+                lock: None,
+                lock_drift: false,
+                cache_hit: true,
+                build_ms: 41_000,
+            }),
+        };
+        let wire = json!({
+            "task": "ta-1",
+            "source": "flake",
+            "set": ["PATH"],
+            "unset": [],
+            "flake": {
+                "shell": "devShells.x86_64-linux.default",
+                "lock_drift": false,
+                "cache_hit": true,
+                "build_ms": 41_000,
+            },
+        });
+        assert_eq!(serde_json::to_value(&environment).unwrap(), wire);
+        assert_eq!(
+            serde_json::from_value::<Environment>(wire).unwrap(),
+            environment
+        );
+        assert!(serde_json::from_value::<EnvironmentState>(json!("queued")).is_err());
+    }
+
+    #[test]
+    fn resolve_params_leave_out_a_false_rebuild() {
+        let params = EnvironmentResolveParams {
+            task: "ta-1".into(),
+            rebuild: false,
+        };
+        assert_eq!(
+            serde_json::to_value(&params).unwrap(),
+            json!({"task": "ta-1"})
+        );
     }
 }

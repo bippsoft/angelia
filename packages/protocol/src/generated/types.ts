@@ -254,6 +254,8 @@ export interface Envelope {
 
 /** The environment the daemon resolved for a task. */
 export interface Environment {
+  /** The devShell, when the source is `flake`. */
+  flake?: FlakeShell | null;
   /** The names of the variables the environment sets, sorted. */
   set: string[];
   /** Where the environment came from. */
@@ -266,12 +268,47 @@ export interface Environment {
 
 /** The params of `environment/resolve`. */
 export interface EnvironmentResolveParams {
+  /** Build the devShell again even when the cache holds it. */
+  rebuild?: boolean;
   /** A task that has a workspace on the daemon. */
   task: TaskId;
 }
 
 /** Where the environment of a task came from, in the order of ADR 0018. */
-export type EnvironmentSource = "envrc";
+export type EnvironmentSource =
+  /**
+   * The `.envrc` at the root of the workspace, loaded through
+   * `direnv export json`.
+   */
+  | "envrc"
+  /** A devShell of the workspace's flake, built with `nix print-dev-env`. */
+  | "flake";
+
+/** How far the daemon has come with the devShell of a task. */
+export type EnvironmentState =
+  /** The daemon is building the shell, and the agent waits. */
+  | "building"
+  /** The shell is ready for the agent. */
+  | "ready"
+  /** The build failed, so the agent cannot start. */
+  | "failed";
+
+/**
+ * The params of `environment/status`, and the `data` of the error a failed
+ * build is refused with.
+ */
+export interface EnvironmentStatus {
+  /** Why the build failed, in the `failed` state. */
+  error?: string | null;
+  /** The last lines the build printed, oldest first, at most 40 of them. */
+  log?: string[];
+  /** The flake output the daemon builds. */
+  shell: string;
+  source: EnvironmentSource;
+  state: EnvironmentState;
+  /** The task whose environment builds. */
+  task: TaskId;
+}
 
 /**
  * The `data` member of an [`error_code::ENVRC_UNAPPROVED`](crate::error_code)
@@ -331,6 +368,32 @@ export type FileChangeKind =
   | "delete"
   /** The file is modified, and possibly renamed. */
   | "update";
+
+/** What the environment view shows of a devShell the daemon resolved. */
+export interface FlakeShell {
+  /**
+   * How long the build took in milliseconds. A cache hit reports the
+   * build that filled the cache.
+   */
+  build_ms: number;
+  /**
+   * Whether the daemon took the shell from its cache and skipped
+   * evaluation.
+   */
+  cache_hit: boolean;
+  /**
+   * The SHA-256 of `flake.lock` in the workspace, in hexadecimal. It is
+   * absent when the workspace has no lock file, and then nothing is cached.
+   */
+  lock?: string | null;
+  /**
+   * Whether `flake.lock` in the workspace differs from the one at the
+   * task base, including a lock file added or removed since then.
+   */
+  lock_drift: boolean;
+  /** The flake output, such as `devShells.x86_64-linux.default`. */
+  shell: string;
+}
 
 /**
  * A request id, which JSON-RPC 2.0 allows to be a number or a string.
@@ -531,6 +594,11 @@ export interface Repository {
    * symbolic links resolved.
    */
   path: string;
+  /**
+   * The devShell of the repository's flake that task environments use,
+   * in place of `default`. It is the project configuration of ADR 0018.
+   */
+  shell?: string | null;
   /** The version control the daemon detected at registration. */
   vcs: Vcs;
 }
@@ -563,6 +631,13 @@ export interface RepositoryRefusedData {
 export interface RepositoryRegisterParams {
   /** The absolute path of the repository root on the daemon host. */
   path: string;
+  /**
+   * The devShell of the repository's flake that task environments use,
+   * in place of `default`. A name starts with a letter or `_` and holds
+   * only ASCII letters, digits, `_`, `-` and `'`. Registering again
+   * replaces it, so a registration without it returns to `default`.
+   */
+  shell?: string | null;
 }
 
 /** A call that expects a response. */

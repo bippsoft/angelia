@@ -91,14 +91,14 @@ fn colocated_jj_and_plain_git_register_and_persist() {
     let registry = Registry::load(&state, Tools::default()).unwrap();
     assert!(registry.list().is_empty());
 
-    let app = block_on(registry.register(path(&jj))).unwrap();
+    let app = block_on(registry.register(path(&jj), None)).unwrap();
     assert_eq!((app.path.as_str(), app.vcs), (path(&jj), Vcs::Jj));
     assert!(app.id.as_str().starts_with("re-"), "{}", app.id);
-    let lib = block_on(registry.register(&format!("{}/", path(&git)))).unwrap();
+    let lib = block_on(registry.register(&format!("{}/", path(&git)), None)).unwrap();
     assert_eq!((lib.path.as_str(), lib.vcs), (path(&git), Vcs::Git));
 
     // A second registration keeps the id.
-    assert_eq!(block_on(registry.register(path(&jj))).unwrap(), app);
+    assert_eq!(block_on(registry.register(path(&jj), None)).unwrap(), app);
 
     let mode = std::fs::metadata(state.join(FILE))
         .unwrap()
@@ -107,6 +107,29 @@ fn colocated_jj_and_plain_git_register_and_persist() {
     assert_eq!(mode & 0o777, 0o600);
     let reloaded = Registry::load(&state, Tools::default()).unwrap();
     assert_eq!(reloaded.list(), vec![app, lib]);
+}
+
+#[test]
+fn a_registration_names_a_devshell_and_the_next_one_replaces_it() {
+    let temp = TempDir::new();
+    let git = temp.repository("lib", "git", &["init", "-q"]);
+    let registry = Registry::load(&temp.0.join("state"), Tools::default()).unwrap();
+    let named = block_on(registry.register(path(&git), Some("ci"))).unwrap();
+    assert_eq!(named.shell.as_deref(), Some("ci"));
+    let plain = block_on(registry.register(path(&git), None)).unwrap();
+    assert_eq!((plain.id, plain.shell), (named.id, None));
+
+    for shell in ["", "1st", "ci.x86", "a b", "${x}"] {
+        let error = block_on(registry.register(path(&git), Some(shell))).unwrap_err();
+        assert!(
+            matches!(&error, RegisterError::Shell(_)),
+            "{shell}: {error:?}"
+        );
+        assert_eq!(error.to_error_object().code, error_code::INVALID_PARAMS);
+    }
+    for shell in ["_x", "ci-py3", "rust'"] {
+        assert!(check_shell(shell).is_ok(), "{shell}");
+    }
 }
 
 #[test]

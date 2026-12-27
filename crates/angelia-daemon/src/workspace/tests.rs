@@ -84,7 +84,7 @@ impl Fixture {
                 self.run(&dir, "git", &["commit", "-q", "-m", "one"]);
             }
         }
-        block_on(self.registry.register(dir.to_str().unwrap())).unwrap()
+        block_on(self.registry.register(dir.to_str().unwrap(), None)).unwrap()
     }
 
     /// From now on the user configuration signs every commit.
@@ -257,7 +257,7 @@ fn requests_that_name_no_usable_task_or_repository_are_refused() {
         let program = if name == "empty-git" { "git" } else { "jj" };
         let dir = fixture.temp.dir(name);
         fixture.run(&dir, program, &args);
-        let empty = block_on(fixture.registry.register(dir.to_str().unwrap())).unwrap();
+        let empty = block_on(fixture.registry.register(dir.to_str().unwrap(), None)).unwrap();
         refused(fixture.create("ta-3", &empty), "has no commit");
     }
 }

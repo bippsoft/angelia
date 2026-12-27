@@ -29,6 +29,16 @@
 # and `angelia-coordinator-owner-bootstrap` then sets the owner password with
 # it once, under ADR 0039.
 #
+# Under ADR 0062 a client registers a git repository whose flake has a
+# devShell named `ci` and no inputs, so it evaluates offline. Its builder is
+# the store's `bash`, which `nix print-dev-env` requires, and the node turns
+# the Nix sandbox off so the build can run it. It names its `outputs` as
+# `stdenv.mkDerivation` does, since the `get-env.sh` of `nix` writes the
+# environment only to the outputs that list names. The daemon builds the shell in
+# a task workspace, sends `environment/status` while it builds, takes the
+# second resolution from its cache, rebuilds after `flake.nix` alone
+# changes, and refuses a shell the flake lacks with the failed build.
+#
 # Last, the daemon switches to the `developer` specialisation, which runs it
 # as the developer user `alice` under ADR 0036. The state directory passes to
 # `alice` with the registry in it, the daemon enrolls again, a client
@@ -111,6 +121,29 @@ pkgs.testers.runNixOSTest {
       users.users.bob.isNormalUser = true;
       specialisation.developer.configuration = {
         services.angelia-daemon.developerUser = "alice";
+      };
+
+      # The fixture flake of the environment subtest. Its builder is a plain
+      # store path, so the build needs the sandbox off to reach it.
+      nix.settings.sandbox = false;
+      environment.etc."angelia-test/flake/flake.nix".text = ''
+        {
+          outputs = { self }: {
+            devShells.${pkgs.stdenv.hostPlatform.system}.ci = derivation {
+              name = "angelia-test-shell";
+              system = "${pkgs.stdenv.hostPlatform.system}";
+              builder = "${pkgs.bash}/bin/bash";
+              args = [ "-c" "echo > $out" ];
+              outputs = [ "out" ];
+              FIXTURE = "from-the-flake";
+            };
+          };
+        }
+      '';
+      environment.etc."angelia-test/flake/flake.lock".text = builtins.toJSON {
+        nodes.root = { };
+        root = "root";
+        version = 7;
       };
 
       environment.systemPackages = [
@@ -546,6 +579,77 @@ pkgs.testers.runNixOSTest {
           answer = daemon_call(36, "workspace/remove", {"task": env_task, "force": True})
           assert answer["payload"]["result"] == {"removed": True}, answer
 
+      def daemon_call_answered(request_id, method, params):
+          """Sends one request and returns every message up to its answer, which comes last."""
+          message = json.dumps({
+              "version": 1,
+              "routing": {"tenant": "default", "daemon": daemon_id, "kind": method, "request": request_id},
+              "payload": {"jsonrpc": "2.0", "id": request_id, "method": method, "params": params},
+          })
+          machine.succeed(f"printf '%s\\n' '{message}' > /tmp/request.json && : > /tmp/answers.jsonl")
+          machine.succeed(
+              "websocat ws://127.0.0.1:${toString port}/api/v1/ws --no-close"
+              f" -H 'Authorization: Bearer {token}' < /tmp/request.json > /tmp/answers.jsonl 2>&1 &"
+              f" pid=$!; timeout 600 sh -c 'until grep -q \"\\\"id\\\":{request_id}[,}}]\" /tmp/answers.jsonl; do sleep 0.2; done';"
+              " status=$?; kill $pid; exit $status"
+          )
+          messages = [json.loads(line) for line in machine.succeed("cat /tmp/answers.jsonl").splitlines() if line.strip()]
+          print(messages)
+          answered = [m for m in messages if m["payload"].get("id") == request_id]
+          assert answered, messages
+          return messages[:messages.index(answered[0]) + 1]
+
+      with subtest("a client prepares a task environment from a flake devShell"):
+          shell_repo = f"{repos}/shell"
+          machine.succeed(f"install -d -o angelia-daemon -g angelia-daemon {shell_repo}")
+          as_daemon(shell_repo, "cp /etc/angelia-test/flake/flake.nix /etc/angelia-test/flake/flake.lock .")
+          as_daemon(shell_repo, "git init -q")
+          as_daemon(shell_repo, "git add flake.nix flake.lock")
+          as_daemon(shell_repo, "git -c user.name=Test -c user.email=test@example.com commit -q -m flake")
+          answer = daemon_call(40, "repository/register", {"path": shell_repo, "shell": "ci"})
+          shell_app = answer["payload"]["result"]
+          assert shell_app["shell"] == "ci", answer
+          shell_task = new_task(41, shell_app["id"])
+          answer = daemon_call(42, "workspace/create", {"task": shell_task, "repository": shell_app["id"]})
+          shell_workspace = answer["payload"]["result"]["path"]
+
+          messages = daemon_call_answered(43, "environment/resolve", {"task": shell_task})
+          built = messages[-1]["payload"]["result"]
+          assert built["source"] == "flake" and "FIXTURE" in built["set"] and "PATH" in built["set"], built
+          flake = built["flake"]
+          assert flake["shell"] == "devShells.${nodes.machine.nixpkgs.hostPlatform.system}.ci", built
+          assert not flake["cache_hit"] and not flake["lock_drift"] and flake["lock"], built
+          statuses = [m for m in messages if m["routing"]["kind"] == "environment/status"]
+          assert statuses and statuses[0]["payload"]["params"]["state"] == "building", messages
+          assert statuses[-1]["payload"]["params"]["state"] == "ready", messages
+          assert "client" not in statuses[0]["routing"], statuses
+          entries = machine.succeed("ls ${daemonState}/environments/*.json").split()
+          assert len(entries) == 1, entries
+          machine.succeed(f"test \"$(stat -c '%U %a' {entries[0]})\" = 'angelia-daemon 600'")
+          # The profile keeps the shell from the garbage collector. It links
+          # the `-env` output, a file in the store holding the environment.
+          shell_env = machine.succeed(f"readlink -f {entries[0].removesuffix('.json')}").strip()
+          assert shell_env.startswith("/nix/store/") and shell_env.endswith("-env"), shell_env
+          machine.succeed(f"test -f {shell_env}")
+          assert as_daemon(shell_workspace, "git status --porcelain") == "", "the build wrote into the workspace"
+
+          hit = daemon_call_answered(44, "environment/resolve", {"task": shell_task})[-1]["payload"]["result"]["flake"]
+          assert hit["cache_hit"] and hit["build_ms"] == flake["build_ms"], hit
+
+          as_daemon(shell_workspace, "sed -i s/from-the-flake/changed/ flake.nix")
+          rebuilt = daemon_call_answered(45, "environment/resolve", {"task": shell_task})[-1]["payload"]["result"]["flake"]
+          assert not rebuilt["cache_hit"], rebuilt
+
+          shell_app = daemon_call(46, "repository/register", {"path": shell_repo, "shell": "missing"})["payload"]["result"]
+          error = daemon_call_answered(47, "environment/resolve", {"task": shell_task})[-1]["payload"]["error"]
+          assert error["code"] == -32007, error
+          failed = error["data"]
+          assert failed["state"] == "failed" and failed["error"], error
+          assert any("missing" in line for line in failed["log"]), error
+
+          answer = daemon_call(48, "workspace/remove", {"task": shell_task, "force": True})
+          assert answer["payload"]["result"] == {"removed": True}, answer
+
       with subtest("a restart rotates the daemon token and the old one is refused"):
           before = show(daemon_unit, "InvocationID")
           machine.succeed(f"systemctl restart {daemon_unit}")
@@ -567,7 +671,7 @@ pkgs.testers.runNixOSTest {
 
           # The new process read the registry from the state directory.
           answer = daemon_call(9, "repository/list", {})
-          assert answer["payload"]["result"] == {"repositories": [app, lib]}, answer
+          assert answer["payload"]["result"] == {"repositories": [app, lib, shell_app]}, answer
 
       with subtest("revoking the daemon closes its connection and stops the unit"):
           status, _ = request("POST", f"/api/v1/daemons/{daemon_id}/revoke", session)
@@ -684,7 +788,7 @@ pkgs.testers.runNixOSTest {
           registered = answer["payload"]["result"]
           assert registered["vcs"] == "jj" and registered["path"] == site, answer
           answer = developer_call(21, "repository/list", {})
-          assert answer["payload"]["result"] == {"repositories": [app, lib, registered]}, answer
+          assert answer["payload"]["result"] == {"repositories": [app, lib, shell_app, registered]}, answer
 
           print(machine.succeed("systemd-analyze security --no-pager angelia-daemon.service"))
           machine.succeed("systemd-analyze security --no-pager --threshold=50 angelia-daemon.service")

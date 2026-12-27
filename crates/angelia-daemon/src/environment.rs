@@ -1,10 +1,10 @@
-//! The environment of each task, under ADR 0018 and ADR 0061.
+//! The environment of each task, under ADR 0018, ADR 0061 and ADR 0062.
 //!
 //! Before an agent starts, the daemon resolves the environment of its task
 //! inside the task workspace. ADR 0018 orders the sources, and each source
 //! has its own module that answers `None` when the workspace does not use
-//! it, so the next one is tried. This build knows the first source, an
-//! approved `.envrc` in [`envrc`].
+//! it, so the next one is tried. This build knows the first two sources, an
+//! approved `.envrc` in [`envrc`] and the flake devShell in [`flake`].
 //!
 //! A [`ResolvedEnvironment`] is a change to the daemon's own environment,
 //! the variables to set and the ones to remove. Applied to a process, it
@@ -13,7 +13,9 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use angelia_protocol::environment::{Environment, EnvironmentSource, EnvrcApprovalRequest};
+use angelia_protocol::environment::{
+    Environment, EnvironmentSource, EnvironmentStatus, EnvrcApprovalRequest, FlakeShell,
+};
 use angelia_protocol::task::TaskId;
 use angelia_protocol::workspace::Workspace;
 use angelia_protocol::{ErrorObject, error_code};
@@ -22,6 +24,7 @@ use crate::enroll::EnrollError;
 use crate::repository::Tools;
 
 pub mod envrc;
+pub mod flake;
 
 /// The variables direnv keeps its own state in. The daemon's environment
 /// may hold them from a shell it was started in, and direnv would then
@@ -65,6 +68,7 @@ impl ResolvedEnvironment {
             source: self.source,
             set: self.set.keys().cloned().collect(),
             unset: self.unset.iter().cloned().collect(),
+            flake: None,
         }
     }
 }
@@ -81,6 +85,13 @@ pub enum EnvironmentError {
     #[error("{0}")]
     Refused(String),
 
+    #[error(
+        "the devShell {} did not build: {}",
+        .0.shell,
+        .0.error.as_deref().unwrap_or("no reason given")
+    )]
+    Build(Box<EnvironmentStatus>),
+
     #[error(transparent)]
     State(#[from] EnrollError),
 }
@@ -90,29 +101,54 @@ impl EnvironmentError {
     pub fn to_error_object(&self) -> ErrorObject {
         let code = match self {
             EnvironmentError::Unapproved(_) => error_code::ENVRC_UNAPPROVED,
-            EnvironmentError::Refused(_) => error_code::ENVIRONMENT_REFUSED,
+            EnvironmentError::Refused(_) | EnvironmentError::Build(_) => {
+                error_code::ENVIRONMENT_REFUSED
+            }
             EnvironmentError::State(_) => error_code::INTERNAL_ERROR,
         };
         let mut error = ErrorObject::new(code, self.to_string());
-        if let EnvironmentError::Unapproved(request) = self {
-            error.data = serde_json::to_value(request).ok();
+        match self {
+            EnvironmentError::Unapproved(request) => {
+                error.data = serde_json::to_value(request).ok()
+            }
+            EnvironmentError::Build(status) => error.data = serde_json::to_value(status).ok(),
+            _ => {}
         }
         error
     }
 }
 
+/// What the daemon resolves environments with.
+pub struct Sources<'a> {
+    pub approvals: &'a envrc::Approvals,
+    pub devshells: &'a flake::DevShells,
+    pub tools: &'a Tools,
+}
+
 /// Resolves the environment of `workspace` from the first source it uses,
-/// in the order of ADR 0018.
+/// in the order of ADR 0018. `shell` names the devShell of the repository,
+/// `rebuild` skips the cache of devShells, and `status` receives the status
+/// of a devShell while it builds. A devShell comes with what the
+/// environment view shows of it.
 pub async fn resolve(
-    approvals: &envrc::Approvals,
-    tools: &Tools,
+    sources: &Sources<'_>,
     workspace: &Workspace,
-) -> Result<ResolvedEnvironment, EnvironmentError> {
-    if let Some(environment) = approvals.resolve(tools, workspace).await? {
-        return Ok(environment);
+    shell: Option<&str>,
+    rebuild: bool,
+    status: &(dyn Fn(&EnvironmentStatus) + Sync),
+) -> Result<(ResolvedEnvironment, Option<FlakeShell>), EnvironmentError> {
+    if let Some(environment) = sources.approvals.resolve(sources.tools, workspace).await? {
+        return Ok((environment, None));
+    }
+    let built = sources
+        .devshells
+        .resolve(sources.tools, workspace, shell, rebuild, status)
+        .await?;
+    if let Some((environment, flake)) = built {
+        return Ok((environment, Some(flake)));
     }
     Err(EnvironmentError::Refused(format!(
-        "the workspace at {} has no .envrc, and this daemon resolves no other source yet",
+        "the workspace at {} has no .envrc and no flake.nix, and this daemon resolves no other source yet",
         workspace.path
     )))
 }

@@ -128,7 +128,11 @@ in
       wants = [ "network-online.target" ];
       after = [ "network-online.target" ];
 
-      path = [ cfg.toolsPackage ];
+      # `nix` builds the flake devShells of task environments under ADR 0062.
+      path = [
+        cfg.toolsPackage
+        config.nix.package
+      ];
       environment.HOME = if developer == null then cfg.stateDir else developerHome;
 
       serviceConfig = {

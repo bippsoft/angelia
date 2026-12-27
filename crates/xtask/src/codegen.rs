@@ -12,17 +12,17 @@ use angelia_protocol::approval::{
 };
 use angelia_protocol::ask::{Answer, AskParams, AskResponse, Choice, Question};
 use angelia_protocol::environment::{
-    Environment, EnvironmentResolveParams, EnvironmentSource, EnvrcApprovalRequest,
-    EnvrcApproveParams,
+    Environment, EnvironmentResolveParams, EnvironmentSource, EnvironmentState, EnvironmentStatus,
+    EnvrcApprovalRequest, EnvrcApproveParams, FlakeShell,
 };
 use angelia_protocol::method::{
     AccountSession, AccountSessionParams, AccountSessionRead, ApprovalRequest, AskRequest,
-    Direction, EnvironmentResolve, EnvrcApprove, ItemDelta, ItemDeltaParams, ItemNotification,
-    ItemStarted, ItemUpdated, NotificationMethod, RepositoryList, RepositoryRegister,
-    RequestMethod, TaskChangedNotice, TaskCreate, TaskList, TaskUpdate, ThreadRead,
-    ThreadReadParams, TurnCompleted, TurnInterrupt, TurnInterruptParams, TurnNotification,
-    TurnStart, TurnStartParams, TurnStartResult, TurnStarted, WorkspaceCreate, WorkspaceDiffRead,
-    WorkspaceRemove,
+    Direction, EnvironmentResolve, EnvironmentStatusNotice, EnvrcApprove, ItemDelta,
+    ItemDeltaParams, ItemNotification, ItemStarted, ItemUpdated, NotificationMethod,
+    RepositoryList, RepositoryRegister, RequestMethod, TaskChangedNotice, TaskCreate, TaskList,
+    TaskUpdate, ThreadRead, ThreadReadParams, TurnCompleted, TurnInterrupt, TurnInterruptParams,
+    TurnNotification, TurnStart, TurnStartParams, TurnStartResult, TurnStarted, WorkspaceCreate,
+    WorkspaceDiffRead, WorkspaceRemove,
 };
 use angelia_protocol::repository::{
     Repository, RepositoryId, RepositoryListParams, RepositoryListResult, RepositoryRefusedData,
@@ -174,6 +174,7 @@ fn methods(generator: &mut SchemaGenerator) -> Vec<Method> {
         request::<WorkspaceDiffRead>(generator),
         request::<EnvironmentResolve>(generator),
         request::<EnvrcApprove>(generator),
+        notification::<EnvironmentStatusNotice>(generator),
     ]
 }
 
@@ -219,7 +220,7 @@ fn definitions(generator: &mut SchemaGenerator) -> Result<(), String> {
         WorkspaceDiffParams, Whitespace, WorkspaceDiff, WorkspaceFileChange,
         // Task environments on a daemon.
         Environment, EnvironmentSource, EnvironmentResolveParams, EnvrcApprovalRequest,
-        EnvrcApproveParams,
+        EnvrcApproveParams, EnvironmentState, EnvironmentStatus, FlakeShell,
     );
     Ok(())
 }

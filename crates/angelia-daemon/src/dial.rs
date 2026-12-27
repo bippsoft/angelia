@@ -23,6 +23,9 @@
 //! those requests with -32001 under ADR 0051. The registry of ADR 0055, the
 //! workspaces of ADR 0057 and the `.envrc` approvals of ADR 0061 are read
 //! from the state directory once at the start and kept across connections.
+//! The notifications the daemon sends on its own, such as
+//! `environment/status` under ADR 0062, go out on the connection open at
+//! the time, and those queued when an answer is ready go out before it.
 //!
 //! The run ends on SIGTERM or SIGINT with close code 1001, on a refused
 //! token, on close code 4003, and on a problem on this host such as an
@@ -37,6 +40,7 @@ use std::time::Duration;
 
 use futures_util::{SinkExt as _, StreamExt as _};
 use secrecy::{ExposeSecret as _, SecretString};
+use tokio::sync::broadcast;
 use tokio::task::JoinSet;
 use tokio::time::Instant;
 use tokio_tungstenite::tungstenite::protocol::CloseFrame;
@@ -290,6 +294,7 @@ impl<'a> Dialer<'a> {
         let mut heard = Instant::now();
         let mut rotation: Option<Rotation<'a>> = None;
         let mut answers: JoinSet<Option<String>> = JoinSet::new();
+        let mut notices = self.host.notices.subscribe();
 
         loop {
             tokio::select! {
@@ -331,12 +336,23 @@ impl<'a> Dialer<'a> {
                 answered = answers.join_next(), if !answers.is_empty() => {
                     match answered {
                         Some(Ok(Some(answer))) => {
-                            if let Err(error) = socket.send(Message::Text(answer.into())).await {
-                                return Ended::Lost(error.to_string());
+                            for text in after_queued(&mut notices, answer) {
+                                if let Err(error) = socket.send(Message::Text(text.into())).await {
+                                    return Ended::Lost(error.to_string());
+                                }
                             }
                         }
                         Some(Err(error)) => eprintln!("A request failed on this daemon: {error}."),
                         Some(Ok(None)) | None => {}
+                    }
+                }
+                notice = notices.recv() => {
+                    // A connection that lagged behind misses the oldest
+                    // notifications, and the next one tells the client more.
+                    if let Ok(notice) = notice
+                        && let Err(error) = socket.send(Message::Text(notice.into())).await
+                    {
+                        return Ended::Lost(error.to_string());
                     }
                 }
                 message = socket.next() => {
@@ -359,6 +375,26 @@ impl<'a> Dialer<'a> {
             }
         }
     }
+}
+
+/// The notifications already queued on `notices`, then `answer`. A request
+/// queues its notifications before its answer task ends, so sending them
+/// first keeps the last `environment/status` ahead of the answer, which
+/// `tokio::select!` alone does not, since it picks among ready branches at
+/// random. A lagged receiver skips the notifications it missed.
+fn after_queued(notices: &mut broadcast::Receiver<String>, answer: String) -> Vec<String> {
+    let mut texts = Vec::new();
+    loop {
+        match notices.try_recv() {
+            Ok(notice) => texts.push(notice),
+            Err(broadcast::error::TryRecvError::Lagged(_)) => {}
+            Err(broadcast::error::TryRecvError::Empty | broadcast::error::TryRecvError::Closed) => {
+                break;
+            }
+        }
+    }
+    texts.push(answer);
+    texts
 }
 
 /// What a close frame from the coordinator means for the daemon.

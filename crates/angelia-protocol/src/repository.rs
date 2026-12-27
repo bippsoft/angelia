@@ -38,6 +38,10 @@ pub struct Repository {
     pub path: String,
     /// The version control the daemon detected at registration.
     pub vcs: Vcs,
+    /// The devShell of the repository's flake that task environments use,
+    /// in place of `default`. It is the project configuration of ADR 0018.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shell: Option<String>,
 }
 
 /// The params of `repository/register`.
@@ -45,6 +49,12 @@ pub struct Repository {
 pub struct RepositoryRegisterParams {
     /// The absolute path of the repository root on the daemon host.
     pub path: String,
+    /// The devShell of the repository's flake that task environments use,
+    /// in place of `default`. A name starts with a letter or `_` and holds
+    /// only ASCII letters, digits, `_`, `-` and `'`. Registering again
+    /// replaces it, so a registration without it returns to `default`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shell: Option<String>,
 }
 
 /// The params of `repository/list`.
@@ -80,6 +90,7 @@ mod tests {
             id: "re-1".into(),
             path: "/srv/app".into(),
             vcs: Vcs::Jj,
+            shell: None,
         };
         let value = serde_json::to_value(&repository).unwrap();
         assert_eq!(

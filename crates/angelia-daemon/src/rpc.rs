@@ -10,14 +10,22 @@
 //! coordinator returns it to the client that asked. A request whose payload
 //! method differs from its kind is an invalid request, as ADR 0008 requires
 //! of a receiver. Notifications and responses get no answer.
+//!
+//! While a devShell builds under ADR 0062, the daemon sends
+//! `environment/status` under the routing of the request without `client`
+//! and `request`, so the coordinator passes it to every client of the
+//! tenant. Those notifications go out through [`Host::notices`], and a
+//! connection that is down misses them.
 
 use std::path::Path;
 use std::sync::Arc;
 
-use angelia_protocol::environment::{EnvironmentResolveParams, EnvrcApproveParams};
+use angelia_protocol::environment::{
+    EnvironmentResolveParams, EnvironmentStatus, EnvrcApproveParams,
+};
 use angelia_protocol::method::{
-    EnvironmentResolve, EnvrcApprove, RepositoryList, RepositoryRegister, RequestMethod,
-    WorkspaceCreate, WorkspaceDiffRead, WorkspaceRemove,
+    EnvironmentResolve, EnvironmentStatusNotice, EnvrcApprove, NotificationMethod, RepositoryList,
+    RepositoryRegister, RequestMethod, WorkspaceCreate, WorkspaceDiffRead, WorkspaceRemove,
 };
 use angelia_protocol::repository::{
     RepositoryListParams, RepositoryListResult, RepositoryRegisterParams, Vcs,
@@ -26,12 +34,15 @@ use angelia_protocol::task::TaskId;
 use angelia_protocol::workspace::{
     WorkspaceCreateParams, WorkspaceDiffParams, WorkspaceRemoveParams, WorkspaceRemoveResult,
 };
-use angelia_protocol::{Envelope, ErrorObject, Message, Params, Request, Response, error_code};
+use angelia_protocol::{
+    Envelope, ErrorObject, Message, Params, Request, Response, Routing, error_code,
+};
 use serde_json::Value;
 
 use crate::enroll::EnrollError;
 use crate::environment::envrc::Approvals;
-use crate::environment::{self, EnvironmentError};
+use crate::environment::flake::DevShells;
+use crate::environment::{self, EnvironmentError, Sources};
 use crate::repository::{Registry, Tools};
 use crate::workspace::Workspaces;
 
@@ -41,7 +52,14 @@ pub struct Host {
     pub registry: Registry,
     pub workspaces: Workspaces,
     pub approvals: Approvals,
+    pub devshells: DevShells,
+    /// The text of each notification the daemon sends on its own, which
+    /// the open connection passes to the coordinator.
+    pub notices: tokio::sync::broadcast::Sender<String>,
 }
+
+/// How many notifications wait for a slow connection before it misses some.
+const NOTICES: usize = 64;
 
 impl Host {
     pub fn load(state: &Path, tools: Tools) -> Result<Self, EnrollError> {
@@ -49,7 +67,29 @@ impl Host {
             registry: Registry::load(state, tools)?,
             workspaces: Workspaces::load(state)?,
             approvals: Approvals::load(state)?,
+            devshells: DevShells::new(state, "nix".into()),
+            notices: tokio::sync::broadcast::channel(NOTICES).0,
         })
+    }
+
+    /// Sends `environment/status` for `status` under `routing`.
+    fn environment_status(&self, routing: &Routing, status: &EnvironmentStatus) {
+        let routing = Routing {
+            kind: EnvironmentStatusNotice::NAME.to_owned(),
+            client: None,
+            request: None,
+            ..routing.clone()
+        };
+        let Ok(notification) = EnvironmentStatusNotice::notification(status) else {
+            return;
+        };
+        let text = Envelope::new(routing, &Message::Notification(notification))
+            .ok()
+            .and_then(|envelope| serde_json::to_string(&envelope).ok());
+        if let Some(text) = text {
+            // No receiver means no connection is open, and the status is lost.
+            let _ = self.notices.send(text);
+        }
     }
 }
 
@@ -65,7 +105,7 @@ pub async fn answer(host: Arc<Host>, text: String) -> Option<String> {
     let response = match envelope.frame() {
         Ok(Message::Request(request)) => {
             let id = request.id.clone();
-            match call(&host, request).await {
+            match call(&host, &envelope.routing, request).await {
                 Ok(result) => Response::result(id, result),
                 Err(error) => Response::error(Some(id), error),
             }
@@ -81,15 +121,19 @@ pub async fn answer(host: Arc<Host>, text: String) -> Option<String> {
     serde_json::to_string(&envelope).ok()
 }
 
-async fn call(host: &Host, request: Request) -> Result<Value, ErrorObject> {
+async fn call(host: &Host, routing: &Routing, request: Request) -> Result<Value, ErrorObject> {
     let registry = &host.registry;
     match request.method.as_str() {
         RepositoryRegister::NAME => {
             let params: RepositoryRegisterParams = params(request.params)?;
-            let repository = registry.register(&params.path).await.map_err(|error| {
-                eprintln!("Refused to register {}: {error}.", params.path);
-                error.to_error_object()
-            })?;
+            let shell = params.shell.as_deref();
+            let repository = registry
+                .register(&params.path, shell)
+                .await
+                .map_err(|error| {
+                    eprintln!("Refused to register {}: {error}.", params.path);
+                    error.to_error_object()
+                })?;
             let vcs = match repository.vcs {
                 Vcs::Jj => "jj",
                 Vcs::Git => "git",
@@ -151,12 +195,27 @@ async fn call(host: &Host, request: Request) -> Result<Value, ErrorObject> {
         EnvironmentResolve::NAME => {
             let params: EnvironmentResolveParams = params(request.params)?;
             let workspace = workspace_of(host, &params.task).await?;
-            let resolved = environment::resolve(&host.approvals, registry.tools(), &workspace)
-                .await
-                .map_err(|error| {
-                    eprintln!("Refused the environment of task {}: {error}.", params.task);
-                    error.to_error_object()
-                })?;
+            let sources = Sources {
+                approvals: &host.approvals,
+                devshells: &host.devshells,
+                tools: registry.tools(),
+            };
+            let shell = registry
+                .get(&workspace.repository)
+                .and_then(|repository| repository.shell);
+            let status = |status: &EnvironmentStatus| host.environment_status(routing, status);
+            let (resolved, flake) = environment::resolve(
+                &sources,
+                &workspace,
+                shell.as_deref(),
+                params.rebuild,
+                &status,
+            )
+            .await
+            .map_err(|error| {
+                eprintln!("Refused the environment of task {}: {error}.", params.task);
+                error.to_error_object()
+            })?;
             println!(
                 "Resolved the environment of task {} from its {:?} with {} variables set and {} removed.",
                 params.task,
@@ -164,7 +223,9 @@ async fn call(host: &Host, request: Request) -> Result<Value, ErrorObject> {
                 resolved.set.len(),
                 resolved.unset.len()
             );
-            result::<EnvironmentResolve>(&resolved.describe(params.task))
+            let mut environment = resolved.describe(params.task);
+            environment.flake = flake;
+            result::<EnvironmentResolve>(&environment)
         }
         EnvrcApprove::NAME => {
             let params: EnvrcApproveParams = params(request.params)?;
@@ -405,6 +466,37 @@ mod tests {
         assert_eq!(
             answer["payload"]["error"]["code"],
             error_code::INVALID_PARAMS
+        );
+    }
+
+    #[test]
+    fn a_build_status_goes_to_every_client_of_the_tenant() {
+        let temp = TempDir::new();
+        let host = Host::load(&temp.0.join("state"), Tools::default()).unwrap();
+        let mut notices = host.notices.subscribe();
+        let request: Envelope = serde_json::from_str(&routed(
+            "environment/resolve",
+            json!({"jsonrpc": "2.0", "id": 7, "method": "environment/resolve"}),
+        ))
+        .unwrap();
+        let status = EnvironmentStatus {
+            task: "ta-1".into(),
+            source: angelia_protocol::environment::EnvironmentSource::Flake,
+            state: angelia_protocol::environment::EnvironmentState::Building,
+            shell: "devShells.x86_64-linux.default".into(),
+            log: vec!["evaluating flake".into()],
+            error: None,
+        };
+        host.environment_status(&request.routing, &status);
+        let notice: Value = serde_json::from_str(&notices.try_recv().unwrap()).unwrap();
+        assert_eq!(
+            notice["routing"],
+            json!({"tenant": "default", "daemon": "d-1", "kind": "environment/status"})
+        );
+        assert_eq!(notice["payload"]["method"], "environment/status");
+        assert_eq!(
+            notice["payload"]["params"]["log"],
+            json!(["evaluating flake"])
         );
     }
 

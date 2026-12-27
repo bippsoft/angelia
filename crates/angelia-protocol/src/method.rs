@@ -33,6 +33,7 @@
 //! | `workspace/diff` | request | client to daemon | [`WorkspaceDiffParams`] | [`WorkspaceDiff`] |
 //! | `environment/resolve` | request | client to daemon | [`EnvironmentResolveParams`] | [`Environment`] |
 //! | `envrc/approve` | request | client to daemon | [`EnvrcApproveParams`] | `null` |
+//! | `environment/status` | notification | daemon to client | [`EnvironmentStatus`] | |
 
 use schemars::JsonSchema;
 use serde::de::DeserializeOwned;
@@ -40,7 +41,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::approval::{ApprovalParams, ApprovalResponse};
 use crate::ask::{AskParams, AskResponse};
-use crate::environment::{Environment, EnvironmentResolveParams, EnvrcApproveParams};
+use crate::environment::{
+    Environment, EnvironmentResolveParams, EnvironmentStatus, EnvrcApproveParams,
+};
 use crate::repository::{
     Repository, RepositoryListParams, RepositoryListResult, RepositoryRegisterParams,
 };
@@ -97,6 +100,7 @@ pub fn direction(name: &str) -> Option<Direction> {
         WorkspaceDiffRead::NAME => WorkspaceDiffRead::DIRECTION,
         EnvironmentResolve::NAME => EnvironmentResolve::DIRECTION,
         EnvrcApprove::NAME => EnvrcApprove::DIRECTION,
+        EnvironmentStatusNotice::NAME => EnvironmentStatusNotice::DIRECTION,
         _ => return None,
     })
 }
@@ -294,6 +298,13 @@ method! {
     EnvrcApprove = "envrc/approve", request EnvrcApproveParams => (), ClientToDaemon
 }
 
+method! {
+    /// Reports a devShell while it builds, with the last lines of the build,
+    /// and once more when it is ready or has failed, to every client of the
+    /// tenant.
+    EnvironmentStatusNotice = "environment/status", notification EnvironmentStatus, DaemonToClient
+}
+
 /// The params of `thread/read`. The thread is `routing.thread`.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct ThreadReadParams {}
@@ -436,6 +447,7 @@ mod tests {
             WorkspaceDiffRead::NAME,
             EnvironmentResolve::NAME,
             EnvrcApprove::NAME,
+            EnvironmentStatusNotice::NAME,
         ];
         assert_eq!(
             names,
@@ -462,6 +474,7 @@ mod tests {
                 "workspace/diff",
                 "environment/resolve",
                 "envrc/approve",
+                "environment/status",
             ]
         );
     }
@@ -516,6 +529,7 @@ mod tests {
             request::<WorkspaceDiffRead>(),
             request::<EnvironmentResolve>(),
             request::<EnvrcApprove>(),
+            notification::<EnvironmentStatusNotice>(),
         ];
         for (name, _, bound) in bound {
             assert_eq!(direction(name), Some(bound), "{name}");
@@ -597,6 +611,7 @@ mod tests {
         );
         let register = RepositoryRegisterParams {
             path: "/srv/app".into(),
+            shell: Some("ci".into()),
         };
         assert_eq!(
             request_round_trip::<RepositoryRegister>(&register),
@@ -657,6 +672,7 @@ mod tests {
         assert_eq!(request_round_trip::<WorkspaceDiffRead>(&diff), diff);
         let resolve = EnvironmentResolveParams {
             task: "ta-1".into(),
+            rebuild: true,
         };
         assert_eq!(request_round_trip::<EnvironmentResolve>(&resolve), resolve);
         let approve = EnvrcApproveParams {
@@ -664,6 +680,18 @@ mod tests {
             sha256: "0".repeat(64),
         };
         assert_eq!(request_round_trip::<EnvrcApprove>(&approve), approve);
+        let status = EnvironmentStatus {
+            task: "ta-1".into(),
+            source: crate::environment::EnvironmentSource::Flake,
+            state: crate::environment::EnvironmentState::Building,
+            shell: "devShells.x86_64-linux.default".into(),
+            log: vec!["evaluating flake".into()],
+            error: None,
+        };
+        assert_eq!(
+            notification_round_trip::<EnvironmentStatusNotice>(&status),
+            status
+        );
 
         let started = TurnNotification {
             turn: Turn {
@@ -781,6 +809,7 @@ mod tests {
         generator.subschema_for::<Environment>();
         generator.subschema_for::<EnvrcApproveParams>();
         generator.subschema_for::<crate::environment::EnvrcApprovalRequest>();
+        generator.subschema_for::<EnvironmentStatus>();
         let expected = [
             "AccountSession = {display_name?, expires_at, tenant, user_id, username}",
             "AccountSessionParams = object",
@@ -799,13 +828,16 @@ mod tests {
             "Choice = {description?, id, label}",
             "DaemonId = string",
             "Diff = {changes, output?}",
-            "Environment = {set, source, task, unset}",
-            "EnvironmentResolveParams = {task}",
-            "EnvironmentSource = envrc",
+            "Environment = {flake?, set, source, task, unset}",
+            "EnvironmentResolveParams = {rebuild?, task}",
+            "EnvironmentSource = envrc | flake",
+            "EnvironmentState = building | ready | failed",
+            "EnvironmentStatus = {error?, log?, shell, source, state, task}",
             "EnvrcApprovalRequest = {content, path, repository, sha256, task}",
             "EnvrcApproveParams = {sha256, task}",
             "FileChange = {change, diff, new_path?, path}",
             "FileChangeKind = add | delete | update",
+            "FlakeShell = {build_ms, cache_hit, lock?, lock_drift, shell}",
             "Item = {content, id, status}",
             "ItemContent = user_message {text} | agent_message {text} | thinking {text} | tool_call {..ToolCall} | diff {..Diff} | todo_list {..TodoList} | approval {..Approval} | ask_form {..AskForm}",
             "ItemDeltaParams = {item, text, turn}",
@@ -813,11 +845,11 @@ mod tests {
             "ItemNotification = {item, turn}",
             "ItemStatus = pending | in_progress | completed | failed",
             "Question = {choices?, free_text?, header?, id, multiple?, recommended?, text}",
-            "Repository = {id, path, vcs}",
+            "Repository = {id, path, shell?, vcs}",
             "RepositoryId = string",
             "RepositoryListParams = object",
             "RepositoryListResult = {repositories}",
-            "RepositoryRegisterParams = {path}",
+            "RepositoryRegisterParams = {path, shell?}",
             "RuleId = string",
             "RuleTarget = call {input, tool} | file {path, tool} | directory {path, tool}",
             "Task = {agent, created_at, daemon, id, repository, revision, state, updated_at, workspace?}",

@@ -9,6 +9,7 @@ import type {
   AskResponse,
   Environment,
   EnvironmentResolveParams,
+  EnvironmentStatus,
   EnvrcApproveParams,
   ItemDeltaParams,
   ItemNotification,
@@ -146,6 +147,10 @@ export interface NotificationMethods {
     direction: "coordinator_to_client";
     params: TaskChanged;
   };
+  "environment/status": {
+    direction: "daemon_to_client";
+    params: EnvironmentStatus;
+  };
 }
 
 /** A request method name, which is also `routing.kind` of its envelope. */
@@ -185,6 +190,7 @@ export const notificationMethods = [
   "item/updated",
   "item/delta",
   "task/changed",
+  "environment/status",
 ] as const satisfies readonly NotificationMethod[];
 
 /** Every method whose request or notification a client sends to a daemon, in the order of `method.rs`. */
@@ -210,6 +216,7 @@ export const daemonToClientMethods = [
   "item/delta",
   "approval/request",
   "ask/request",
+  "environment/status",
 ] as const satisfies readonly Method[];
 
 /** Every method a client calls on the coordinator itself, in the order of `method.rs`. */

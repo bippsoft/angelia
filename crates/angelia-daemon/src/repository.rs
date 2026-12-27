@@ -39,6 +39,11 @@ pub enum RegisterError {
     #[error("the path `{0}` is not absolute")]
     Relative(String),
 
+    #[error(
+        "`{0}` is not a devShell name, which starts with a letter or `_` and holds only ASCII letters, digits, `_`, `-` and `'`"
+    )]
+    Shell(String),
+
     #[error("cannot open {}: {source}", path.display())]
     Unreadable {
         path: PathBuf,
@@ -73,7 +78,7 @@ impl RegisterError {
     /// The JSON-RPC error a client receives for this refusal.
     pub fn to_error_object(&self) -> ErrorObject {
         let code = match self {
-            RegisterError::Relative(_) => error_code::INVALID_PARAMS,
+            RegisterError::Relative(_) | RegisterError::Shell(_) => error_code::INVALID_PARAMS,
             RegisterError::State(_) => error_code::INTERNAL_ERROR,
             _ => error_code::REPOSITORY_REFUSED,
         };
@@ -274,6 +279,20 @@ impl Tools {
     }
 }
 
+/// Fails unless `shell` is an attribute name Nix accepts without quotes, so
+/// it can stand in a flake output path as it is.
+fn check_shell(shell: &str) -> Result<(), RegisterError> {
+    let fits = shell.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
+        && shell
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || "_-'".contains(c));
+    if fits {
+        Ok(())
+    } else {
+        Err(RegisterError::Shell(shell.to_owned()))
+    }
+}
+
 /// `major.minor` from a version such as `0.48.0` or `2.39.5`.
 fn parse_version(version: &str) -> Option<(u64, u64)> {
     let mut parts = version.split('.');
@@ -365,9 +384,18 @@ impl Registry {
         &self.tools
     }
 
-    /// Registers the repository at `path`. A path registered before keeps
-    /// its id and takes the version control detected now.
-    pub async fn register(&self, path: &str) -> Result<Repository, RegisterError> {
+    /// Registers the repository at `path` with the devShell `shell` of its
+    /// flake. A path registered before keeps its id and takes the version
+    /// control detected now and the `shell` given now.
+    pub async fn register(
+        &self,
+        path: &str,
+        shell: Option<&str>,
+    ) -> Result<Repository, RegisterError> {
+        if let Some(shell) = shell {
+            check_shell(shell)?;
+        }
+        let shell = shell.map(str::to_owned);
         let (root, vcs) = self.tools.detect(path).await?;
         let path = utf8(&root)?.to_owned();
         let mut repositories = self.lock();
@@ -375,6 +403,7 @@ impl Registry {
         let repository = match updated.iter_mut().find(|known| known.path == path) {
             Some(known) => {
                 known.vcs = vcs;
+                known.shell = shell;
                 known.clone()
             }
             None => {
@@ -382,6 +411,7 @@ impl Registry {
                     id: format!("re-{}", uuid::Uuid::now_v7()).into(),
                     path,
                     vcs,
+                    shell,
                 };
                 updated.push(repository.clone());
                 repository

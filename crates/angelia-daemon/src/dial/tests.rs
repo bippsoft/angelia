@@ -352,6 +352,31 @@ fn jitter_spreads_the_delays() {
     assert!(seen.len() > 1, "{seen:?}");
 }
 
+#[test]
+fn queued_notifications_go_out_before_the_answer() {
+    let (sender, mut notices) = broadcast::channel(2);
+    assert_eq!(after_queued(&mut notices, "answer".to_owned()), ["answer"]);
+
+    sender.send("building".to_owned()).unwrap();
+    sender.send("ready".to_owned()).unwrap();
+    assert_eq!(
+        after_queued(&mut notices, "answer".to_owned()),
+        ["building", "ready", "answer"]
+    );
+
+    // A receiver that lagged behind keeps the newest notifications.
+    for notice in ["one", "two", "three"] {
+        sender.send(notice.to_owned()).unwrap();
+    }
+    assert_eq!(
+        after_queued(&mut notices, "answer".to_owned()),
+        ["two", "three", "answer"]
+    );
+
+    drop(sender);
+    assert_eq!(after_queued(&mut notices, "answer".to_owned()), ["answer"]);
+}
+
 #[tokio::test]
 async fn a_lost_connection_reaches_another_replica_with_the_rotated_token() {
     let fake = Fake::new(

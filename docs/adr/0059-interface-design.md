@@ -5,6 +5,7 @@
 - Amended: 2026-12-26, details mode per user and the inspector state per device under ADR 0060
 - Amended: 2026-12-26, departures of the first build in #120
 - Amended: 2026-12-27, the new task button and its form under ADR 0068 in #55
+- Amended: 2026-12-27, the twelve palettes checked against their sources and the default pair in #121
 
 ## Context
 
@@ -51,9 +52,13 @@ The headers of the three columns share one height. The approval card and the que
 | `thinking` | `--th` | Thinking blocks |
 | `warning_tint` | `--wabg` | Warning tint behind the approval card |
 
-**Layering rule.** The rule follows IBM Carbon. A nested surface takes the next layer up from its container, and `layer_3` is the deepest. A border takes the token of the layer the element sits on. Dark palettes get lighter with each layer, while light palettes alternate between two values and rely on the border. Text and muted text reach a contrast of 4.5 to 1 against every layer they sit on.
+**Layering rule.** The rule follows IBM Carbon. A nested surface takes the next layer up from its container, and `layer_3` is the deepest. A border takes the token of the layer the element sits on. Dark palettes get lighter with each layer, while light palettes alternate between two values and rely on the border. Text and muted text reach a contrast of 4.5 to 1 against every layer they sit on. Issue #121 named those layers. Text sits on the background, the three layers and `selection`, and muted text sits on the same surfaces apart from `layer_3`. The chips and keys on `layer_3` take the text color, since muted text on `layer_3` falls below 4.5 to 1 in all eight dark palettes of the design export. `on_accent` reaches 4.5 to 1 on `accent` as well.
 
-**Palettes.** Twelve palettes ship as built-in themes. They are `angelia-dark`, `oxocarbon-dark`, `oxocarbon-light`, `nord`, `catppuccin-mocha`, `gruvbox-dark`, `tokyo-night`, `clay-dark`, `clay-light`, `github-dark`, `github-light` and `angelia-light`, with their values in `docs/design/tokens/palettes.json`. `clay-dark` and `clay-light` are warm palettes with a clay accent and carry no third-party name. Most third-party palettes were written from memory during design, so each one ships only after [#121](https://github.com/bippsoft/angelia/issues/121) compares it with its upstream source and records that source and its license under [ADR 0002](0002-license-split.md). The default palette is open and is chosen in #121.
+**Palettes.** Twelve palettes ship as built-in themes. They are `angelia-dark`, `oxocarbon-dark`, `oxocarbon-light`, `nord`, `catppuccin-mocha`, `gruvbox-dark`, `tokyo-night`, `clay-dark`, `clay-light`, `github-dark`, `github-light` and `angelia-light`, with their values in `docs/design/tokens/palettes.json`. `clay-dark` and `clay-light` are warm palettes with a clay accent and carry no third-party name. Most third-party palettes were written from memory during design, so each one ships only after [#121](https://github.com/bippsoft/angelia/issues/121) compares it with its upstream source and records that source and its license under [ADR 0002](0002-license-split.md).
+
+Issue #121 made that comparison, and the twelve palettes now ship in `packages/ui/themes`. `packages/ui/themes/README.md` records the source, commit and license of each third-party palette and every value that departs from upstream or from `palettes.json`. A value the design raised to reach 4.5 to 1 keeps its raise. A value written from memory takes the upstream value, as do the GitHub palettes, which the design drew from the older Primer 7 scale. The design export keeps its values as exported.
+
+**Default palette.** The default pair is `oxocarbon-dark` and `oxocarbon-light` for now, and the maintainer may change it. A device without a chosen palette applies the one that matches `prefers-color-scheme`. `angelia-dark` and `angelia-light` stay built-in themes and are no longer the default.
 
 **Type.** A theme carries two font families. The interface face is IBM Plex Sans by default, and the code face is Geist Mono, used for code, diffs, paths and terminal text. The base size is 13 px with a line height of 1.5. `docs/design/tokens/fonts.json` lists eight other pairings, six of them monospace throughout, which keep the terminal look of ADR 0026 available. The coordinator serves HTML with `default-src 'self'`, so font files ship in the web build and their licenses fall under ADR 0002.
 
@@ -96,13 +101,14 @@ The unread mark of ADR 0058 is an 8 px square in the accent color.
 | Signing PIN handling in the native apps | [#125](https://github.com/bippsoft/angelia/issues/125) |
 | File attachments in the composer | [#126](https://github.com/bippsoft/angelia/issues/126) |
 | Dictation in the composer | [#127](https://github.com/bippsoft/angelia/issues/127) |
-| The default palette | [#121](https://github.com/bippsoft/angelia/issues/121) |
 
-The waiting state shown while the local `gpg` takes the PIN belongs to [#64](https://github.com/bippsoft/angelia/issues/64). Whether the font and palette pickers stay in the status line once the defaults are chosen is also open, since they were added for testing.
+The waiting state shown while the local `gpg` takes the PIN belongs to [#64](https://github.com/bippsoft/angelia/issues/64). Whether the font and palette pickers stay in the status line once the defaults are chosen is also open, since they were added for testing. Issue #121 chose the default palette and left this question open. The status line keeps the palette button that runs `theme.next` and has no font picker, as #120 built it.
 
 ## Consequences
 
 [#120](https://github.com/bippsoft/angelia/issues/120) implemented the shell, the twenty-token theme format with two font families, the icons, the two commands and the removal of the glyph sets. This record amends ADR 0026, ADR 0048 and ADR 0058, and each of those now describes the client as #120 built it. The font files and their licenses follow [ADR 0064](0064-font-files-in-the-web-build.md).
+
+Issue #121 shipped the twelve palettes and the default pair. `packages/ui/src/builtin-themes.test.ts` checks the contrast and layering rules for every built-in theme in the `web-test` check, so a palette edit that breaks either rule fails CI. The `kbd` style of the shell changed from muted text to the text color to meet the rule on `layer_3`.
 
 The first build departs from the Main mockups where the product has no data yet or the mockup left a case open.
 

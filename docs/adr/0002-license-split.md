@@ -6,6 +6,7 @@
 - Amended: 2026-12-23, `isbot` exception added under ADR 0046
 - Amended: 2026-12-23, five MPL-2.0 exceptions for the desktop app added under ADR 0053
 - Amended: 2026-12-26, two OFL-1.1 font exceptions added under ADR 0064
+- Amended: 2026-12-27, color values of the built-in palettes under #121
 
 ## Context
 
@@ -29,6 +30,8 @@ Build-time dependencies that never ship in a published artifact may carry MPL-2.
 The desktop app may carry five MPL-2.0 crates through named exceptions in `apps/desktop/deny.toml`, which [ADR 0053](0053-desktop-app.md) makes the deny configuration of its own Cargo workspace. `option-ext` ships in the binary, since `tauri` reads the user's directories through `dirs` and `dirs-sys`, which needs it. `cssparser`, `cssparser-macros`, `dtoa-short` and `selectors` run only at build time, when `tauri-build` and `tauri-codegen` parse the HTML of the web build. Each crate ships unmodified, and MPL-2.0 applies per file, so it covers the files of those crates and sets no terms for the rest of the app. The exceptions hold for the desktop workspace alone, and the root `deny.toml` does not name them.
 
 `@fontsource/ibm-plex-sans` and `@fontsource/geist-mono` may carry OFL-1.1 through the same kind of named exception, although their font files ship in the web bundle. They hold IBM Plex Sans and Geist Mono, the default pair of [ADR 0059](0059-interface-design.md). OFL-1.1 covers the font files alone and sets no terms for the code that loads them, and the build ships each license text beside the fonts, as [ADR 0064](0064-font-files-in-the-web-build.md) records.
+
+The built-in palettes of [ADR 0059](0059-interface-design.md) take color values, and no code, from Oxocarbon, Nord, Catppuccin, Gruvbox and GitHub Primer under MIT and from Tokyo Night under Apache-2.0. Both licenses are on the allow list. No package carries the values, so neither license check sees them, and `packages/ui/themes/README.md` records each source and its license instead. The license texts live in `packages/ui/themes/licenses/`, and the web build ships them as `licenses/palettes/`, since both licenses ask that a copy travel with the work.
 
 ## Consequences
 

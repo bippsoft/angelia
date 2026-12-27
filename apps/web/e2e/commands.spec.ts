@@ -71,7 +71,7 @@ test("the shortcut list is generated from the registry", async ({
     "palette.open": `${mod}Open the command palette`,
     "help.shortcuts": "?Show keyboard shortcuts",
     "theme.next": /^(Alt\+T|\u2325T)Next theme$/,
-    "theme.use.angelia-light": "paletteTheme: Angelia light",
+    "theme.use.oxocarbon-light": "paletteTheme: Oxocarbon light",
     "session.logout": /^(Alt\+Shift\+Q|\u2325\u21e7Q)Log out$/,
     "connection.retry": /^(Alt\+R|\u2325R)Reconnect now$/,
     "sidebar.next": /^(Alt\+J|\u2325J)Next session$/,
@@ -119,10 +119,10 @@ test("the palette switches the theme, and the choice survives a reload", async (
   await page.goto("/login");
   await expect(page.locator("html")).toHaveAttribute(
     "data-theme",
-    "angelia-dark",
+    "oxocarbon-dark",
   );
 
-  await runFromPalette(page, "theme light", "Theme: Angelia light");
+  await runFromPalette(page, "theme angelia light", "Theme: Angelia light");
   await expect(page.locator("html")).toHaveAttribute(
     "data-theme",
     "angelia-light",
@@ -138,6 +138,73 @@ test("the palette switches the theme, and the choice survives a reload", async (
   );
 });
 
+test("without a stored choice the light scheme applies Oxocarbon light", async ({
+  page,
+  coordinator,
+}) => {
+  await coordinator.bootstrapOwner();
+  await page.emulateMedia({ colorScheme: "light" });
+  await page.goto("/login");
+  await expect(page.locator("html")).toHaveAttribute(
+    "data-theme",
+    "oxocarbon-light",
+  );
+  expect(await rootProperty(page, "--color-background")).toBe("#f2f2f2");
+  expect(await rootProperty(page, "--color-foreground")).toBe("#37474f");
+  expect(await rootProperty(page, "color-scheme")).toBe("light");
+});
+
+test("Alt+T steps through the twelve built-in themes in order", async ({
+  page,
+  coordinator,
+}) => {
+  await coordinator.bootstrapOwner();
+  await page.emulateMedia({ colorScheme: "dark" });
+  await page.goto("/login");
+  const order = [
+    ["oxocarbon-dark", "#161616"],
+    ["oxocarbon-light", "#f2f2f2"],
+    ["nord", "#2e3440"],
+    ["catppuccin-mocha", "#11111b"],
+    ["gruvbox-dark", "#1d2021"],
+    ["tokyo-night", "#16161e"],
+    ["github-dark", "#0d1117"],
+    ["github-light", "#ffffff"],
+    ["clay-dark", "#141413"],
+    ["clay-light", "#faf9f5"],
+    ["angelia-dark", "#0f1215"],
+    ["angelia-light", "#f3f5f7"],
+  ];
+  await page.locator("body").click();
+  for (const [index, [id, background]] of order.entries()) {
+    if (index > 0) await page.keyboard.press("Alt+T");
+    await expect(page.locator("html")).toHaveAttribute("data-theme", id);
+    expect(await rootProperty(page, "--color-background")).toBe(background);
+  }
+  await page.keyboard.press("Alt+T");
+  await expect(page.locator("html")).toHaveAttribute(
+    "data-theme",
+    "oxocarbon-dark",
+  );
+});
+
+test("the build serves the license notice of each upstream palette", async ({
+  page,
+}) => {
+  for (const notice of [
+    "catppuccin",
+    "gruvbox",
+    "nord",
+    "oxocarbon",
+    "primer",
+    "tokyonight",
+  ]) {
+    const answer = await page.request.get(`/licenses/palettes/${notice}.txt`);
+    expect(answer.ok()).toBe(true);
+    expect(await answer.text()).toMatch(/MIT License|Apache License/);
+  }
+});
+
 test("themes from themes.json join the built-in themes", async ({
   page,
   coordinator,
@@ -148,7 +215,7 @@ test("themes from themes.json join the built-in themes", async ({
     route.fulfill({ json: [nord] }),
   );
   await page.goto("/login");
-  await runFromPalette(page, "nord", "Theme: E2E Nord");
+  await runFromPalette(page, "e2e nord", "Theme: E2E Nord");
   await expect(page.locator("html")).toHaveAttribute("data-theme", "e2e-nord");
   expect(await rootProperty(page, "--color-accent")).toBe("#88c0d0");
   expect(await rootProperty(page, "--color-warning_tint")).toBe("#474334");

@@ -1,0 +1,33 @@
+{
+  "id": "clay-light",
+  "name": "Clay light",
+  "scheme": "light",
+  "colors": {
+    "background": "#faf9f5",
+    "layer_1": "#ffffff",
+    "layer_2": "#faf9f5",
+    "layer_3": "#ffffff",
+    "border_0": "#dedcd1",
+    "border_1": "#d1cfc5",
+    "border_2": "#b0aea5",
+    "foreground": "#141413",
+    "muted": "#5e5d59",
+    "accent": "#d97757",
+    "on_accent": "#141413",
+    "accent_text": "#8b4c38",
+    "selection": "#e3dacc",
+    "success": "#416932",
+    "warning": "#6f5c19",
+    "danger": "#a33a2a",
+    "added": "#dde8df",
+    "removed": "#ebcece",
+    "thinking": "#6b4d9e",
+    "warning_tint": "#f5ecd2"
+  },
+  "font": {
+    "interface": "\"IBM Plex Sans\", system-ui, sans-serif",
+    "code": "\"Geist Mono\", ui-monospace, monospace",
+    "size": 13,
+    "line_height": 1.5
+  }
+}

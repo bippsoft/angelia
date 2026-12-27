@@ -138,7 +138,8 @@
           script = "test";
         };
 
-        # A theme supplied from Nix reaches the build as `themes.json`.
+        # A theme supplied from Nix reaches the build as `themes.json`, and
+        # the build carries the license notices of the built-in palettes.
         web-themes =
           let
             themed = withThemes [
@@ -154,6 +155,10 @@
           pkgs.runCommand "angelia-web-themes-check" { nativeBuildInputs = [ pkgs.jq ]; } ''
             test -f ${themed}/index.html
             test "$(jq -r '.[0].id' ${themed}/themes.json)" = nix-check
+            # The notices of the palettes the built-in themes take colors from.
+            for notice in catppuccin gruvbox nord oxocarbon primer tokyonight; do
+              test -s ${themed}/licenses/palettes/$notice.txt
+            done
             touch $out
           '';
       };

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 
 import dark from "../themes/angelia-dark.json" with { type: "json" };
-import { BUILTIN_THEMES, joinThemes } from "./builtin-themes.ts";
+import { BUILTIN_THEMES, defaultTheme, joinThemes } from "./builtin-themes.ts";
 import {
   applyTheme,
   COLOR_TOKENS,
@@ -16,16 +16,6 @@ const valid = () => structuredClone(dark) as Record<string, unknown>;
 describe("parseTheme", () => {
   test("knows the twenty color tokens of ADR 0059", () => {
     assert.equal(COLOR_TOKENS.length, 20);
-  });
-
-  test("accepts the built-in themes, one dark and one light", () => {
-    assert.deepEqual(
-      BUILTIN_THEMES.map((theme) => [theme.id, theme.scheme]),
-      [
-        ["angelia-dark", "dark"],
-        ["angelia-light", "light"],
-      ],
-    );
   });
 
   test("refuses a theme that misses a color token", () => {
@@ -104,19 +94,19 @@ describe("parseThemes", () => {
 
 describe("joinThemes", () => {
   test("adds supplied themes after the built-ins and drops a reused built-in id", () => {
-    const nord = parseTheme({ ...valid(), id: "nord", name: "Nord" });
+    const ours = parseTheme({ ...valid(), id: "ours", name: "Ours" });
     const fake = parseTheme({ ...valid(), name: "Not the built-in" });
-    const joined = joinThemes([nord, fake]);
+    const joined = joinThemes([ours, fake]);
     assert.deepEqual(
       joined.map((theme) => theme.name),
-      ["Angelia dark", "Angelia light", "Nord"],
+      [...BUILTIN_THEMES.map((theme) => theme.name), "Ours"],
     );
   });
 });
 
 describe("themeProperties", () => {
   test("sets one custom property per token and the color scheme", () => {
-    const properties = themeProperties(BUILTIN_THEMES[0]);
+    const properties = themeProperties(parseTheme(dark));
     for (const token of COLOR_TOKENS)
       assert.match(properties[`--color-${token}`], /^#/);
     assert.equal(properties["color-scheme"], "dark");
@@ -135,8 +125,8 @@ describe("themeProperties", () => {
       },
       dataset: {} as Record<string, string | undefined>,
     };
-    applyTheme(target, BUILTIN_THEMES[1]);
-    assert.equal(target.dataset.theme, "angelia-light");
+    applyTheme(target, defaultTheme("light"));
+    assert.equal(target.dataset.theme, "oxocarbon-light");
     assert.equal(set.get("color-scheme"), "light");
     assert.equal(set.size, COLOR_TOKENS.length + 5);
   });

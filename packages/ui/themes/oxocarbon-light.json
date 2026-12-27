@@ -1,0 +1,33 @@
+{
+  "id": "oxocarbon-light",
+  "name": "Oxocarbon light",
+  "scheme": "light",
+  "colors": {
+    "background": "#f2f2f2",
+    "layer_1": "#ffffff",
+    "layer_2": "#f2f2f2",
+    "layer_3": "#ffffff",
+    "border_0": "#d0d0d0",
+    "border_1": "#d0d0d0",
+    "border_2": "#b1b1b1",
+    "foreground": "#37474f",
+    "muted": "#5a666d",
+    "accent": "#0f62fe",
+    "on_accent": "#ffffff",
+    "accent_text": "#0d56e0",
+    "selection": "#d0e2ff",
+    "success": "#266e3b",
+    "warning": "#a34700",
+    "danger": "#a73a69",
+    "added": "#defbe6",
+    "removed": "#ffd7e4",
+    "thinking": "#6e5694",
+    "warning_tint": "#fff2e0"
+  },
+  "font": {
+    "interface": "\"IBM Plex Sans\", system-ui, sans-serif",
+    "code": "\"Geist Mono\", ui-monospace, monospace",
+    "size": 13,
+    "line_height": 1.5
+  }
+}

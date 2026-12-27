@@ -1,0 +1,33 @@
+{
+  "id": "catppuccin-mocha",
+  "name": "Catppuccin Mocha",
+  "scheme": "dark",
+  "colors": {
+    "background": "#11111b",
+    "layer_1": "#1e1e2e",
+    "layer_2": "#313244",
+    "layer_3": "#45475a",
+    "border_0": "#313244",
+    "border_1": "#45475a",
+    "border_2": "#585b70",
+    "foreground": "#cdd6f4",
+    "muted": "#a6adc8",
+    "accent": "#89b4fa",
+    "on_accent": "#11111b",
+    "accent_text": "#89b4fa",
+    "selection": "#2a3150",
+    "success": "#a6e3a1",
+    "warning": "#f9e2af",
+    "danger": "#f38ba8",
+    "added": "#233a33",
+    "removed": "#432a3a",
+    "thinking": "#cba6f7",
+    "warning_tint": "#33301f"
+  },
+  "font": {
+    "interface": "\"IBM Plex Sans\", system-ui, sans-serif",
+    "code": "\"Geist Mono\", ui-monospace, monospace",
+    "size": 13,
+    "line_height": 1.5
+  }
+}

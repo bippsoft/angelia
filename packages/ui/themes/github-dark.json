@@ -1,0 +1,33 @@
+{
+  "id": "github-dark",
+  "name": "GitHub dark",
+  "scheme": "dark",
+  "colors": {
+    "background": "#0d1117",
+    "layer_1": "#151b23",
+    "layer_2": "#212830",
+    "layer_3": "#2a313c",
+    "border_0": "#3d444d",
+    "border_1": "#3d444d",
+    "border_2": "#656c76",
+    "foreground": "#f0f6fc",
+    "muted": "#9198a1",
+    "accent": "#1f6feb",
+    "on_accent": "#ffffff",
+    "accent_text": "#4493f8",
+    "selection": "#1c2b41",
+    "success": "#3fb950",
+    "warning": "#d29922",
+    "danger": "#f96159",
+    "added": "#12261e",
+    "removed": "#25171c",
+    "thinking": "#ab7df8",
+    "warning_tint": "#272215"
+  },
+  "font": {
+    "interface": "\"IBM Plex Sans\", system-ui, sans-serif",
+    "code": "\"Geist Mono\", ui-monospace, monospace",
+    "size": 13,
+    "line_height": 1.5
+  }
+}

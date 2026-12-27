@@ -1,0 +1,33 @@
+{
+  "id": "tokyo-night",
+  "name": "Tokyo Night",
+  "scheme": "dark",
+  "colors": {
+    "background": "#16161e",
+    "layer_1": "#1a1b26",
+    "layer_2": "#292e42",
+    "layer_3": "#414868",
+    "border_0": "#292e42",
+    "border_1": "#3b4261",
+    "border_2": "#545c7e",
+    "foreground": "#c0caf5",
+    "muted": "#a9b1d6",
+    "accent": "#7aa2f7",
+    "on_accent": "#16161e",
+    "accent_text": "#7aa2f7",
+    "selection": "#283457",
+    "success": "#9ece6a",
+    "warning": "#e0af68",
+    "danger": "#f7768e",
+    "added": "#243e4a",
+    "removed": "#4a272f",
+    "thinking": "#bb9af7",
+    "warning_tint": "#2e2a22"
+  },
+  "font": {
+    "interface": "\"IBM Plex Sans\", system-ui, sans-serif",
+    "code": "\"Geist Mono\", ui-monospace, monospace",
+    "size": 13,
+    "line_height": 1.5
+  }
+}

@@ -49,7 +49,7 @@ test("the shell has three columns whose headers share one height", async ({
     await expect(
       views.getByRole("button", { name, exact: true }),
     ).toBeDisabled();
-  await expect(statusLine(page)).toContainText("Angelia dark");
+  await expect(statusLine(page)).toContainText("Oxocarbon dark");
 });
 
 test("details mode is off by default, and Alt+D turns it on across a reload", async ({
@@ -137,7 +137,7 @@ test("Settings, Appearance lists its section and switches the palette", async ({
 
   const palette = page.getByRole("group", { name: "Palette" });
   await expect(
-    palette.getByRole("radio", { name: "Angelia dark" }),
+    palette.getByRole("radio", { name: "Oxocarbon dark" }),
   ).toBeChecked();
   await palette.getByRole("radio", { name: "Angelia light" }).check();
   await expect(page.locator("html")).toHaveAttribute(

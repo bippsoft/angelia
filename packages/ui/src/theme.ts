@@ -1,15 +1,26 @@
-// The token themes of ADR 0026 and ADR 0048. A theme is JSON with a fixed
-// set of color and font tokens, so the same file loads in the browser, in the
-// desktop app and in the Nix build that checks themes before they ship.
+// The token themes of ADR 0048 in the format of ADR 0059. A theme is JSON
+// with a fixed set of color and font tokens, so the same file loads in the
+// browser, in the desktop app and in the Nix build that checks themes before
+// they ship.
 
-/** Every color token a theme sets, each a CSS custom property `--color-<name>`. */
+/**
+ * Every color token a theme sets, each a CSS custom property `--color-<name>`.
+ * A nested surface takes the next layer up, and a border takes the token of
+ * the layer the element sits on.
+ */
 export const COLOR_TOKENS = [
   "background",
-  "surface",
+  "layer_1",
+  "layer_2",
+  "layer_3",
+  "border_0",
+  "border_1",
+  "border_2",
   "foreground",
   "muted",
-  "border",
   "accent",
+  "on_accent",
+  "accent_text",
   "selection",
   "success",
   "warning",
@@ -17,6 +28,7 @@ export const COLOR_TOKENS = [
   "added",
   "removed",
   "thinking",
+  "warning_tint",
 ] as const;
 
 export type ColorToken = (typeof COLOR_TOKENS)[number];
@@ -30,8 +42,10 @@ export interface Theme {
   scheme: "dark" | "light";
   colors: Record<ColorToken, string>;
   font: {
-    /** A CSS font-family list, monospace families first. */
-    family: string;
+    /** A CSS font-family list for the interface. */
+    interface: string;
+    /** A CSS font-family list for code, diffs, paths and terminal text. */
+    code: string;
     /** Pixels, from 10 to 32. */
     size: number;
     /** A multiple of the font size, from 1 to 3. */
@@ -76,6 +90,13 @@ function number(value: unknown, min: number, max: number, where: string) {
   return value;
 }
 
+function family(value: unknown, where: string): string {
+  const list = text(value, where);
+  if (UNSAFE_FAMILY.test(list) || list.length > 300)
+    throw new ThemeError(`${where} must be a CSS font-family list`);
+  return list;
+}
+
 /**
  * Checks a parsed JSON value against the token set and returns it as a theme.
  * Unknown keys are refused, so a misspelled token fails instead of vanishing.
@@ -106,12 +127,11 @@ export function parseTheme(value: unknown): Theme {
   }
 
   const font = record(theme.font, `${where} \`font\``);
-  onlyKeys(font, ["family", "size", "line_height"], `${where} \`font\``);
-  const family = text(font.family, `${where} \`font.family\``);
-  if (UNSAFE_FAMILY.test(family) || family.length > 300)
-    throw new ThemeError(
-      `${where} \`font.family\` must be a CSS font-family list`,
-    );
+  onlyKeys(
+    font,
+    ["interface", "code", "size", "line_height"],
+    `${where} \`font\``,
+  );
 
   return {
     id,
@@ -119,7 +139,8 @@ export function parseTheme(value: unknown): Theme {
     scheme: theme.scheme,
     colors: parsed,
     font: {
-      family,
+      interface: family(font.interface, `${where} \`font.interface\``),
+      code: family(font.code, `${where} \`font.code\``),
       size: number(font.size, 10, 32, `${where} \`font.size\``),
       line_height: number(
         font.line_height,
@@ -148,7 +169,8 @@ export function parseThemes(value: unknown): Theme[] {
 export function themeProperties(theme: Theme): Record<string, string> {
   const properties: Record<string, string> = {
     "color-scheme": theme.scheme,
-    "--font-family": theme.font.family,
+    "--font-interface": theme.font.interface,
+    "--font-code": theme.font.code,
     "--font-size": `${theme.font.size}px`,
     "--line-height": String(theme.font.line_height),
   };

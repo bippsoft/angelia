@@ -10,20 +10,32 @@ const nord = {
   scheme: "dark",
   colors: {
     background: "#2e3440",
-    surface: "#3b4252",
+    layer_1: "#3b4252",
+    layer_2: "#434c5e",
+    layer_3: "#4c566a",
+    border_0: "#3b4252",
+    border_1: "#4c566a",
+    border_2: "#616e88",
     foreground: "#eceff4",
-    muted: "#a3acb9",
-    border: "#4c566a",
+    muted: "#b8c0ce",
     accent: "#88c0d0",
-    selection: "#434c5e",
-    success: "#a3be8c",
+    on_accent: "#2e3440",
+    accent_text: "#a1cdda",
+    selection: "#44516b",
+    success: "#b6cca4",
     warning: "#ebcb8b",
-    danger: "#bf616a",
-    added: "#a3be8c",
-    removed: "#bf616a",
-    thinking: "#b48ead",
+    danger: "#e3bbbf",
+    added: "#394a40",
+    removed: "#4b3a44",
+    thinking: "#d6c1d2",
+    warning_tint: "#474334",
   },
-  font: { family: "monospace", size: 15, line_height: 1.4 },
+  font: {
+    interface: "sans-serif",
+    code: "monospace",
+    size: 15,
+    line_height: 1.4,
+  },
 };
 
 function rootProperty(page: Page, name: string) {
@@ -112,7 +124,8 @@ test("the palette switches the theme, and the choice survives a reload", async (
     "data-theme",
     "angelia-light",
   );
-  expect(await rootProperty(page, "--color-background")).toBe("#fbfbfa");
+  expect(await rootProperty(page, "--color-background")).toBe("#f3f5f7");
+  expect(await rootProperty(page, "--color-layer_1")).toBe("#ffffff");
   expect(await rootProperty(page, "color-scheme")).toBe("light");
 
   await page.reload();
@@ -135,6 +148,8 @@ test("themes from themes.json join the built-in themes", async ({
   await runFromPalette(page, "nord", "Theme: E2E Nord");
   await expect(page.locator("html")).toHaveAttribute("data-theme", "e2e-nord");
   expect(await rootProperty(page, "--color-accent")).toBe("#88c0d0");
+  expect(await rootProperty(page, "--color-warning_tint")).toBe("#474334");
+  expect(await rootProperty(page, "--font-code")).toBe("monospace");
   expect(await rootProperty(page, "--font-size")).toBe("15px");
 });
 

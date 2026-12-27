@@ -14,6 +14,10 @@ import {
 const valid = () => structuredClone(dark) as Record<string, unknown>;
 
 describe("parseTheme", () => {
+  test("knows the twenty color tokens of ADR 0059", () => {
+    assert.equal(COLOR_TOKENS.length, 20);
+  });
+
   test("accepts the built-in themes, one dark and one light", () => {
     assert.deepEqual(
       BUILTIN_THEMES.map((theme) => [theme.id, theme.scheme]),
@@ -47,8 +51,25 @@ describe("parseTheme", () => {
 
   test("refuses a font family that could end the declaration", () => {
     const theme = valid();
-    (theme.font as Record<string, unknown>).family = "mono; } body { x: y";
-    assert.throws(() => parseTheme(theme), /CSS font-family list/);
+    (theme.font as Record<string, unknown>).code = "mono; } body { x: y";
+    assert.throws(
+      () => parseTheme(theme),
+      /`font.code` must be a CSS font-family list/,
+    );
+  });
+
+  test("refuses the single font family of the thirteen-token format", () => {
+    const theme = valid();
+    const font = theme.font as Record<string, unknown>;
+    delete font.interface;
+    font.family = "monospace";
+    assert.throws(() => parseTheme(theme), /unknown key `family`/);
+  });
+
+  test("refuses a theme that still sets `surface` and `border`", () => {
+    const theme = valid();
+    (theme.colors as Record<string, unknown>).surface = "#171a1d";
+    assert.throws(() => parseTheme(theme), /unknown key `surface`/);
   });
 
   test("refuses a font size outside 10 to 32 pixels", () => {
@@ -99,7 +120,10 @@ describe("themeProperties", () => {
     for (const token of COLOR_TOKENS)
       assert.match(properties[`--color-${token}`], /^#/);
     assert.equal(properties["color-scheme"], "dark");
-    assert.equal(properties["--font-size"], "14px");
+    assert.equal(properties["--color-on_accent"], "#0f1215");
+    assert.match(properties["--font-interface"], /IBM Plex Sans/);
+    assert.match(properties["--font-code"], /Geist Mono/);
+    assert.equal(properties["--font-size"], "13px");
     assert.equal(properties["--line-height"], "1.5");
   });
 
@@ -114,6 +138,6 @@ describe("themeProperties", () => {
     applyTheme(target, BUILTIN_THEMES[1]);
     assert.equal(target.dataset.theme, "angelia-light");
     assert.equal(set.get("color-scheme"), "light");
-    assert.equal(set.size, COLOR_TOKENS.length + 4);
+    assert.equal(set.size, COLOR_TOKENS.length + 5);
   });
 });

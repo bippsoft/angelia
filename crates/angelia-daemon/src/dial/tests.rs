@@ -24,7 +24,7 @@ use hyper::{Method, Request, Response, StatusCode};
 use hyper_util::rt::TokioIo;
 use serde_json::json;
 use tokio::net::{TcpListener, TcpStream};
-use tokio::sync::oneshot;
+use tokio::sync::{Notify, oneshot};
 use tokio_tungstenite::WebSocketStream;
 use tokio_tungstenite::tungstenite::handshake::derive_accept_key;
 use tokio_tungstenite::tungstenite::protocol::Role;
@@ -32,6 +32,7 @@ use tokio_tungstenite::tungstenite::protocol::Role;
 use super::*;
 use crate::client::{DAEMON_TOKEN_PATH, DAEMON_WEBSOCKET_PATH, ENROLL_PATH};
 use crate::enroll::TOKEN_FILE;
+use crate::enroll::hold::Hold;
 
 const FAST: Timing = Timing {
     ping_interval: Duration::from_millis(20),
@@ -53,6 +54,9 @@ enum Then {
     Hold,
     /// Reads nothing, so pings go unanswered.
     Mute,
+    /// Pings every few milliseconds, counts the pongs, and drops the
+    /// connection once [`Fake::cut`] is notified.
+    Probe,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -84,6 +88,13 @@ struct Fake {
     rotations: AtomicUsize,
     enrollments: AtomicUsize,
     forwarded: AtomicUsize,
+    /// The pongs the daemon sent on probed connections.
+    pongs: AtomicUsize,
+    cut: Notify,
+    /// The daemon's state directory, when the test watches its token.
+    state: Mutex<Option<PathBuf>>,
+    /// Each valid token the daemon presented and the token on disk then.
+    presented: Mutex<Vec<(String, Option<String>)>>,
 }
 
 fn json_response(status: StatusCode, body: &serde_json::Value) -> Response<Full<Bytes>> {
@@ -115,7 +126,16 @@ impl Fake {
     }
 
     fn valid(&self, request: &Request<Incoming>) -> Option<String> {
-        Self::bearer(request).filter(|token| self.tokens.lock().unwrap().contains(token))
+        let token =
+            Self::bearer(request).filter(|token| self.tokens.lock().unwrap().contains(token))?;
+        if let Some(state) = self.state.lock().unwrap().as_ref() {
+            let on_disk = fs::read_to_string(state.join(TOKEN_FILE)).ok();
+            self.presented
+                .lock()
+                .unwrap()
+                .push((token.clone(), on_disk));
+        }
+        Some(token)
     }
 
     fn answer(
@@ -193,6 +213,28 @@ impl Fake {
                                         fake.closes.lock().unwrap().push(u16::from(frame.code));
                                     }
                                     _ => {}
+                                }
+                            }
+                        }
+                        Then::Probe => {
+                            let (mut sink, mut stream) = socket.split();
+                            let mut tick = tokio::time::interval(Duration::from_millis(5));
+                            loop {
+                                tokio::select! {
+                                    _ = tick.tick() => {
+                                        let ping = Message::Ping(Default::default());
+                                        if sink.send(ping).await.is_err() {
+                                            break;
+                                        }
+                                    }
+                                    message = stream.next() => match message {
+                                        Some(Ok(Message::Pong(_))) => {
+                                            fake.pongs.fetch_add(1, Ordering::SeqCst);
+                                        }
+                                        Some(Ok(_)) => {}
+                                        Some(Err(_)) | None => break,
+                                    },
+                                    () = fake.cut.notified() => break,
                                 }
                             }
                         }
@@ -486,11 +528,9 @@ async fn rotation_keeps_the_connection() {
     let fake = Fake::new(&["agd_first"], &[step(Then::Hold)]);
     let url = coordinator(&fake).await;
     let dir = TempDir::new();
-    // The daemon, the fake and the test share one thread, and each rotation
-    // writes the token with two blocking fsyncs on it. Meanwhile no pong is
-    // read, so the next ping counts the stall as silence. The silence limit
-    // is longer than every wait in this test, so no stall can drop the held
-    // connection.
+    // The daemon, the fake and the test share one thread, and a slow runner
+    // can stall it. The silence limit is longer than every wait in this
+    // test, so no stall can drop the held connection.
     let timing = Timing {
         silence_limit: Duration::from_secs(60),
         rotation_interval: Duration::from_millis(100),
@@ -538,4 +578,94 @@ async fn a_refused_token_ends_the_run_without_retrying() {
     );
     assert_eq!(fake.forwarded.load(Ordering::SeqCst), 1);
     assert!(fake.upgrades.lock().unwrap().is_empty());
+}
+
+/// Starts the daemon with `agd_first` against a fake that records the token
+/// on disk at each request, and holds the write of `agd_rotated_2`, the
+/// first rotation on the open connection.
+async fn with_held_rotation(
+    script: &[Step],
+) -> (
+    Arc<Fake>,
+    TempDir,
+    Arc<Hold>,
+    oneshot::Sender<()>,
+    tokio::task::JoinHandle<Result<(), EnrollError>>,
+) {
+    let fake = Fake::new(&["agd_first"], script);
+    let url = coordinator(&fake).await;
+    let dir = TempDir::new();
+    let options = options(url, &dir, Some("agd_first"));
+    *fake.state.lock().unwrap() = Some(options.state_dir.clone());
+    let hold = Hold::arm(&options.state_dir, b"agd_rotated_2");
+    let timing = Timing {
+        silence_limit: Duration::from_secs(60),
+        rotation_interval: Duration::from_millis(50),
+        ..FAST
+    };
+    let (stop, stopped) = oneshot::channel::<()>();
+    let running = tokio::spawn(run(options, timing, async {
+        let _ = stopped.await;
+    }));
+    (fake, dir, hold, stop, running)
+}
+
+/// Every token the daemon presented was the one on disk at the time.
+fn presented_only_stored_tokens(fake: &Fake) {
+    let presented = fake.presented.lock().unwrap();
+    assert!(!presented.is_empty());
+    for (token, on_disk) in presented.iter() {
+        assert_eq!(Some(token), on_disk.as_ref(), "{presented:?}");
+    }
+}
+
+#[tokio::test]
+async fn a_ping_is_answered_while_a_rotated_token_is_written() {
+    let (fake, dir, hold, stop, running) = with_held_rotation(&[step(Then::Probe)]).await;
+
+    // A write held on the runtime thread would stop the test too, until the
+    // hold gives up after 10 s and this wait has timed out.
+    until("the held write", || hold.is_holding()).await;
+    let pongs = fake.pongs.load(Ordering::SeqCst);
+    until("pongs during the write", || {
+        fake.pongs.load(Ordering::SeqCst) >= pongs + 3
+    })
+    .await;
+    assert!(hold.is_holding(), "the pongs came after the write");
+    assert_eq!(stored_token(&dir), "agd_rotated_1");
+
+    hold.release();
+    // The next rotation presents the token the held write stored.
+    until("a rotation with the stored token", || {
+        fake.presented
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|(token, _)| token == "agd_rotated_2")
+    })
+    .await;
+    stop.send(()).unwrap();
+    running.await.unwrap().unwrap();
+    assert_eq!(fake.upgrades.lock().unwrap().len(), 1);
+    presented_only_stored_tokens(&fake);
+}
+
+#[tokio::test]
+async fn a_rotation_in_flight_outlives_its_connection() {
+    let (fake, _dir, hold, stop, running) =
+        with_held_rotation(&[step(Then::Probe), step(Then::Hold)]).await;
+
+    until("the held write", || hold.is_holding()).await;
+    fake.cut.notify_one();
+    hold.release();
+    until("the second connection", || {
+        fake.upgrades.lock().unwrap().len() >= 2
+    })
+    .await;
+    stop.send(()).unwrap();
+    running.await.unwrap().unwrap();
+    // The daemon dialed again with the token the dropped connection's
+    // rotation stored, and not with the one it held before.
+    assert_eq!(fake.upgrades.lock().unwrap()[1].1, "agd_rotated_2");
+    presented_only_stored_tokens(&fake);
 }

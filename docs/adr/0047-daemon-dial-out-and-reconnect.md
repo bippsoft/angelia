@@ -3,6 +3,7 @@
 - Status: Accepted
 - Date: 2026-12-23
 - Amended: 2026-12-23, the registry holds each daemon's tenant and unanswered requests under ADR 0051
+- Amended: 2026-12-27, token writes and their fsyncs run off the runtime thread under issue #136
 
 ## Context
 
@@ -26,6 +27,8 @@
 
 **Rotation.** Beyond the rotation at each start, the daemon asks `POST /api/v1/daemon/token` for a new token every 24 hours while it runs, without dropping its connection. ADR 0045 promotes a pending token the first time the daemon presents it. A daemon that stays connected presents it on its next reconnect or its next rotation, so an old token stops working at most one interval after it was replaced. A rotation that fails for a transient reason is tried again 10 minutes later.
 
+**Writes off the runtime thread.** The daemon runs every task on one current-thread runtime, so a call that blocks on the disk stops its pings, its reads and every answer in flight. Issue #135 measured a stall of about 200 ms while a rotation wrote its token. Writing the token or the enrollment record replaces the file through a rename and syncs the file and the directory, and `enroll::off_runtime` runs that work on a blocking thread through `spawn_blocking` while the connection goes on. A rotation hands its new token to the dial loop only after the write has returned, so the daemon presents a token only once it is on disk, and a crash at any point leaves a token the coordinator accepts. A write on the blocking thread goes on to the end even if the daemon stops waiting for it. A rotation still in flight when its connection ends therefore stays with the dial loop, which finishes it before it dials again. Otherwise the daemon could keep its old token in memory while a newer one reached the disk, and a later rotation would replace the pending token that the disk then holds.
+
 **Connection registry.** `server::connections::DaemonConnections` holds the daemon connections of one replica, one per daemon, and `Server::daemon_connections` exposes it. A connection registers when its upgrade completes and leaves when it ends. A newer connection of the same daemon replaces the older one, which closes with code 4004, so a daemon that reconnects before the coordinator noticed its dead connection is reachable at once. `send` queues a text message for a daemon's connection to write, and it waits while the queue of 64 messages is full. `is_connected` and `connected` report what the replica holds. Each entry also holds the daemon's tenant and the client requests the connection carried and the daemon has not answered, and the router of [ADR 0051](0051-routing-between-clients-and-daemons.md) delivers through it. This is the in-process delivery of ADR 0009, and a delivery across replicas over Postgres `LISTEN/NOTIFY` or NATS can stand behind the same three methods in M5.
 
 **Modules.** With `coordinatorUrl` set, the NixOS unit and the Home Manager user unit run `angelia-daemon run` with the arguments they gave `enroll`, under `Restart=on-failure` and `RestartPreventExitStatus=2`. The launchd agents of nix-darwin and Home Manager run the script `angelia-daemon-run`, which replaces `angelia-daemon-enroll` and turns status 2 into status 0 as ADR 0045 describes.
@@ -37,6 +40,8 @@ A daemon stays reachable across coordinator restarts and network failures withou
 A stolen daemon token now works for at most about two rotation intervals while the real daemon runs, and not until the daemon next restarts. Each rotation writes a `daemon_token_rotated` audit event, which is one event a day for each running daemon.
 
 Two daemon processes that share one state directory replace each other's connection in turn. Each sees code 4004 and reconnects after its backoff, so the fight is slow and visible in both logs.
+
+A slow disk delays the rotation it writes for and nothing else on the connection. A connection lost during a rotation dials again only once that rotation has finished. That wait lasts as long as the rotation request, which times out after 30 seconds, and then its write.
 
 A daemon that pings less often than every 60 seconds loses its connection on the coordinator. Every daemon build pings every 20 seconds, so this binds only other clients of the daemon endpoint.
 

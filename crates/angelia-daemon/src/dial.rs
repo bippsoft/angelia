@@ -14,7 +14,10 @@
 //! its token under ADR 0045 before its first connection and then every
 //! [`Timing::rotation_interval`] without dropping the connection. The
 //! coordinator promotes each new token the next time the daemon presents it,
-//! on a reconnect or on the next rotation.
+//! on a reconnect or on the next rotation. The new token is written on a
+//! blocking thread while the connection goes on, and the daemon takes it up
+//! once it is stored. A rotation still in flight when its connection ends
+//! finishes before the next dial.
 //!
 //! Each envelope the coordinator routes to the daemon is answered by
 //! [`rpc::answer`] in a task of its own, so a slow `jj` or `git` holds up
@@ -172,6 +175,7 @@ pub async fn run(
         backoff: Backoff::new(timing.backoff_first, timing.backoff_cap),
         token: SecretString::from(String::new()),
         rotation_due: Instant::now(),
+        rotation: None,
     };
     let url = options.coordinator.url();
 
@@ -201,6 +205,15 @@ pub async fn run(
     }
 
     loop {
+        // A rotation the lost connection left may already be writing its
+        // token, so it ends before the daemon dials with the token it holds.
+        if let Some(rotation) = dialer.rotation.take() {
+            let rotated = tokio::select! {
+                rotated = rotation => rotated,
+                () = shutdown.as_mut() => return Ok(()),
+            };
+            dialer.rotated(rotated)?;
+        }
         if Instant::now() >= dialer.rotation_due {
             let rotated = tokio::select! {
                 rotated = enroll::rotate(dialer.coordinator, dialer.state, &dialer.token) => rotated,
@@ -251,6 +264,8 @@ struct Dialer<'a> {
     backoff: Backoff,
     token: SecretString,
     rotation_due: Instant,
+    /// The rotation in flight, which outlives the connection it began on.
+    rotation: Option<Rotation<'a>>,
 }
 
 type Rotation<'a> =
@@ -307,12 +322,12 @@ impl<'a> Dialer<'a> {
         let mut ping = tokio::time::interval_at(Instant::now() + interval, interval);
         ping.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         let mut heard = Instant::now();
-        let mut rotation: Option<Rotation<'a>> = None;
         let mut answers: JoinSet<Option<String>> = JoinSet::new();
         let mut notices = self.host.notices.subscribe();
         self.host.agents.report_again();
 
         loop {
+            let rotation = &mut self.rotation;
             tokio::select! {
                 () = shutdown.as_mut() => {
                     for text in queued(&mut notices) {
@@ -338,7 +353,7 @@ impl<'a> Dialer<'a> {
                 () = tokio::time::sleep_until(self.rotation_due), if rotation.is_none() => {
                     let (coordinator, state) = (self.coordinator, self.state);
                     let current = SecretString::from(self.token.expose_secret().to_owned());
-                    rotation = Some(Box::pin(async move {
+                    *rotation = Some(Box::pin(async move {
                         enroll::rotate(coordinator, state, &current).await
                     }));
                 }
@@ -348,7 +363,7 @@ impl<'a> Dialer<'a> {
                         None => std::future::pending().await,
                     }
                 } => {
-                    rotation = None;
+                    *rotation = None;
                     if let Err(error) = self.rotated(rotated) {
                         close(&mut socket, CloseCode::Normal, "the daemon cannot go on").await;
                         return Ended::Failed(error);

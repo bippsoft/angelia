@@ -12,6 +12,10 @@
 //! the new one, so the token on disk works at every moment. Before the new
 //! token is written the old one works, and after it is written the new one
 //! does. A crash between the two leaves the old one, which still works.
+//!
+//! The daemon runs every task on one runtime thread, so the writes and their
+//! fsyncs run on a blocking thread through [`off_runtime`], and pings and
+//! answers go on while the disk is slow.
 
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write as _};
@@ -186,7 +190,13 @@ pub async fn rotate(
     let rotated: Rotated = serde_json::from_value(answer.body)
         .map_err(|error| ClientError::Body(error.to_string()))?;
     let token = SecretString::from(rotated.token);
-    write_private(state, TOKEN_FILE, token.expose_secret().as_bytes())?;
+    // The caller gets the token only once it is stored.
+    let state = state.to_owned();
+    let token = off_runtime(move || {
+        write_private(&state, TOKEN_FILE, token.expose_secret().as_bytes())?;
+        Ok(token)
+    })
+    .await?;
     Ok((rotated.daemon_id, token))
 }
 
@@ -233,10 +243,15 @@ pub async fn enroll_with_join_token(
     };
     let record =
         serde_json::to_vec_pretty(&record).map_err(|error| ClientError::Body(error.to_string()))?;
-    // The token first, since a daemon that holds it can always rotate.
     let token = SecretString::from(enrolled.token);
-    write_private(state, TOKEN_FILE, token.expose_secret().as_bytes())?;
-    write_private(state, ENROLLMENT_FILE, &record)?;
+    let state = state.to_owned();
+    let token = off_runtime(move || {
+        // The token first, since a daemon that holds it can always rotate.
+        write_private(&state, TOKEN_FILE, token.expose_secret().as_bytes())?;
+        write_private(&state, ENROLLMENT_FILE, &record)?;
+        Ok(token)
+    })
+    .await?;
     Ok((enrolled.daemon_id, token))
 }
 
@@ -275,8 +290,25 @@ pub fn read_token(state: &Path) -> Result<Option<SecretString>, EnrollError> {
     }
 }
 
+/// Runs `write`, which blocks on the disk, on a blocking thread and waits
+/// for it. The write goes on to the end even when the caller stops waiting.
+pub async fn off_runtime<T: Send + 'static>(
+    write: impl FnOnce() -> Result<T, EnrollError> + Send + 'static,
+) -> Result<T, EnrollError> {
+    match tokio::task::spawn_blocking(write).await {
+        Ok(written) => written,
+        Err(error) if error.is_panic() => std::panic::resume_unwind(error.into_panic()),
+        // Only a runtime that is shutting down cancels a blocking task.
+        Err(error) => Err(EnrollError::State {
+            path: PathBuf::new(),
+            source: io::Error::other(error.to_string()),
+        }),
+    }
+}
+
 /// Writes `contents` to `name` in `dir` with mode 0600, replacing the file
-/// in one rename so a reader sees the old contents or the new ones.
+/// in one rename so a reader sees the old contents or the new ones. It
+/// blocks on two fsyncs, so the daemon calls it through [`off_runtime`].
 pub fn write_private(dir: &Path, name: &str, contents: &[u8]) -> Result<(), EnrollError> {
     let state_error = |path: &Path| {
         let path = path.to_owned();
@@ -302,12 +334,93 @@ pub fn write_private(dir: &Path, name: &str, contents: &[u8]) -> Result<(), Enro
     file.set_permissions(fs::Permissions::from_mode(0o600))
         .map_err(state_error(&partial))?;
     file.write_all(contents).map_err(state_error(&partial))?;
+    #[cfg(test)]
+    hold::wait(dir, contents);
     file.sync_all().map_err(state_error(&partial))?;
     fs::rename(&partial, &target).map_err(state_error(&target))?;
     File::open(dir)
         .and_then(|dir| dir.sync_all())
         .map_err(state_error(dir))?;
     Ok(())
+}
+
+/// Lets a test hold a write before its fsync, as a slow disk would, until
+/// the test releases it.
+#[cfg(test)]
+pub(crate) mod hold {
+    use std::path::{Path, PathBuf};
+    use std::sync::{Arc, Condvar, Mutex};
+    use std::time::Duration;
+
+    /// How long a held write waits for its release before it goes on.
+    const LIMIT: Duration = Duration::from_secs(10);
+
+    /// A hold no write has reached yet.
+    struct Armed {
+        dir: PathBuf,
+        contents: Vec<u8>,
+        hold: Arc<Hold>,
+    }
+
+    static ARMED: Mutex<Vec<Armed>> = Mutex::new(Vec::new());
+
+    #[derive(Default)]
+    struct State {
+        holding: bool,
+        released: bool,
+    }
+
+    /// One write held in a blocking thread.
+    #[derive(Default)]
+    pub struct Hold {
+        state: Mutex<State>,
+        changed: Condvar,
+    }
+
+    impl Hold {
+        /// Holds the next write of `contents` to a file in `dir`.
+        pub fn arm(dir: &Path, contents: &[u8]) -> Arc<Hold> {
+            let hold = Arc::new(Hold::default());
+            ARMED.lock().unwrap().push(Armed {
+                dir: dir.to_owned(),
+                contents: contents.to_owned(),
+                hold: Arc::clone(&hold),
+            });
+            hold
+        }
+
+        /// Whether the write waits in the hold now.
+        pub fn is_holding(&self) -> bool {
+            self.state.lock().unwrap().holding
+        }
+
+        /// Lets the held write go on.
+        pub fn release(&self) {
+            self.state.lock().unwrap().released = true;
+            self.changed.notify_all();
+        }
+    }
+
+    /// Waits while a hold armed for this write is not released.
+    pub(super) fn wait(dir: &Path, contents: &[u8]) {
+        let hold = {
+            let mut armed = ARMED.lock().unwrap();
+            let Some(index) = armed
+                .iter()
+                .position(|armed| armed.dir == dir && armed.contents == contents)
+            else {
+                return;
+            };
+            armed.remove(index).hold
+        };
+        let mut state = hold.state.lock().unwrap();
+        state.holding = true;
+        let (mut state, _) = hold
+            .changed
+            .wait_timeout_while(state, LIMIT, |state| !state.released)
+            .unwrap();
+        state.holding = false;
+    }
 }
 
 #[cfg(test)]

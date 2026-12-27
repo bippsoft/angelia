@@ -56,6 +56,9 @@ pub enum WorkspaceError {
     #[error("`{0}` is not the full hexadecimal id of a git tree in this workspace")]
     Tree(String),
 
+    #[error("`{0}` is not the full hexadecimal id of a git commit in this workspace")]
+    Commit(String),
+
     #[error("{0}")]
     Refused(String),
 
@@ -72,7 +75,8 @@ impl WorkspaceError {
         let code = match self {
             WorkspaceError::TaskId(_)
             | WorkspaceError::UnknownRepository(_)
-            | WorkspaceError::Tree(_) => error_code::INVALID_PARAMS,
+            | WorkspaceError::Tree(_)
+            | WorkspaceError::Commit(_) => error_code::INVALID_PARAMS,
             WorkspaceError::State(_) => error_code::INTERNAL_ERROR,
             WorkspaceError::Refused(_) | WorkspaceError::Tool(_) => error_code::WORKSPACE_REFUSED,
         };
@@ -196,6 +200,23 @@ impl Workspaces {
     pub async fn get(&self, task: &TaskId) -> Option<Workspace> {
         let workspaces = self.workspaces.lock().await;
         workspaces.iter().find(|known| known.task == *task).cloned()
+    }
+
+    /// The workspace of `task`, which has to be present at its path. The
+    /// lock is held only for the lookup, so a read never waits for a
+    /// checkout.
+    async fn present(&self, task: &TaskId) -> Result<Workspace, WorkspaceError> {
+        let workspace = self
+            .get(task)
+            .await
+            .ok_or_else(|| WorkspaceError::Refused(format!("the task {task} has no workspace")))?;
+        if !Path::new(&workspace.path).is_dir() {
+            return Err(WorkspaceError::Refused(format!(
+                "the workspace of task {task} is missing from {}",
+                workspace.path
+            )));
+        }
+        Ok(workspace)
     }
 
     /// Removes the workspace of `task`, and returns false when the task has
@@ -496,6 +517,14 @@ fn remove_dir(path: &Path) -> Result<(), EnrollError> {
 }
 
 mod diff;
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "the signing requests of issue #46 carry the payload"
+    )
+)]
+pub mod landing;
 mod removed;
 
 #[cfg(test)]

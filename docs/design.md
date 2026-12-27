@@ -37,10 +37,10 @@ All three programs speak one protocol, JSON-RPC 2.0 over WebSocket. Its types ar
 
 The daemon builds the final commit itself, so the signed bytes are produced in one place under Angelia's control whichever VCS the repository uses ([ADR 0020](adr/0020-landing-flow.md)).
 
-1. The daemon squashes or rebases the task's changes onto the current target tip and builds the commit object with `gix`.
+1. The daemon squashes the task's changes onto the current target tip and builds the commit object with `gix-object`. The commit starts from the tree of the approved diff, and a path that the target also changed since the base refuses the landing until the workspace is reviewed again on the new tip. The payload is the commit without its signature header, which is `gpgsig` in a SHA-1 repository and `gpgsig-sha256` in a SHA-256 one ([ADR 0067](adr/0067-landing-commit.md)).
 2. The client receives the raw payload and a readable rendering of target repository and branch, parents, tree, author, committer, message and the full diff. The client derives the rendering from the raw payload itself.
 3. The user signs the exact payload bytes on their device. In M1 the desktop app signs through the local `gpg`. PC/SC signing on desktop and NFC or USB-C signing on mobile, all through `openpgp-card`, follow in M4 ([ADR 0021](adr/0021-signature-format-and-signers.md)).
-4. The daemon inserts the `gpgsig` header, writes the object and verifies the signature.
+4. The daemon inserts the signature header, writes the object and verifies the signature.
 5. The daemon pushes the commit to `angelia/<task>` with `git push --force-with-lease` and opens a pull request so CI runs.
 6. Once the required checks pass, the daemon fast-forwards the target branch to the same SHA, and GitHub marks the pull request merged. In a jj repository the daemon then runs `jj git import`.
 
@@ -174,4 +174,5 @@ Angelia is in prerelease. No version numbers are cut until these milestones are 
 | [0064](adr/0064-font-files-in-the-web-build.md) | Font files in the web build |
 | [0065](adr/0065-agent-process-supervision.md) | Agent process supervision |
 | [0066](adr/0066-generated-fallback-flakes.md) | Generated fallback flakes |
+| [0067](adr/0067-landing-commit.md) | Landing commit |
 | [0069](adr/0069-advisory-exceptions.md) | Advisory exceptions |

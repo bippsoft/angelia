@@ -2,6 +2,7 @@
 
 - Status: Accepted
 - Date: 2026-12-19
+- Amended: 2026-12-27, squash only, onto the tree of the approved diff, built with `gix-object` under ADR 0067
 
 ## Context
 
@@ -15,8 +16,8 @@ If `main` has a rule requiring a pull request, GitHub rejects a direct push unle
 
 The daemon runs the whole landing:
 
-1. Squash or rebase the task's changes onto the current tip of the target branch.
-2. Build the final commit object with `gix`.
+1. Squash the task's changes onto the current tip of the target branch, starting from the tree of the approved diff, as [ADR 0067](0067-landing-commit.md) describes.
+2. Build the final commit object with `gix-object`, the object crate of `gix`.
 3. Send the exact payload bytes, with a readable rendering of repository, branch, parents, tree, author, committer, message and full diff, to the signing device described in [ADR 0021](0021-signature-format-and-signers.md).
 4. Insert the returned signature as the `gpgsig` header.
 5. Write the object and verify the signature locally.

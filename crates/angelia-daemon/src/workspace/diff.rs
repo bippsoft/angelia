@@ -70,24 +70,8 @@ impl Workspaces {
         params: &WorkspaceDiffParams,
         budget: Budget,
     ) -> Result<WorkspaceDiff, WorkspaceError> {
-        let task = &params.task;
-        check_task(task)?;
-        // A diff only reads, so it holds the lock no longer than the lookup
-        // and never waits for a checkout.
-        let workspace = self
-            .workspaces
-            .lock()
-            .await
-            .iter()
-            .find(|known| known.task == *task)
-            .cloned()
-            .ok_or_else(|| WorkspaceError::Refused(format!("the task {task} has no workspace")))?;
-        if !Path::new(&workspace.path).is_dir() {
-            return Err(WorkspaceError::Refused(format!(
-                "the workspace of task {task} is missing from {}",
-                workspace.path
-            )));
-        }
+        check_task(&params.task)?;
+        let workspace = self.present(&params.task).await?;
         let tools = registry.tools();
         let tree = match &params.tree {
             Some(tree) => known_tree(tools, &workspace, tree).await?,
@@ -194,22 +178,27 @@ fn copy_index(index: &Path, scratch: &Path) -> std::io::Result<()> {
 
 /// Checks that `tree` is the full id of a tree in the workspace's
 /// repository, as an earlier page named it.
-async fn known_tree(
+pub(super) async fn known_tree(
     tools: &Tools,
     workspace: &Workspace,
     tree: &str,
 ) -> Result<String, WorkspaceError> {
-    let hex = matches!(tree.len(), 40 | 64)
-        && tree
-            .bytes()
-            .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'));
-    if hex {
+    if full_hex(tree) {
         let kind = git(tools, &workspace.path, &["cat-file", "-t", tree]).await;
         if kind.is_ok_and(|kind| kind == "tree") {
             return Ok(tree.to_owned());
         }
     }
     Err(WorkspaceError::Tree(tree.to_owned()))
+}
+
+/// Whether `id` is spelled as the full lowercase hexadecimal id of a SHA-1
+/// or a SHA-256 object.
+pub(super) fn full_hex(id: &str) -> bool {
+    matches!(id.len(), 40 | 64)
+        && id
+            .bytes()
+            .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
 }
 
 /// A changed file and what the listing passes know of it.

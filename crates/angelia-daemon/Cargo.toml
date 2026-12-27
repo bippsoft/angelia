@@ -18,6 +18,10 @@ async-trait.workspace = true
 clap.workspace = true
 futures-util.workspace = true
 getrandom.workspace = true
+gix-actor.workspace = true
+gix-date.workspace = true
+gix-hash.workspace = true
+gix-object.workspace = true
 http-body-util.workspace = true
 hyper = { workspace = true, features = ["client"] }
 hyper-util.workspace = true

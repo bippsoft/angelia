@@ -52,6 +52,13 @@ skip = [
   { crate = "rand:^0.9", reason = "opentelemetry_sdk 0.33 has not moved to rand 0.10, which sqlx-postgres and tungstenite 0.30 use" },
   { crate = "rand_core:^0.9", reason = "rand 0.9 under opentelemetry_sdk uses rand_core 0.9, while rand 0.10 uses rand_core 0.10" },
   { crate = "windows-link:^0.2", reason = "windows-sys 0.61 under mio and socket2 has not moved to windows-link 0.101, which tokio uses" },
+  # The next four enter with the gix object crates of ADR 0067. Their hash
+  # tables lock with parking_lot 0.13, while futures-intrusive under sqlx-core
+  # 0.9 and prodash under gix-utils still lock with parking_lot 0.12.
+  { crate = "parking_lot:^0.12", reason = "futures-intrusive 0.5 and prodash 31 have not moved to parking_lot 0.13, which gix-hashtable uses" },
+  { crate = "parking_lot_core:^0.9", reason = "parking_lot 0.12 uses parking_lot_core 0.9, while parking_lot 0.13 uses parking_lot_core 0.10" },
+  { crate = "lock_api:^0.4", reason = "parking_lot 0.12 and futures-intrusive 0.5 use lock_api 0.4, while parking_lot 0.13 uses lock_api 0.5" },
+  { crate = "redox_syscall:^0.5", reason = "parking_lot_core 0.9 uses redox_syscall 0.5 on Redox, while parking_lot_core 0.10 uses redox_syscall 0.9" },
   # The next three enter with rustls and aws-lc-rs under ADR 0034, and the
   # second version of each builds only for Windows, UEFI or Android.
   { crate = "getrandom:^0.3", reason = "rand 0.9 under opentelemetry_sdk has not moved to getrandom 0.4, which jobserver uses on Windows to build aws-lc-sys" },

@@ -2,6 +2,7 @@
 
 - Status: Accepted
 - Date: 2026-12-26
+- Amended: 2026-12-27, landing commits the `tree` of the approved diff under ADR 0067
 
 ## Context
 
@@ -38,7 +39,7 @@ No other tool's source was studied, so ADR 0003 calls for no specification step.
 
 The review view of #60 requests pages until `next` is absent, groups `changes` by folder and shows each file's counts beside the totals. To see the agent's later work it requests a first page again without `tree`. The batched comments of #42 anchor to the paths and lines of these hunks.
 
-Landing in #45 can build its commit from the `tree` of the approved diff instead of taking a fresh snapshot, so a change the agent makes after the review does not land unseen. The snapshot of a git workspace also gives #129 the tree of the agent's uncommitted and untracked files.
+Landing builds its commit from the `tree` of the approved diff instead of taking a fresh snapshot, so a change the agent makes after the review does not land unseen, as [ADR 0067](0067-landing-commit.md) decides. The snapshot of a git workspace also gives #129 the tree of the agent's uncommitted and untracked files.
 
 Each snapshot of a git workspace writes blobs and trees into the repository's object store that no ref reaches until landing, and `git gc` prunes them once they expire. A jj snapshot writes a working-copy commit, as every jj command in the workspace does. The copy of the index is removed after each request, and one left by a crash goes with the worktree's git directory when the workspace is removed.
 

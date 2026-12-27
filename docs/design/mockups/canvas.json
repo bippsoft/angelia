@@ -1,0 +1,354 @@
+{
+  "v": 3,
+  "attachments": {},
+  "boards": {
+    "EnvStates.dc.html": {
+      "expand": "fill",
+      "h": 900,
+      "page": "flows",
+      "title": "Nix shell and direnv states",
+      "w": 1440,
+      "x": 0,
+      "y": 1020
+    },
+    "Layering.dc.html": {
+      "expand": "fill",
+      "h": 760,
+      "page": "flows",
+      "title": "Layering tokens",
+      "w": 1440,
+      "x": 1520,
+      "y": 1020
+    },
+    "Board.dc.html": {
+      "expand": "fill",
+      "h": 900,
+      "is_interactive": true,
+      "title": "Main · Board",
+      "w": 1440,
+      "x": 1520,
+      "y": 1020
+    },
+    "Login.dc.html": {
+      "expand": "fill",
+      "h": 900,
+      "page": "flows",
+      "title": "Login and first-run setup",
+      "w": 1440,
+      "x": 0,
+      "y": 0
+    },
+    "Main.dc.html": {
+      "expand": "fill",
+      "h": 900,
+      "is_interactive": true,
+      "title": "Main · Chat",
+      "w": 1440,
+      "x": 0,
+      "y": 0
+    },
+    "MobileReview.dc.html": {
+      "h": 844,
+      "page": "flows",
+      "title": "Mobile: review (M4)",
+      "w": 390,
+      "x": 3040,
+      "y": 1020
+    },
+    "MobileSign.dc.html": {
+      "h": 844,
+      "page": "flows",
+      "title": "Mobile: sign with YubiKey (M4)",
+      "w": 390,
+      "x": 3510,
+      "y": 1020
+    },
+    "Palette.dc.html": {
+      "expand": "fill",
+      "h": 900,
+      "page": "flows",
+      "title": "Command palette, angelia-light",
+      "w": 1440,
+      "x": 1520,
+      "y": 0
+    },
+    "Repo.dc.html": {
+      "expand": "fill",
+      "h": 900,
+      "is_interactive": true,
+      "title": "Main · Repository",
+      "w": 1440,
+      "x": 0,
+      "y": 1020
+    },
+    "Review.dc.html": {
+      "expand": "fill",
+      "h": 900,
+      "is_interactive": true,
+      "title": "Main · Review",
+      "w": 1440,
+      "x": 1520,
+      "y": 0
+    },
+    "Sign.dc.html": {
+      "expand": "fill",
+      "h": 900,
+      "is_interactive": true,
+      "title": "Main · Sign and land",
+      "w": 1440,
+      "x": 3040,
+      "y": 1020
+    },
+    "Tools.dc.html": {
+      "expand": "fill",
+      "h": 960,
+      "page": "flows",
+      "title": "Agent tool cards",
+      "w": 1440,
+      "x": 3040,
+      "y": 0
+    },
+    "M-Kit.dc.html": {
+      "expand": "fill",
+      "h": 520,
+      "is_interactive": true,
+      "title": "Main · Components and icons",
+      "w": 1100,
+      "x": 0,
+      "y": 3060
+    },
+    "M-Toggle.dc.html": {
+      "h": 60,
+      "is_interactive": true,
+      "title": "Component: toggle",
+      "w": 200,
+      "x": 1180,
+      "y": 3060
+    },
+    "M-Seg.dc.html": {
+      "h": 60,
+      "is_interactive": true,
+      "title": "Component: segmented option",
+      "w": 260,
+      "x": 1460,
+      "y": 3060
+    },
+    "M-Check.dc.html": {
+      "h": 60,
+      "is_interactive": true,
+      "title": "Component: checkbox",
+      "w": 200,
+      "x": 1800,
+      "y": 3060
+    },
+    "M-Options.dc.html": {
+      "h": 80,
+      "is_interactive": true,
+      "title": "Component: option group",
+      "w": 320,
+      "x": 2080,
+      "y": 3060
+    },
+    "Themes.dc.html": {
+      "expand": "fill",
+      "h": 3220,
+      "page": "palettes",
+      "title": "Palettes: candidates and current",
+      "w": 1920,
+      "x": 0,
+      "y": 0
+    },
+    "Terminal.dc.html": {
+      "expand": "fill",
+      "h": 900,
+      "is_interactive": true,
+      "title": "Main · Terminal",
+      "w": 1440,
+      "x": 3040,
+      "y": 0
+    },
+    "Preview.dc.html": {
+      "expand": "fill",
+      "h": 900,
+      "is_interactive": true,
+      "title": "Main · Preview",
+      "w": 1440,
+      "x": 4560,
+      "y": 0
+    },
+    "Env.dc.html": {
+      "expand": "fill",
+      "h": 900,
+      "is_interactive": true,
+      "title": "Main · Environment",
+      "w": 1440,
+      "x": 4560,
+      "y": 1020
+    },
+    "SignStates.dc.html": {
+      "expand": "fill",
+      "h": 900,
+      "is_interactive": true,
+      "title": "Main · Signer states and PIN",
+      "w": 1440,
+      "x": 6080,
+      "y": 1020
+    },
+    "MobileSignStates.dc.html": {
+      "h": 920,
+      "page": "flows",
+      "title": "Mobile: signing PIN states (M4)",
+      "w": 1704,
+      "x": 3980,
+      "y": 1020
+    },
+    "Agents.dc.html": {
+      "expand": "fill",
+      "h": 900,
+      "is_interactive": true,
+      "title": "Main · Agents",
+      "w": 1440,
+      "x": 6080,
+      "y": 0
+    },
+    "Settings.dc.html": {
+      "expand": "fill",
+      "h": 900,
+      "is_interactive": true,
+      "title": "Main · Settings · Appearance",
+      "w": 1440,
+      "x": 0,
+      "y": 2040
+    },
+    "SettingsChat.dc.html": {
+      "expand": "fill",
+      "h": 900,
+      "is_interactive": true,
+      "title": "Main · Settings · Chat",
+      "w": 1440,
+      "x": 1520,
+      "y": 2040
+    },
+    "SettingsModels.dc.html": {
+      "expand": "fill",
+      "h": 900,
+      "is_interactive": true,
+      "title": "Main · Settings · Models and agents",
+      "w": 1440,
+      "x": 3040,
+      "y": 2040
+    },
+    "SettingsRules.dc.html": {
+      "expand": "fill",
+      "h": 900,
+      "is_interactive": true,
+      "title": "Main · Settings · Approval rules",
+      "w": 1440,
+      "x": 4560,
+      "y": 2040
+    },
+    "SettingsSigning.dc.html": {
+      "expand": "fill",
+      "h": 900,
+      "is_interactive": true,
+      "title": "Main · Settings · Signing",
+      "w": 1440,
+      "x": 6080,
+      "y": 2040
+    },
+    "SettingsEnv.dc.html": {
+      "expand": "fill",
+      "h": 900,
+      "is_interactive": true,
+      "title": "Main · Settings · Environment",
+      "w": 1440,
+      "x": 7600,
+      "y": 2040
+    },
+    "SettingsKeys.dc.html": {
+      "expand": "fill",
+      "h": 900,
+      "is_interactive": true,
+      "title": "Main · Settings · Keyboard",
+      "w": 1440,
+      "x": 9120,
+      "y": 2040
+    },
+    "SettingsAccount.dc.html": {
+      "expand": "fill",
+      "h": 900,
+      "is_interactive": true,
+      "title": "Main · Settings · Account and passkeys",
+      "w": 1440,
+      "x": 10640,
+      "y": 2040
+    }
+  },
+  "createdOnFiles": {
+    "at": "2026-12-24T12:00:00Z",
+    "v": 1
+  },
+  "designSystems": [],
+  "launch": {
+    "view": "canvas"
+  },
+  "notes": {
+    "t1": {
+      "kind": "title1",
+      "maxW": 4480,
+      "text": "Angelia M1 interface",
+      "w": 240,
+      "x": -136,
+      "y": -641
+    }
+  },
+  "order": [
+    "Main.dc.html",
+    "Review.dc.html",
+    "Sign.dc.html",
+    "Repo.dc.html",
+    "Board.dc.html",
+    "Login.dc.html",
+    "Palette.dc.html",
+    "MobileReview.dc.html",
+    "MobileSign.dc.html",
+    "Tools.dc.html",
+    "Layering.dc.html",
+    "EnvStates.dc.html",
+    "M-Kit.dc.html",
+    "M-Toggle.dc.html",
+    "M-Seg.dc.html",
+    "M-Check.dc.html",
+    "M-Options.dc.html",
+    "Themes.dc.html",
+    "Terminal.dc.html",
+    "Preview.dc.html",
+    "Env.dc.html",
+    "SignStates.dc.html",
+    "MobileSignStates.dc.html",
+    "Agents.dc.html",
+    "Settings.dc.html",
+    "SettingsChat.dc.html",
+    "SettingsModels.dc.html",
+    "SettingsRules.dc.html",
+    "SettingsSigning.dc.html",
+    "SettingsEnv.dc.html",
+    "SettingsKeys.dc.html",
+    "SettingsAccount.dc.html"
+  ],
+  "pages": [
+    {
+      "id": "current",
+      "name": "Main · Terminal"
+    },
+    {
+      "id": "palettes",
+      "name": "Palettes"
+    },
+    {
+      "id": "flows",
+      "name": "Flows (reference)"
+    }
+  ],
+  "title": "Angelia interface mockups"
+}

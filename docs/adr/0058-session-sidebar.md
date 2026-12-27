@@ -2,6 +2,7 @@
 
 - Status: Accepted
 - Date: 2026-12-24
+- Amended: 2026-12-26, task state icons and the unread mark under ADR 0059
 
 ## Context
 
@@ -13,7 +14,7 @@ The desktop app of [ADR 0053](0053-desktop-app.md) embeds the same build and rea
 
 ## Decision
 
-**Rows.** The sidebar lists every task of the tenant that is not archived, newest first by creation time, with ties broken by id. A row shows the glyph of the task's state, the repository, the agent and the state's label. The repository names the row until tasks carry a prompt or a title. An archived task leaves the sidebar, and its address still opens it.
+**Rows.** The sidebar lists every task of the tenant that is not archived, newest first by creation time, with ties broken by id. A row shows the glyph of the task's state, the repository, the agent and the state's label. Under [ADR 0059](0059-interface-design.md) the state becomes an icon with issue #120. The repository names the row until tasks carry a prompt or a title. An archived task leaves the sidebar, and its address still opens it.
 
 **Data.** `apps/web/src/tasks.ts` registers `task/list` with `subscribe: true` as a subscription of the protocol client, after the `account/session` subscription, and reads `task/changed` with `client.on`. Both feed `mergeTasks` in `@angelia/client`, which replaces a held task only with a higher revision. A listing removes no task, since the coordinator deletes none. The client replays the subscription after every reconnect, so a change made while the page was disconnected arrives with the next listing. Logging out forgets every task.
 
@@ -33,7 +34,7 @@ The desktop app of [ADR 0053](0053-desktop-app.md) embeds the same build and rea
 
 Next and previous stop at the ends. The commands read the tasks when they run, so they register once and keep their place in the shortcut list. The registry applies modified shortcuts inside text fields, where `Alt` with an arrow key moves the caret by paragraph on macOS, so the bindings use letters. They avoid the browser's own combinations, as the defaults of [ADR 0048](0048-token-themes-glyph-sets-and-command-registry.md) do.
 
-**Glyphs.** Created, running, waiting, landed and failed reuse the `pending`, `running`, `approval`, `success` and `failure` glyphs. The sets gain `preparing`, `review`, `landing`, `archived` and `unread` in `unicode`, `nerd` and `ascii`, and ADR 0048 is amended to count 26 glyphs.
+**Glyphs.** Created, running, waiting, landed and failed reuse the `pending`, `running`, `approval`, `success` and `failure` glyphs. The sets gain `preparing`, `review`, `landing`, `archived` and `unread` in `unicode`, `nerd` and `ascii`, and ADR 0048 is amended to count 26 glyphs. ADR 0059 supersedes these glyphs with the task state icons of its sprite and an 8 px accent square as the unread mark. Issue #120 moves the sidebar to them, and until it lands the rows use the glyphs described here.
 
 **Later fields.** Branch and pull request state arrive with the issues that produce them, as ADR 0054 records. Environment status arrives with #61 and task creation with #55, both inside this sidebar.
 

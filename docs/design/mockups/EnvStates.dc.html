@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Angelia Nix shell and direnv states</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;700&display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#0f1215}
+a{color:#7fb4ff}a:hover{color:#a9ccff}
+button{font:inherit;cursor:pointer}
+.row{display:flex;align-items:center;gap:10px}
+.card{display:flex;flex-direction:column;gap:8px;padding:12px 14px;border:1px solid #3a424d;background:#1b2026}
+.side{display:flex;gap:10px;padding:8px 10px;border:1px solid #4d5766;background:#29303a}
+.seg{align-self:flex-start;padding:3px 10px;border:1px solid #4d5766;background:#29303a}
+.btn{min-height:36px;padding:0 12px;border:1px solid #4d5766;background:#29303a;color:#d7dbe0}
+.g{color:#98a0aa}
+.m{display:block;color:#98a0aa}
+</style>
+</helmet>
+<div style="min-height: 900px; box-sizing: border-box; padding: 24px 28px; display: flex; flex-direction: column; gap: 18px; background: #0f1215; color: #d7dbe0; font-family: 'JetBrains Mono', ui-monospace, monospace; font-size: 13px; line-height: 1.5">
+
+<header class="row" style="flex-wrap: wrap; justify-content: space-between">
+<h1 style="margin: 0; font-size: 16px; font-weight: 700">❄ Environment status, by how the project is configured</h1>
+<span class="g">each card: sidebar row · status line segment · what the panel says</span>
+</header>
+
+<div style="display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px">
+
+<section class="card">
+<div style="font-weight: 700">.envrc, approved</div>
+<div class="side"><span style="color: #7fb4ff">◐</span><span><span style="display: block">bippsoft/angelia</span><span class="m">Running</span><span class="m">claude-code · <span style="color: #7ec98f">❄ direnv</span></span></span></div>
+<span class="seg" style="color: #7ec98f">❄ direnv · ready</span>
+<div>Loaded with direnv export json. The file's hash matches one you approved for this repository.</div>
+<div class="g">hash 3fa9…c21e · approved 2026-12-23</div>
+</section>
+
+<section class="card" style="border-color: #e5b567">
+<div style="font-weight: 700; color: #e5b567">.envrc, new or changed</div>
+<div class="side"><span style="color: #e5b567">◆</span><span><span style="display: block">bippsoft/nix-cache</span><span style="display: block; color: #e5b567">Waiting on you</span><span class="m">codex · <span style="color: #e5b567">❄ .envrc needs approval</span></span></span></div>
+<span class="seg" style="color: #e5b567">❄ direnv · blocked</span>
+<div>An .envrc runs arbitrary shell. The agent does not start until you approve this exact content. Never approved by a rule.</div>
+<div class="row" style="flex-wrap: wrap; gap: 8px"><button class="btn">View file</button><button class="btn" style="border-color: #7fb4ff; background: #1d2a3a">Approve hash</button><button class="btn">Skip, use flake</button></div>
+</section>
+
+<section class="card">
+<div style="font-weight: 700">flake devShell, building</div>
+<div class="side"><span class="g">◌</span><span><span style="display: block">bippsoft/docs-site</span><span class="m">Preparing</span><span class="m">codex · <span style="color: #7fb4ff">❄ building devShell</span></span></span></div>
+<span class="seg" style="color: #7fb4ff">❄ flake · building 2:10</span>
+<div>No .envrc. Building devShells.default with nix print-dev-env. The agent starts when it finishes.</div>
+<div style="padding: 6px 8px; border: 1px solid #4d5766; background: #29303a; white-space: pre-wrap" class="g">evaluating flake…
+building [DERIVATION]…</div>
+</section>
+
+<section class="card">
+<div style="font-weight: 700">flake devShell, ready</div>
+<div class="side"><span style="color: #7fb4ff">◐</span><span><span style="display: block">bippsoft/docs-site</span><span class="m">Running</span><span class="m">codex · <span style="color: #7ec98f">❄ flake</span></span></span></div>
+<span class="seg" style="color: #7ec98f">❄ flake · ready</span>
+<div>Cache hit, keyed by the hash of flake.lock. A shell named in project configuration replaces devShells.default.</div>
+<div class="g">flake.lock 9c1d… · built in 41 s first time</div>
+</section>
+
+<section class="card">
+<div style="font-weight: 700">No Nix in the repository</div>
+<div class="side"><span style="color: #7fb4ff">◐</span><span><span style="display: block">[YOUR REPOSITORY]</span><span class="m">Running</span><span class="m">claude-code · <span class="g">❄ fallback</span></span></span></div>
+<span class="seg g">❄ fallback · ready</span>
+<div>Angelia generated a flake from the project configuration. Nothing is written into the repository.</div>
+<div class="row"><button class="btn">Show generated flake</button></div>
+</section>
+
+<section class="card" style="border-color: #f0787a">
+<div style="font-weight: 700; color: #f0787a">Build failed</div>
+<div class="side"><span style="color: #f0787a">✗</span><span><span style="display: block">bippsoft/nix-cache</span><span style="display: block; color: #f0787a">Failed</span><span class="m">codex · <span style="color: #f0787a">❄ build failed</span></span></span></div>
+<span class="seg" style="color: #f0787a">❄ flake · failed</span>
+<div>The agent never started. Fix the flake in your own checkout, then retry.</div>
+<div style="padding: 6px 8px; border: 1px solid #4d5766; background: #29303a; white-space: pre-wrap; word-break: break-word" class="g">error: [NIX ERROR, LAST LINES]</div>
+<div class="row" style="gap: 8px"><button class="btn">Full log</button><button class="btn" style="border-color: #7fb4ff; background: #1d2a3a">Retry</button></div>
+</section>
+
+<section class="card" style="border-color: #e5b567">
+<div style="font-weight: 700; color: #e5b567">flake.lock drift</div>
+<div class="side"><span style="color: #e5b567">◈</span><span><span style="display: block">bippsoft/angelia</span><span style="display: block; color: #e5b567">Ready for review</span><span class="m">codex · <span style="color: #e5b567">❄ lock drift</span></span></span></div>
+<span class="seg" style="color: #e5b567">❄ flake · lock drift</span>
+<div>flake.lock differs from the task base. Agents may not edit it, so this came from outside the task or a tool. Shown in review before you can land.</div>
+<div class="row"><a href="Review.dc.html" style="min-height: 36px; display: inline-flex; align-items: center">Open flake.lock diff</a></div>
+</section>
+
+<section class="card">
+<div style="font-weight: 700" class="g">devenv.nix · M2</div>
+<div class="side"><span class="g">◌</span><span><span style="display: block">[YOUR REPOSITORY]</span><span class="m">Preparing</span><span class="m">claude-code · ❄ devenv</span></span></div>
+<span class="seg g">❄ devenv · M2</span>
+<div class="g">Third in the order, after .envrc and the flake shell. Until M2 a repository with only devenv.nix gets the generated fallback.</div>
+</section>
+
+</div>
+
+<section style="display: flex; flex-wrap: wrap; gap: 8px 28px; padding-top: 12px; border-top: 1px solid #2a3038" class="g">
+<span>Order: 1 .envrc · 2 flake devShell · 3 devenv.nix · 4 generated fallback</span>
+<span>The ❄ segment opens the environment panel</span>
+<span>A repository with none of these still shows ❄ fallback, so the segment is never absent</span>
+</section>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":900}}'>
+class Component extends DCLogic {
+renderVals() { return {}; }
+}
+</script>
+</body>
+</html>

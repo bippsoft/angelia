@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Angelia command palette and shortcut list, light theme</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;700&display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#f3f5f7}
+a{color:#1f5fbf}a:hover{color:#174a96}
+button{font:inherit;cursor:pointer}
+.dlg{flex:1 1 420px;max-width:600px;min-width:0;border:1px solid #1b1f24;background:#ffffff;box-shadow:6px 6px 0 #c9d0d8}
+.cmd{display:flex;align-items:center;gap:12px;width:100%;box-sizing:border-box;min-height:44px;padding:0 16px;border:0;background:none;color:#1b1f24;text-align:left}
+.key{padding:1px 6px;border:1px solid #c5ccd4;background:#f3f5f7;color:#1b1f24}
+.sc{display:flex;justify-content:space-between;gap:12px;padding:5px 0;border-bottom:1px solid #e3e7eb}
+.kv{display:grid;grid-template-columns:100px minmax(0,1fr);gap:2px 14px}
+</style>
+</helmet>
+<div style="min-height: 900px; display: flex; flex-direction: column; background: #f3f5f7; color: #1b1f24; font-family: 'JetBrains Mono', ui-monospace, monospace; font-size: 13px; line-height: 1.5">
+
+<header style="display: flex; flex-wrap: wrap; justify-content: space-between; gap: 10px; padding: 12px 20px; border-bottom: 1px solid #c5ccd4; background: #ffffff">
+<h1 style="margin: 0; font-size: 14px; font-weight: 700">/tasks/7f3a… <span style="color: #57606a; font-weight: 400">· task detail until chat takes the screen</span></h1>
+<span style="color: #57606a">theme angelia-light · glyphs unicode</span>
+</header>
+
+<section style="margin: 20px 20px 0; padding: 14px 16px; border: 1px solid #c5ccd4; background: #ffffff">
+<div class="kv">
+<span style="color: #57606a">state</span><span style="color: #8a5300">◆ waiting</span>
+<span style="color: #57606a">agent</span><span>claude-code</span>
+<span style="color: #57606a">daemon</span><span>dev-01</span>
+<span style="color: #57606a">workspace</span><span style="word-break: break-all">/var/lib/angelia-daemon/workspaces/7f3a…</span>
+<span style="color: #57606a">revision</span><span>12 · changed 10:41:07</span>
+</div>
+</section>
+
+<div style="flex: 1; display: flex; flex-wrap: wrap; gap: 32px; align-items: center; justify-content: center; padding: 32px 20px; margin-top: 20px; background: #dfe4ea">
+
+<div class="dlg" role="dialog" aria-label="Command palette">
+<div style="display: flex; align-items: center; gap: 10px; padding: 0 16px; border-bottom: 1px solid #1b1f24">
+<label for="pq" style="color: #1f5fbf">❯</label>
+<input id="pq" value="the" style="flex: 1; min-width: 0; min-height: 48px; border: 0; background: none; color: #1b1f24; font: inherit">
+<span class="key">Mod+K</span>
+</div>
+<div style="padding: 6px 16px 2px; color: #57606a">Appearance</div>
+<button class="cmd" style="background: #d7e6fb"><span style="flex: 1">Next theme</span><span style="color: #57606a">theme.next</span><span class="key">Alt+T</span></button>
+<button class="cmd"><span style="flex: 1">Use theme: Angelia Dark</span><span style="color: #57606a">theme.use.angelia-dark</span></button>
+<button class="cmd"><span style="flex: 1">Use theme: Angelia Light</span><span style="color: #57606a">theme.use.angelia-light</span></button>
+<button class="cmd"><span style="flex: 1">Use theme: [YOUR DEPLOYMENT THEME]</span><span style="color: #57606a">from themes.json</span></button>
+<div style="padding: 6px 16px 2px; color: #57606a">Sidebar</div>
+<button class="cmd"><span style="flex: 1">Open the next session that needs you</span><span class="key">Alt+A</span></button>
+<div style="padding: 10px 16px; border-top: 1px solid #c5ccd4; color: #57606a">↑↓ move · Enter run · Esc close · 5 of 14 commands</div>
+</div>
+
+<div class="dlg" role="dialog" aria-label="Keyboard shortcuts" style="padding: 16px">
+<div style="display: flex; justify-content: space-between; margin-bottom: 10px"><span style="font-weight: 700">Keyboard shortcuts</span><span class="key">?</span></div>
+<div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px 28px">
+<div>
+<div style="color: #57606a">General</div>
+<div class="sc"><span>Command palette</span><span class="key">Mod+K</span></div>
+<div class="sc"><span>Shortcut list</span><span class="key">?</span></div>
+<div class="sc"><span>Retry connection</span><span class="key">Alt+R</span></div>
+</div>
+<div>
+<div style="color: #57606a">Appearance</div>
+<div class="sc"><span>Next theme</span><span class="key">Alt+T</span></div>
+<div class="sc"><span>Next glyph set</span><span class="key">Alt+G</span></div>
+<div class="sc"><span>Use a theme or glyph set</span><span style="color: #57606a">palette</span></div>
+</div>
+<div>
+<div style="color: #57606a">Session</div>
+<div class="sc"><span>Log out</span><span class="key">Alt+Shift+Q</span></div>
+</div>
+<div>
+<div style="color: #57606a">Sidebar</div>
+<div class="sc"><span>Next session</span><span class="key">Alt+J</span></div>
+<div class="sc"><span>Previous session</span><span class="key">Alt+K</span></div>
+<div class="sc"><span>Next needing you</span><span class="key">Alt+A</span></div>
+</div>
+</div>
+<div style="margin-top: 14px; color: #57606a">Glyph sets: unicode ✓ ✗ ◐ ◆ ❯ · ascii [x] [!] [~] [?] &gt; · nerd needs Symbols Nerd Font Mono</div>
+</div>
+
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":900}}'>
+class Component extends DCLogic {
+renderVals() { return {}; }
+}
+</script>
+</body>
+</html>

@@ -1,0 +1,108 @@
+# 0059. Interface design
+
+- Status: Accepted
+- Date: 2026-12-26
+
+## Context
+
+[ADR 0026](0026-chat-surface.md) gave the chat surface a terminal look with monospace type, a token theme and selectable glyph sets. [ADR 0048](0048-token-themes-glyph-sets-and-command-registry.md) set the theme format to thirteen color tokens and one font family, and defined the `unicode`, `nerd` and `ascii` glyph sets. [ADR 0058](0058-session-sidebar.md) draws each row of the session sidebar with a glyph from those sets.
+
+The maintainer has since drawn the whole client in a design tool. The export of 2026-12-26 lives in `docs/design/`, and `docs/design/README.md` describes its files and how to read them. The design departs from the three records above. It uses a sans face for the interface and monospace only for code, twenty color tokens with three layers and three borders, icons from one sprite in place of glyph sets, an inspector column beside the chat, and a details mode. It also draws features that no ADR covers yet.
+
+The design is the maintainer's own work, so the clean-room process of [ADR 0003](0003-clean-room-specifications.md) does not restrict copying from it. The client issues need to know which parts of it hold and which are open.
+
+## Decision
+
+**Status of the mockups.** `docs/design/` is a reference and not a specification. The general layout is supported, which is the three columns, the inspector and the status line. The color system is supported, which is the twenty tokens, the layering rule and the palette set. Details such as spacing, wording, the placement of a control and the contents of a view may change to fit the product. A change that departs from a mockup records the departure in the same change, in the ADR it amends when it contradicts one and otherwise in its commit message. The Main design is the one to build. The reference screens give content and behavior and are restyled with the Main tokens. Styles A and C are not kept.
+
+**Shell.** The client has three full-height columns and nothing else at the top level.
+
+- **Session column.** About 250 px wide, with a header that counts the tasks waiting on the user and holds the new task button, the session list of ADR 0058 and a footer with the host name. In Settings the column lists the settings sections.
+- **Center column.** A header with the task title, its state and the tabs Chat, Review, Terminal, Preview, Repo, Agents and Settings, then the open view, then the status line. The status line shows the model, the branch or change id and the environment alert.
+- **Inspector.** About 280 to 300 px wide, holding a section the open view may supply, then Waiting on you, then the Plan, and a footer with context use and cost. For a task in review, Waiting on you becomes the Before landing checklist. The inspector collapses to a 56 px rail, and in a narrow window it collapses first.
+
+The headers of the three columns share one height. The approval card and the question card sit inside the chat column and never cover the inspector. The approval card offers the scopes of [ADR 0019](0019-agent-permissions-and-approval-rules.md), and its menu follows that record where a mockup differs.
+
+**Color tokens.** A theme sets twenty color tokens. The table names each token as the theme format will name it, with the short name the mockups use.
+
+| Token | Mockups | Use |
+| --- | --- | --- |
+| `background` | `--bg` | The page and the three columns |
+| `layer_1` | `--l1` | Cards, panels and toolbars on the background |
+| `layer_2` | `--l2` | Fields, buttons and quoted blocks on `layer_1` |
+| `layer_3` | `--l3` | Chips and keys inside a `layer_2` element |
+| `border_0` | `--b0` | Borders on the background |
+| `border_1` | `--b1` | Borders on `layer_1` |
+| `border_2` | `--b2` | Borders on `layer_2` |
+| `foreground` | `--fg` | Text |
+| `muted` | `--mu` | Muted text |
+| `accent` | `--ac` | Accent fill |
+| `on_accent` | `--onac` | Text on the accent fill |
+| `accent_text` | `--at` | Accent-colored text |
+| `selection` | `--sel` | Selected row fill |
+| `success` | `--ok` | Success |
+| `warning` | `--wa` | Warning |
+| `danger` | `--er` | Danger |
+| `added` | `--add` | Diff fill for added lines |
+| `removed` | `--rem` | Diff fill for removed lines |
+| `thinking` | `--th` | Thinking blocks |
+| `warning_tint` | `--wabg` | Warning tint behind the approval card |
+
+**Layering rule.** The rule follows IBM Carbon. A nested surface takes the next layer up from its container, and `layer_3` is the deepest. A border takes the token of the layer the element sits on. Dark palettes get lighter with each layer, while light palettes alternate between two values and rely on the border. Text and muted text reach a contrast of 4.5 to 1 against every layer they sit on.
+
+**Palettes.** Twelve palettes ship as built-in themes. They are `angelia-dark`, `oxocarbon-dark`, `oxocarbon-light`, `nord`, `catppuccin-mocha`, `gruvbox-dark`, `tokyo-night`, `clay-dark`, `clay-light`, `github-dark`, `github-light` and `angelia-light`, with their values in `docs/design/tokens/palettes.json`. `clay-dark` and `clay-light` are warm palettes with a clay accent and carry no third-party name. Most third-party palettes were written from memory during design, so each one ships only after [#121](https://github.com/bippsoft/angelia/issues/121) compares it with its upstream source and records that source and its license under [ADR 0002](0002-license-split.md). The default palette is open and is chosen in #121.
+
+**Type.** A theme carries two font families. The interface face is IBM Plex Sans by default, and the code face is Geist Mono, used for code, diffs, paths and terminal text. The base size is 13 px with a line height of 1.5. `docs/design/tokens/fonts.json` lists eight other pairings, six of them monospace throughout, which keep the terminal look of ADR 0026 available. The coordinator serves HTML with `default-src 'self'`, so font files ship in the web build and their licenses fall under ADR 0002.
+
+**Icons.** The 34 icons of `docs/design/icons/sprite.svg` replace the glyph sets. They are drawn on a 24 px grid with a 2 px stroke, round caps and joins and no fill, and the interface draws them at 15 px. A maintained icon package in the same style may replace the sprite if ADR 0002 allows its license. An icon is hidden from assistive technology, so a control that shows only an icon carries an accessible name. The task states of [ADR 0054](0054-tasks-and-their-lifecycle.md) map to icons as follows.
+
+| Task state | Icon |
+| --- | --- |
+| created, preparing | dot |
+| running | run |
+| waiting | alert |
+| review | eye |
+| landing | up |
+| landed | check |
+| failed | x |
+
+The unread mark of ADR 0058 is an 8 px square in the accent color.
+
+**Details mode.** Details mode is off by default. Turning it on adds secondary text and key hints throughout the client, and it never changes the Plan. It is a global client setting with its switch in Settings, Appearance.
+
+**Commands.** The registry of ADR 0048 gains two commands in the group `Layout`.
+
+| Command | Shortcut | Action |
+| --- | --- | --- |
+| `details.toggle` | `Alt+D` | Turns details mode on or off |
+| `inspector.toggle` | `Alt+I` | Shows or hides the inspector |
+
+`theme.next` keeps `Alt+T`. `glyphs.next`, its shortcut `Alt+G` and the `glyphs.use.<name>` commands go away with the glyph sets. Browsers on Windows and Linux bind `Alt+D` to the address bar, so the issue that registers `details.toggle` checks that the page receives the key and records another binding as a departure if it does not.
+
+**Composer.** The composer attaches files, mentions a file, dictates, switches between Build and Plan only, picks a model from a menu grouped by harness, sets the thinking level and sends. ADR 0026 requires each chat feature to work across Claude Code stream-json, the Codex App Server and ACP. The model menu, the thinking level and the Build and Plan only switch enter the product with the issue that builds each one, and that issue checks all three adapters and records any adapter that lacks the control. Attachments and dictation are open proposals.
+
+**Views.** Each view takes its data from the ADR that owns it, such as diff review from [ADR 0049](0049-diff-viewer-library.md) and the repository views from [ADR 0052](0052-forge-trait-and-github-client.md). A view whose data no ADR covers waits for one.
+
+**Open proposals.** The design draws the following without an ADR behind them. Each is decided in the issue beside it before the product builds it, and the spikes among them end in an ADR.
+
+| Proposal | Issue |
+| --- | --- |
+| Agent definitions as a harness, a model, instructions and approval rules, where they are stored, and the agent builder with the model that runs it | [#122](https://github.com/bippsoft/angelia/issues/122) |
+| Client settings that the ADRs fix as behavior or do not mention, and where settings are stored | [#123](https://github.com/bippsoft/angelia/issues/123) |
+| The five agent tools with their own interface, `ask_user`, `set_task_summary`, `ready_for_review`, `reply_to_comment` and `request_rule` | [#124](https://github.com/bippsoft/angelia/issues/124) |
+| Signing PIN handling in the native apps | [#125](https://github.com/bippsoft/angelia/issues/125) |
+| File attachments in the composer | [#126](https://github.com/bippsoft/angelia/issues/126) |
+| Dictation in the composer | [#127](https://github.com/bippsoft/angelia/issues/127) |
+| The default palette | [#121](https://github.com/bippsoft/angelia/issues/121) |
+
+The waiting state shown while the local `gpg` takes the PIN belongs to [#64](https://github.com/bippsoft/angelia/issues/64). Whether the font and palette pickers stay in the status line once the defaults are chosen is also open, since they were added for testing.
+
+## Consequences
+
+[#120](https://github.com/bippsoft/angelia/issues/120) implements the shell, the twenty-token theme format with two font families, the icons, the two commands and the removal of the glyph sets. This record amends ADR 0026, ADR 0048 and ADR 0058, and each amendment marks the parts it supersedes. Until #120 lands, the client follows those records as written, with thirteen tokens, one font family and the glyph sets.
+
+Every theme a deployment supplies through `packages.web.withThemes` must be rewritten to the twenty tokens, as ADR 0048 foresaw for any added token. The Nix build names each missing token, so the deployment learns of it before its users do.
+
+The default look moves from a terminal to a conventional interface with keyboard control, so users who prefer a conventional interface are now served. An all-monospace pairing brings the terminal look back for users who want it.
+
+The mockups do not render without the design tool's runtime, so later issues read them as source alongside the previews. The repository carries about 1.8 MB of mockups and preview images. treefmt formats none of the file types in `docs/design/`, so the export stays as exported apart from the removed styles and the palette rename.

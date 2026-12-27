@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Angelia setup, login and passkeys</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;700&display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#0f1215}
+a{color:#7fb4ff}a:hover{color:#a9ccff}
+button{font:inherit;cursor:pointer}
+.panel{flex:1 1 340px;max-width:420px;min-width:0;display:flex;flex-direction:column;gap:12px;padding:24px;border:1px solid #3a424d;background:#1b2026}
+.lab{display:flex;flex-direction:column;gap:4px;color:#98a0aa}
+.in{min-height:44px;padding:0 12px;border:1px solid #4d5766;background:#29303a;color:#d7dbe0;font:inherit}
+.pri{min-height:48px;border:0;background:#7fb4ff;color:#0f1215;font-weight:700}
+.sec{min-height:44px;padding:0 12px;border:1px solid #4d5766;background:#29303a;color:#d7dbe0}
+</style>
+</helmet>
+<div style="min-height: 900px; box-sizing: border-box; padding: 56px 40px; display: flex; flex-direction: column; gap: 32px; background: #0f1215; color: #d7dbe0; font-family: 'JetBrains Mono', ui-monospace, monospace; font-size: 13px; line-height: 1.5">
+
+<div style="display: flex; flex-wrap: wrap; justify-content: space-between; gap: 12px">
+<h1 style="margin: 0; font-size: 20px; font-weight: 700"><span style="color: #7fb4ff">❯</span> angelia</h1>
+<span style="color: #98a0aa">coordinator [YOUR HOST]:8470 · protocol v1</span>
+</div>
+
+<div style="display: flex; flex-wrap: wrap; gap: 24px; align-items: flex-start; justify-content: center">
+
+<form class="panel">
+<div><div style="color: #98a0aa">/setup · first run</div><h2 style="margin: 0; font-size: 16px">Create the owner</h2></div>
+<label class="lab">Bootstrap token<input class="in" placeholder="agb_…"></label>
+<div style="color: #98a0aa">Printed once in the coordinator log. Valid for one hour.</div>
+<label class="lab">Username<input class="in" value="owner"></label>
+<label class="lab">Display name<input class="in" placeholder="[YOUR NAME]"></label>
+<label class="lab">Password<input class="in" type="password"></label>
+<div style="color: #98a0aa">At least 15 characters.</div>
+<button type="button" class="pri">Create owner</button>
+</form>
+
+<form class="panel">
+<div><div style="color: #98a0aa">/login</div><h2 style="margin: 0; font-size: 16px">Log in</h2></div>
+<div role="status" style="padding: 10px 12px; border: 1px solid #e5b567; color: #e5b567">Your session ended. Log in again to continue.</div>
+<label class="lab">Username<input class="in" value="owner"></label>
+<label class="lab">Password<input class="in" type="password"></label>
+<a class="pri" href="Main.dc.html" style="display: flex; align-items: center; justify-content: center; text-decoration: none">Log in</a>
+<div style="display: flex; align-items: center; gap: 10px; color: #98a0aa"><span style="flex: 1; height: 1px; background: #2a3038"></span>or<span style="flex: 1; height: 1px; background: #2a3038"></span></div>
+<button type="button" class="sec">Log in with a passkey</button>
+<div style="color: #98a0aa">Shown when the coordinator sets webauthn.rpId. The desktop app logs in with the password only.</div>
+<div role="alert" style="padding: 10px 12px; border: 1px solid #f0787a; color: #f0787a">rate_limited · retry in 12 s</div>
+</form>
+
+<section class="panel">
+<div><div style="color: #98a0aa">/ · shell home</div><h2 style="margin: 0; font-size: 16px">Passkeys</h2></div>
+<div style="display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 10px 12px; border: 1px solid #4d5766; background: #29303a">
+<div style="flex: 1; min-width: 150px"><div>added 2026-12-23</div><div style="color: #98a0aa">last used today 09:14</div></div>
+<button type="button" class="sec" style="color: #f0787a">Remove</button>
+</div>
+<div style="display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 10px 12px; border: 1px solid #4d5766; background: #29303a">
+<div style="flex: 1; min-width: 150px"><div>added 2026-12-24</div><div style="color: #98a0aa">never used</div></div>
+<button type="button" class="sec" style="color: #f0787a">Remove</button>
+</div>
+<div style="display: flex; flex-direction: column; gap: 10px; padding: 12px; border: 1px solid #7fb4ff">
+<label class="lab" style="color: #d7dbe0">Password, to add a passkey<input class="in" type="password"></label>
+<button type="button" class="sec" style="border-color: #7fb4ff">Add a passkey</button>
+</div>
+<div style="color: #98a0aa">Adding and removing both ask for the password. A removed passkey stays on the authenticator and is refused at login.</div>
+</section>
+
+</div>
+
+<div style="margin-top: auto; display: flex; flex-wrap: wrap; gap: 24px; justify-content: center; color: #98a0aa">
+<span><span style="color: #f0787a">✗</span> Unsupported protocol: found 2, supported 1</span>
+<span><span style="color: #f0787a">✗</span> Upgrade refused: 403 from another origin</span>
+<span><span style="color: #e5b567">◐</span> Reconnecting in 4 s · Alt+R retry now</span>
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":900}}'>
+class Component extends DCLogic {
+renderVals() { return {}; }
+}
+</script>
+</body>
+</html>

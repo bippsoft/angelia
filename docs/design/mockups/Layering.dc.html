@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Angelia layering tokens</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;700&display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#0f1215}
+a{color:#7fb4ff}a:hover{color:#a9ccff}
+.lay{display:flex;flex-direction:column;gap:12px;padding:16px}
+.cap{display:flex;flex-wrap:wrap;justify-content:space-between;gap:8px}
+.tk{display:grid;grid-template-columns:150px 150px minmax(0,1fr);gap:4px 16px;padding:6px 0;border-bottom:1px solid #2a3038}
+</style>
+</helmet>
+<div style="min-height: 760px; box-sizing: border-box; padding: 28px; display: flex; flex-direction: column; gap: 24px; background: #0f1215; color: #d7dbe0; font-family: 'JetBrains Mono', ui-monospace, monospace; font-size: 13px; line-height: 1.5">
+
+<header class="cap">
+<h1 style="margin: 0; font-size: 16px; font-weight: 700">Layering: how surfaces stack</h1>
+<span style="color: #98a0aa">after IBM Carbon's layering model · a nested element takes the next layer up from its container</span>
+</header>
+
+<div style="display: flex; flex-wrap: wrap; gap: 28px; align-items: flex-start">
+
+<section style="flex: 1 1 420px; min-width: 0">
+<div style="font-weight: 700; margin-bottom: 8px">angelia-dark · each layer one step lighter</div>
+<div class="lay" style="background: #0f1215; border: 1px solid #2a3038">
+<div class="cap"><span>background</span><span style="color: #98a0aa">#0f1215 · border_00 #2a3038</span></div>
+<div class="lay" style="background: #1b2026; border: 1px solid #3a424d">
+<div class="cap"><span>layer_01 · cards, panels, toolbars</span><span style="color: #98a0aa">#1b2026 · border_01 #3a424d</span></div>
+<div class="lay" style="background: #29303a; border: 1px solid #4d5766">
+<div class="cap"><span>layer_02 · fields, buttons, quoted blocks in a card</span><span style="color: #98a0aa">#29303a · border_02 #4d5766</span></div>
+<div class="lay" style="background: #394250; border: 1px solid #66717f">
+<div class="cap"><span>layer_03 · chips and keys inside a field</span><span>#394250 · border_03 #66717f</span></div>
+</div>
+</div>
+</div>
+</div>
+<div style="margin-top: 8px; color: #98a0aa">Muted text passes 4.5:1 down to layer_02. On layer_03 use foreground only.</div>
+</section>
+
+<section style="flex: 1 1 420px; min-width: 0">
+<div style="font-weight: 700; margin-bottom: 8px">angelia-light · layers alternate</div>
+<div class="lay" style="background: #f3f5f7; border: 1px solid #c5ccd4; color: #1b1f24">
+<div class="cap"><span>background</span><span style="color: #57606a">#f3f5f7 · border_00 #c5ccd4</span></div>
+<div class="lay" style="background: #ffffff; border: 1px solid #c5ccd4">
+<div class="cap"><span>layer_01</span><span style="color: #57606a">#ffffff</span></div>
+<div class="lay" style="background: #f3f5f7; border: 1px solid #aeb7c1">
+<div class="cap"><span>layer_02</span><span style="color: #57606a">#f3f5f7 · border_02 #aeb7c1</span></div>
+<div class="lay" style="background: #ffffff; border: 1px solid #aeb7c1">
+<div class="cap"><span>layer_03</span><span style="color: #57606a">#ffffff</span></div>
+</div>
+</div>
+</div>
+</div>
+<div style="margin-top: 8px; color: #98a0aa">Light layers cannot keep getting lighter, so they swap between two values and lean on the border.</div>
+</section>
+</div>
+
+<section>
+<div style="font-weight: 700; margin-bottom: 4px">Proposed change to the theme token set (ADR 0048)</div>
+<div class="tk" style="color: #98a0aa"><span>today</span><span>proposed</span><span>rule</span></div>
+<div class="tk"><span>background</span><span>background</span><span>The page. Regions divide it with border_00, not with a fill.</span></div>
+<div class="tk"><span>surface</span><span>layer_01</span><span>Anything placed on background: card, panel, toolbar, status line, field on the page.</span></div>
+<div class="tk"><span style="color: #98a0aa">none</span><span>layer_02</span><span>Anything placed on layer_01: input, button, quoted block, nested card.</span></div>
+<div class="tk"><span style="color: #98a0aa">none</span><span>layer_03</span><span>Anything placed on layer_02. Deepest level; flatten the design before going further.</span></div>
+<div class="tk"><span>border</span><span>border_00 to border_03</span><span>An element's border comes from its own layer, so the edge always reads against the container.</span></div>
+<div class="tk" style="border-bottom: 0"><span>selection</span><span>selection</span><span>Unchanged. Selected and tinted states (warning dock, diff rows) replace the layer fill at any level.</span></div>
+</section>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":760}}'>
+class Component extends DCLogic {
+renderVals() { return {}; }
+}
+</script>
+</body>
+</html>

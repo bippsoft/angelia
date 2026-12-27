@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Main style checkbox</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;700&display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+</style>
+</helmet>
+<button type="button" role="checkbox" aria-checked="{{on}}" onClick="{{toggle}}" style="display: inline-flex; align-items: center; gap: 8px; min-height: 32px; padding: 0 4px; border: 0; background: var(--bg, #0f1215); cursor: pointer; font-family: var(--font, 'IBM Plex Sans', system-ui, sans-serif); font-size: 13px; color: {{ink}}">
+<span style="display: inline-flex; align-items: center; justify-content: center; flex: none; width: 14px; height: 14px; box-sizing: border-box; border: 1px solid {{edge}}; background: {{fill}}">
+<svg viewBox="0 0 24 24" aria-hidden="true" style="width: 12px; height: 12px; fill: none; stroke: var(--onac, #0f1215); stroke-width: 3; stroke-linecap: square; opacity: {{tick}}"><path d="M5 12l5 5 9-10"/></svg>
+</span>
+<span>{{label}}</span>
+</button>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"label":{"editor":"text","default":"viewed"},"checked":{"editor":"boolean","default":false},"tone":{"editor":"enum","options":["normal","warn"],"default":"normal"},"onChange":{"editor":null},"$preview":{"width":200,"height":60}}'>
+class Component extends DCLogic {
+constructor(p) { super(p); this.state = { on: !!(p && p.checked) }; }
+renderVals() {
+const controlled = typeof this.props.onChange === 'function';
+const on = controlled ? !!this.props.checked : this.state.on;
+const warn = this.props.tone === 'warn';
+return {
+label: this.props.label ?? 'viewed',
+on: on,
+ink: warn ? 'var(--wa, #e5b567)' : (on ? 'var(--mu, #98a0aa)' : 'var(--fg, #d7dbe0)'),
+fill: on ? 'var(--ac, #7fb4ff)' : 'var(--l2, #29303a)',
+edge: on ? 'var(--ac, #7fb4ff)' : 'var(--mu, #98a0aa)',
+tick: on ? 1 : 0,
+toggle: () => { if (controlled) this.props.onChange(!on); else this.setState({ on: !on }); }
+};
+}
+}
+</script>
+</body>
+</html>

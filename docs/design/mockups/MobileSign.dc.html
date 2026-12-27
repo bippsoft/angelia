@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Angelia mobile signing with a YubiKey</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;700&display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#0f1215}
+a{color:#7fb4ff}a:hover{color:#a9ccff}
+button{font:inherit;cursor:pointer}
+.kv{display:grid;grid-template-columns:76px minmax(0,1fr);gap:2px 10px}
+.k{color:#98a0aa}
+.v{word-break:break-all}
+</style>
+</helmet>
+<div style="width: 390px; height: 844px; box-sizing: border-box; display: flex; flex-direction: column; gap: 12px; padding: 14px; overflow: hidden; background: #0f1215; color: #d7dbe0; font-family: 'JetBrains Mono', ui-monospace, monospace; font-size: 12px; line-height: 1.5">
+
+<header>
+<a href="MobileReview.dc.html" style="display: inline-flex; align-items: center; min-height: 28px; text-decoration: none">‹ review</a>
+<h1 style="margin: 2px 0 0; font-size: 15px; font-weight: 700">Sign and land</h1>
+<div style="color: #98a0aa">Parsed from the raw payload on this phone</div>
+</header>
+
+<section style="padding: 10px 12px; border: 1px solid #3a424d; background: #1b2026">
+<div class="kv">
+<span class="k">repo</span><span class="v">bippsoft/angelia</span>
+<span class="k">target</span><span class="v">refs/heads/main</span>
+<span class="k">parent</span><span class="v">1721d18c4e0b… <span style="color: #7ec98f">= tip</span></span>
+<span class="k">tree</span><span class="v">9be4a07d2c1f…</span>
+<span class="k">author</span><span class="v">Codex via Angelia</span>
+<span class="k">committer</span><span class="v">[YOUR NAME]</span>
+</div>
+<div style="margin-top: 8px; padding: 8px 10px; background: #29303a; border: 1px solid #4d5766">web: session sidebar unread marks</div>
+<div style="display: flex; justify-content: space-between; margin-top: 8px"><a href="MobileReview.dc.html">Full diff · 3 files</a><span><span style="color: #7ec98f">+27</span> <span style="color: #f0787a">−6</span></span></div>
+</section>
+
+<section>
+<div style="font-weight: 700; margin-bottom: 6px">YubiKey</div>
+<div style="display: flex; gap: 8px">
+<button style="flex: 1; min-height: 44px; border: 1px solid #7fb4ff; background: #1d2a3a; color: #d7dbe0">NFC</button>
+<button style="flex: 1; min-height: 44px; border: 1px solid #3a424d; background: #1b2026; color: #d7dbe0">USB-C</button>
+</div>
+</section>
+
+<section>
+<label for="pin" style="display: block; font-weight: 700; margin-bottom: 6px">OpenPGP PIN</label>
+<input id="pin" type="password" inputmode="numeric" style="width: 100%; box-sizing: border-box; min-height: 48px; padding: 0 12px; border: 1px solid #3a424d; background: #1b2026; color: #d7dbe0; font: inherit">
+<div style="margin-top: 4px; color: #98a0aa">Entered first, so the short NFC session is spent on signing.</div>
+</section>
+
+<section style="flex: 1; min-height: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; border: 1px dashed #e5b567; color: #e5b567; text-align: center; padding: 12px">
+<svg width="64" height="64" viewBox="0 0 64 64" fill="none" stroke="#e5b567" stroke-width="2" aria-hidden="true"><rect x="22" y="8" width="20" height="48" rx="3"/><circle cx="32" cy="40" r="6"/><path d="M12 22c-4 6-4 14 0 20M52 22c4 6 4 14 0 20"/></svg>
+<div style="font-weight: 700">Hold the key to the top of the phone</div>
+<div style="color: #98a0aa">412 bytes · nonce b3f1…9a2c · expires in 4:32</div>
+</section>
+
+<button style="min-height: 52px; border: 0; background: #7fb4ff; color: #0f1215; font-weight: 700; font-size: 14px">Sign with YubiKey</button>
+<div style="color: #98a0aa; text-align: center">Then: verify · push angelia/c41e · checks · fast-forward main</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":390,"height":844}}'>
+class Component extends DCLogic {
+renderVals() { return {}; }
+}
+</script>
+</body>
+</html>

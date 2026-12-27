@@ -1,0 +1,253 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Angelia main: sign and land</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;700&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;700&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Fira+Code:wght@400;500;700&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Source+Code+Pro:wght@400;500;700&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible+Mono:wght@400;500;700&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Geist+Mono:wght@400;500;700&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;700&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;700&display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#0f1215}
+.app{--bg:#0f1215;--l1:#1b2026;--l2:#29303a;--l3:#394250;--b0:#2a3038;--b1:#3a424d;--b2:#4d5766;--fg:#d7dbe0;--mu:#98a0aa;--ac:#7fb4ff;--onac:#0f1215;--at:#7fb4ff;--sel:#1d2a3a;--ok:#7ec98f;--wa:#e5b567;--er:#f0787a;--add:#1b3525;--rem:#3a1f23;--th:#b79cf0;--wabg:#1c1a14}
+.app[data-palette="oxocarbon-dark"]{--bg:#161616;--l1:#262626;--l2:#393939;--l3:#525252;--b0:#393939;--b1:#525252;--b2:#6f6f6f;--fg:#f2f4f8;--mu:#a2a9b0;--ac:#78a9ff;--onac:#161616;--at:#78a9ff;--sel:#22304a;--ok:#42be65;--wa:#f1c21b;--er:#f381b2;--add:#1c3324;--rem:#3d1c2c;--th:#be95ff;--wabg:#2b2611}
+.app[data-palette="oxocarbon-light"]{--bg:#f2f4f8;--l1:#ffffff;--l2:#f2f4f8;--l3:#ffffff;--b0:#dde1e6;--b1:#bec6cf;--b2:#a1acba;--fg:#161616;--mu:#525f70;--ac:#0f62fe;--onac:#ffffff;--at:#0d56e0;--sel:#d0e2ff;--ok:#266e3b;--wa:#a34700;--er:#a73a69;--add:#defbe6;--rem:#ffd7e4;--th:#6e5694;--wabg:#fff2e0}
+.app[data-palette="nord"]{--bg:#2e3440;--l1:#3b4252;--l2:#434c5e;--l3:#4c566a;--b0:#3b4252;--b1:#4c566a;--b2:#616e88;--fg:#eceff4;--mu:#b8c0ce;--ac:#88c0d0;--onac:#2e3440;--at:#a1cdda;--sel:#44516b;--ok:#b6cca4;--wa:#ebcb8b;--er:#e3bbbf;--add:#394a40;--rem:#4b3a44;--th:#d6c1d2;--wabg:#474334}
+.app[data-palette="catppuccin-mocha"]{--bg:#11111b;--l1:#1e1e2e;--l2:#313244;--l3:#45475a;--b0:#313244;--b1:#45475a;--b2:#585b70;--fg:#cdd6f4;--mu:#a6adc8;--ac:#89b4fa;--onac:#11111b;--at:#89b4fa;--sel:#2a3150;--ok:#a6e3a1;--wa:#f9e2af;--er:#f38ba8;--add:#233a33;--rem:#432a3a;--th:#cba6f7;--wabg:#33301f}
+.app[data-palette="gruvbox-dark"]{--bg:#1d2021;--l1:#282828;--l2:#3c3836;--l3:#504945;--b0:#3c3836;--b1:#504945;--b2:#665c54;--fg:#ebdbb2;--mu:#b0a28f;--ac:#83a598;--onac:#1d2021;--at:#8eada1;--sel:#2f3c3a;--ok:#b8bb26;--wa:#fabd2f;--er:#fc8071;--add:#32361a;--rem:#462726;--th:#d791a4;--wabg:#3a3118}
+.app[data-palette="tokyo-night"]{--bg:#16161e;--l1:#1f2335;--l2:#292e42;--l3:#414868;--b0:#292e42;--b1:#3b4261;--b2:#545c7e;--fg:#c0caf5;--mu:#9aa5ce;--ac:#7aa2f7;--onac:#16161e;--at:#7aa2f7;--sel:#283457;--ok:#9ece6a;--wa:#e0af68;--er:#f7768e;--add:#20303b;--rem:#37222c;--th:#bb9af7;--wabg:#2e2a22}
+.app[data-palette="clay-dark"]{--bg:#141413;--l1:#1f1e1d;--l2:#30302e;--l3:#4d4c48;--b0:#30302e;--b1:#3d3d3a;--b2:#5e5d59;--fg:#faf9f5;--mu:#b0aea5;--ac:#d97757;--onac:#141413;--at:#dc8366;--sel:#3a2c25;--ok:#90a17a;--wa:#c9a82d;--er:#df7d73;--add:#222e22;--rem:#3a221d;--th:#cbcadb;--wabg:#2a2416}
+.app[data-palette="clay-light"]{--bg:#faf9f5;--l1:#ffffff;--l2:#f0eee6;--l3:#ffffff;--b0:#dedcd1;--b1:#d1cfc5;--b2:#b0aea5;--fg:#141413;--mu:#5e5d59;--ac:#d97757;--onac:#141413;--at:#8b4c38;--sel:#e3dacc;--ok:#416932;--wa:#6f5c19;--er:#a33a2a;--add:#dde8df;--rem:#ebcece;--th:#6b4d9e;--wabg:#f5ecd2}
+.app[data-palette="github-dark"]{--bg:#0d1117;--l1:#161b22;--l2:#21262d;--l3:#30363d;--b0:#21262d;--b1:#30363d;--b2:#484f58;--fg:#e6edf3;--mu:#8b949e;--ac:#58a6ff;--onac:#0d1117;--at:#58a6ff;--sel:#1c2b41;--ok:#3fb950;--wa:#d29922;--er:#f96159;--add:#12261e;--rem:#25171c;--th:#bc8cff;--wabg:#272115}
+.app[data-palette="github-light"]{--bg:#ffffff;--l1:#f6f8fa;--l2:#ffffff;--l3:#f6f8fa;--b0:#d0d7de;--b1:#d0d7de;--b2:#afb8c1;--fg:#1f2328;--mu:#656d76;--ac:#0969da;--onac:#ffffff;--at:#0966d3;--sel:#ddf4ff;--ok:#197b35;--wa:#916100;--er:#cf222e;--add:#dafbe1;--rem:#ffebe9;--th:#7e4ed8;--wabg:#fff8c5}
+.app[data-palette="angelia-light"]{--bg:#f3f5f7;--l1:#ffffff;--l2:#f3f5f7;--l3:#ffffff;--b0:#c5ccd4;--b1:#c5ccd4;--b2:#aeb7c1;--fg:#1b1f24;--mu:#57606a;--ac:#1f5fbf;--onac:#ffffff;--at:#1f5fbf;--sel:#d7e6fb;--ok:#187432;--wa:#8a5300;--er:#b3261e;--add:#d8f5df;--rem:#ffe1e1;--th:#6b46c1;--wabg:#fff4d6}
+a{color:var(--at)}a:hover{color:var(--fg)}
+button{font:inherit;cursor:pointer}
+.app{background:var(--bg);color:var(--fg);font-family:var(--font,'JetBrains Mono',ui-monospace,monospace);font-size:13px;line-height:1.5}
+.app{--font:'IBM Plex Sans',system-ui,sans-serif;--code:'Geist Mono',ui-monospace,monospace}
+.app .d,.app .code,.app .l,.app textarea,.app input{font-family:var(--code,inherit)}
+.app[data-font="plex-sans"]{--font:'IBM Plex Sans',system-ui,sans-serif;--code:'IBM Plex Mono',ui-monospace,monospace}
+.app[data-font="inter"]{--font:Inter,system-ui,sans-serif;--code:'JetBrains Mono',ui-monospace,monospace}
+.app[data-font="geist-mono"]{--font:'Geist Mono',ui-monospace,monospace;--code:'Geist Mono',ui-monospace,monospace}
+.app[data-font="jetbrains"]{--font:'JetBrains Mono',ui-monospace,monospace;--code:'JetBrains Mono',ui-monospace,monospace}
+.app[data-font="plex-mono"]{--font:'IBM Plex Mono',ui-monospace,monospace;--code:'IBM Plex Mono',ui-monospace,monospace}
+.app[data-font="fira-code"]{--font:'Fira Code',ui-monospace,monospace;--code:'Fira Code',ui-monospace,monospace}
+.app[data-font="source-code"]{--font:'Source Code Pro',ui-monospace,monospace;--code:'Source Code Pro',ui-monospace,monospace}
+.app[data-font="atkinson-mono"]{--font:'Atkinson Hyperlegible Mono',ui-monospace,monospace;--code:'Atkinson Hyperlegible Mono',ui-monospace,monospace}
+.i{width:15px;height:15px;flex:none;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.row{display:flex;align-items:center;gap:8px}
+.mu{color:var(--mu)}.ac{color:var(--at)}.ok{color:var(--ok)}.wa{color:var(--wa)}.er{color:var(--er)}
+.btn{display:inline-flex;align-items:center;gap:6px;min-height:36px;padding:0 12px;border:1px solid var(--b2);background:var(--l2);color:var(--fg);text-decoration:none}
+.pri{background:var(--ac);border-color:var(--ac);color:var(--onac);font-weight:700}
+.card{border:1px solid var(--b1);background:var(--l1)}
+.s{display:flex;align-items:center;gap:10px;min-height:40px;padding:4px 14px;text-decoration:none;color:var(--fg);border-left:2px solid transparent}
+.tab{display:inline-flex;align-items:center;gap:5px;min-height:32px;padding:0 8px;text-decoration:none;color:var(--mu)}
+.tc{display:flex;align-items:center;gap:8px;min-height:32px;padding:0 10px}
+.d{padding:0 10px;white-space:pre-wrap;word-break:break-word}
+.seg{display:inline-flex;align-items:center;gap:6px;padding:5px 12px;border-right:1px solid var(--b0)}
+.mi{display:flex;align-items:center;justify-content:space-between;gap:16px;min-height:40px;padding:0 10px;border:0;background:none;color:var(--fg);text-align:left;white-space:nowrap}
+.f{display:flex;align-items:center;gap:8px;min-height:36px;padding:0 10px;border-left:2px solid transparent}
+.l{display:grid;grid-template-columns:24px 40px 40px minmax(0,1fr);white-space:pre-wrap;word-break:break-word}
+.n{color:var(--mu);text-align:right;padding-right:10px}
+.m{display:inline-flex;align-items:center;justify-content:center;width:16px;height:16px;background:var(--wa);color:var(--bg);font-size:11px;font-weight:700}
+.kv{display:grid;grid-template-columns:110px minmax(0,1fr);gap:4px 14px}
+.tool{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;padding:8px 16px;border-bottom:1px solid var(--b0);background:var(--l1)}
+.sg{display:inline-flex;border:1px solid var(--b1)}.sg a{display:inline-flex;align-items:center;min-height:32px;padding:0 10px;text-decoration:none;color:var(--mu)}.sg a.on{background:var(--ac);color:var(--onac)}
+.rs{display:flex;flex-direction:column;gap:6px;padding:12px 14px;border-bottom:1px solid var(--b0)}
+.lane{flex:1 1 150px;min-width:0;display:flex;flex-direction:column;gap:8px;padding:12px;border-right:1px solid var(--b0)}
+.sub{padding:6px 8px;border:1px solid var(--b2);background:var(--l2)}
+.ib{display:inline-flex;align-items:center;justify-content:center;min-width:36px;min-height:36px;border:0;background:none;color:var(--mu)}.ib:hover{color:var(--fg)}
+.it{display:flex;gap:10px;padding:8px 14px;border-bottom:1px solid var(--b0);text-decoration:none;color:var(--fg)}
+</style>
+</helmet>
+<div class="app" data-palette="{{palette}}" data-font="{{font}}" style="min-height: 900px; display: flex; flex-wrap: wrap">
+<svg width="0" height="0" style="position: absolute" aria-hidden="true">
+<symbol id="i-check" viewBox="0 0 24 24"><path d="M5 12l5 5 9-10"/></symbol>
+<symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></symbol>
+<symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+<symbol id="i-chev" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></symbol>
+<symbol id="i-down" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></symbol>
+<symbol id="i-up" viewBox="0 0 24 24"><path d="M12 19V5M6 11l6-6 6 6"/></symbol>
+<symbol id="i-alert" viewBox="0 0 24 24"><path d="M12 4l9 16H3zM12 10v4M12 17v.5"/></symbol>
+<symbol id="i-dot" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/></symbol>
+<symbol id="i-run" viewBox="0 0 24 24"><path d="M12 4a8 8 0 1 0 8 8"/><path d="M12 8v4l3 2"/></symbol>
+<symbol id="i-branch" viewBox="0 0 24 24"><circle cx="6" cy="6" r="2"/><circle cx="6" cy="18" r="2"/><circle cx="18" cy="8" r="2"/><path d="M6 8v8M18 10a6 6 0 0 1-6 6H8"/></symbol>
+<symbol id="i-file" viewBox="0 0 24 24"><path d="M7 3h7l4 4v14H7zM14 3v4h4"/></symbol>
+<symbol id="i-chat" viewBox="0 0 24 24"><path d="M4 5h16v11H9l-5 4z"/></symbol>
+<symbol id="i-board" viewBox="0 0 24 24"><path d="M4 4h16v16H4zM9.5 4v16M14.5 4v16"/></symbol>
+<symbol id="i-repo" viewBox="0 0 24 24"><path d="M6 4h12v16H6zM6 16h12M10 8h4"/></symbol>
+<symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 3l7 3v6c0 4-3 7-7 9-4-2-7-5-7-9V6z"/></symbol>
+<symbol id="i-list" viewBox="0 0 24 24"><path d="M9 6h11M9 12h11M9 18h11M4 6h.5M4 12h.5M4 18h.5"/></symbol>
+<symbol id="i-env" viewBox="0 0 24 24"><path d="M12 3v18M4.2 7.5l15.6 9M19.8 7.5l-15.6 9"/></symbol>
+<symbol id="i-pencil" viewBox="0 0 24 24"><path d="M4 20l1-4L16 5l3 3L8 19z"/></symbol>
+<symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8v.5"/></symbol>
+<symbol id="i-keys" viewBox="0 0 24 24"><rect x="3" y="6" width="18" height="12" rx="2"/><path d="M7 10h.5M11 10h.5M15 10h.5M8 14h8"/></symbol>
+<symbol id="i-eye" viewBox="0 0 24 24"><path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></symbol>
+<symbol id="i-lock" viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="9" rx="1"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></symbol>
+<symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6"/><path d="M20 20l-4.5-4.5"/></symbol>
+<symbol id="i-todo" viewBox="0 0 24 24"><path d="M4 7l2 2 3-4M4 16l2 2 3-4M13 7h7M13 17h7"/></symbol>
+<symbol id="i-send" viewBox="0 0 24 24"><path d="M4 12l16-8-6 16-3-7z"/></symbol>
+<symbol id="i-term" viewBox="0 0 24 24"><path d="M4 5h16v14H4zM8 10l3 2-3 2M13 15h3"/></symbol>
+<symbol id="i-globe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18"/></symbol>
+<symbol id="i-reload" viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-3-6.2M20 4v5h-5"/></symbol>
+<symbol id="i-clip" viewBox="0 0 24 24"><path d="M20.5 11.5l-8.6 8.6a5 5 0 0 1-7-7l8.6-8.6a3.4 3.4 0 0 1 4.8 4.8l-8.5 8.5a1.8 1.8 0 0 1-2.6-2.6l7.8-7.7"/></symbol>
+<symbol id="i-mic" viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></symbol>
+<symbol id="i-think" viewBox="0 0 24 24"><path d="M9 18h6M10 21h4M8.5 14.5a6 6 0 1 1 7 0c-.4.4-.5.9-.5 1.5H9c0-.6-.1-1.1-.5-1.5z"/></symbol>
+<symbol id="i-bot" viewBox="0 0 24 24"><rect x="4" y="8" width="16" height="12" rx="2"/><path d="M12 8V4M9 13v2M15 13v2M2 14h2M20 14h2"/></symbol>
+<symbol id="i-sliders" viewBox="0 0 24 24"><path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h10M18 18h2"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="16" cy="18" r="2"/></symbol>
+<symbol id="i-at" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M16 8v5a3 3 0 0 0 6 0v-1a10 10 0 1 0-4 8"/></symbol>
+</svg>
+
+<nav aria-label="Sessions" style="flex: 1 1 250px; max-width: 280px; min-width: 0; display: flex; flex-direction: column; border-right: 1px solid var(--b0)">
+<div class="row" style="justify-content: space-between; padding: 10px 14px; border-bottom: 1px solid var(--b0)">
+<span class="row" style="font-weight: 700">Sessions<span class="wa" style="padding: 0 6px; border: 1px solid var(--wa)">2</span></span>
+<button class="btn" aria-label="New task" style="padding: 0 10px"><svg class="i" aria-hidden="true"><use href="#i-plus"></use></svg></button>
+</div>
+<a class="s" href="Main.dc.html"><svg class="i wa" aria-hidden="true"><use href="#i-alert"></use></svg><span style="flex: 1; min-width: 0"><span style="display: block; font-weight: 700">Sidebar unread marks</span><sc-if value="{{details}}" hint-placeholder-val="{{false}}"><span class="mu" style="display: block">angelia · #59 · claude-code · env ready</span></sc-if></span></a>
+<a class="s" href="Review.dc.html" style="background: var(--sel); border-left-color: var(--ac)"><svg class="i wa" aria-hidden="true"><use href="#i-eye"></use></svg><span style="flex: 1; min-width: 0"><span style="display: block; font-weight: 700">Review view</span><sc-if value="{{details}}" hint-placeholder-val="{{false}}"><span class="mu" style="display: block">angelia · #60 · codex · ready for review</span></sc-if></span><span aria-label="Unread" style="width: 8px; height: 8px; background: var(--ac)"></span></a>
+<a class="s" href="Main.dc.html"><svg class="i ac" aria-hidden="true"><use href="#i-run"></use></svg><span style="flex: 1; min-width: 0"><span style="display: block">Inline diffs in edit cards</span><sc-if value="{{details}}" hint-placeholder-val="{{false}}"><span class="mu" style="display: block">angelia · #57 · claude-code · running</span></sc-if></span><span aria-label="Unread" style="width: 8px; height: 8px; background: var(--ac)"></span></a>
+<a class="s" href="Main.dc.html"><svg class="i mu" aria-hidden="true"><use href="#i-dot"></use></svg><span style="flex: 1; min-width: 0"><span style="display: block">Docs site search</span><sc-if value="{{details}}" hint-placeholder-val="{{false}}"><span class="mu" style="display: block">docs-site · codex · building devShell</span></sc-if></span></a>
+<a class="s" href="Sign.dc.html"><svg class="i ac" aria-hidden="true"><use href="#i-up"></use></svg><span style="flex: 1; min-width: 0"><span style="display: block">Session sidebar</span><sc-if value="{{details}}" hint-placeholder-val="{{false}}"><span class="mu" style="display: block">angelia · PR #78 · checks 3/4</span></sc-if></span></a>
+<a class="s mu" href="Main.dc.html"><svg class="i er" aria-hidden="true"><use href="#i-x"></use></svg><span style="flex: 1; min-width: 0">Cache warmup</span></a>
+<a class="s mu" href="Main.dc.html"><svg class="i ok" aria-hidden="true"><use href="#i-check"></use></svg><span style="flex: 1; min-width: 0">Task workspaces</span></a>
+<div class="mu" style="margin-top: auto; padding: 10px 14px; border-top: 1px solid var(--b0)">
+<div class="row"><span style="width: 8px; height: 8px; background: var(--ok)"></span>dev-01</div>
+<sc-if value="{{details}}" hint-placeholder-val="{{false}}"><div>connected · Alt+J/K move · Alt+A next waiting</div></sc-if>
+</div>
+</nav>
+
+<main id="chat" style="flex: 999 1 560px; min-width: 0; display: flex; flex-direction: column">
+<header class="row" style="flex-wrap: wrap; justify-content: space-between; box-sizing: border-box; min-height: 57px; padding: 6px 12px 6px 16px; border-bottom: 1px solid var(--b0)">
+<h1 class="row" style="margin: 0; font-size: 14px; font-weight: 700">Review view<span class="wa" style="font-weight: 400">ready for review</span></h1>
+<div class="row" style="gap: 2px">
+<a class="tab" href="Main.dc.html"><svg class="i" aria-hidden="true"><use href="#i-chat"></use></svg>Chat</a>
+<a class="tab" href="Review.dc.html" aria-current="page" style="background: var(--sel); color: var(--fg)"><svg class="i" aria-hidden="true"><use href="#i-eye"></use></svg>Review</a>
+<a class="tab" href="Terminal.dc.html"><svg class="i" aria-hidden="true"><use href="#i-term"></use></svg>Terminal</a>
+<a class="tab" href="Preview.dc.html"><svg class="i" aria-hidden="true"><use href="#i-globe"></use></svg>Preview</a>
+<a class="tab" href="Repo.dc.html"><svg class="i" aria-hidden="true"><use href="#i-repo"></use></svg>Repo</a>
+<a class="tab" href="Agents.dc.html"><svg class="i" aria-hidden="true"><use href="#i-bot"></use></svg>Agents</a>
+<a class="tab" href="Settings.dc.html"><svg class="i" aria-hidden="true"><use href="#i-sliders"></use></svg>Settings</a>
+</div>
+</header>
+
+<div class="tool"><div class="row"><a href="Review.dc.html" aria-label="Back to review" class="row" style="min-width: 28px; min-height: 32px; transform: rotate(180deg)"><svg class="i" aria-hidden="true"><use href="#i-chev"></use></svg></a><span style="font-weight: 700">Sign and land on main</span></div><span class="mu">Every field is parsed from the raw payload on this device</span></div>
+<div style="flex: 1; display: flex; flex-wrap: wrap">
+<div style="flex: 999 1 520px; min-width: 0; padding: 14px 16px; display: flex; flex-direction: column; gap: 12px">
+<div class="card" style="padding: 12px 14px">
+<div class="kv"><span class="mu">Repository</span><span>github.com/bippsoft/angelia</span><span class="mu">Target</span><span>main</span><span class="mu">Parent</span><span class="code" style="word-break: break-all">1721d18c4e0b <span class="ok" style="font-family: var(--font)">= current tip of main</span></span><span class="mu">Author</span><span>Codex via Angelia</span><span class="mu">Committer</span><span>[YOUR NAME] &lt;[YOUR EMAIL]&gt;</span></div>
+<div class="code" style="margin-top: 10px; padding: 8px 10px; border: 1px solid var(--b2); background: var(--l2); white-space: pre-wrap">web: session sidebar unread marks
+
+Keep the higher revision of each task in mergeTasks and mark a
+task unread when its revision passes the one last opened.</div>
+<sc-if value="{{details}}" hint-placeholder-val="{{false}}"><div class="kv mu" style="margin-top: 10px"><span>Tree</span><span class="code" style="word-break: break-all">9be4a07d2c1f8e6350ab94d7c20f1e63b85a4d19</span><span>Binding</span><span>nonce b3f1…9a2c · tenant default · a changed tip of main aborts the push</span></div></sc-if>
+</div>
+<div class="card">
+<div class="row" style="justify-content: space-between; padding: 8px 12px; border-bottom: 1px solid var(--b0)"><span style="font-weight: 700">Full diff · 4 files</span><span><span class="ok">+31</span> <span class="er">−7</span></span></div>
+<div style="padding: 6px 0">
+<div class="l mu"><span></span><span></span><span></span><span>packages/client/src/merge.ts</span></div>
+<div class="l" style="background: var(--rem)"><span></span><span class="n">15</span><span class="n"></span><span>−    if (!current) {</span></div>
+<div class="l" style="background: var(--add)"><span></span><span class="n"></span><span class="n">15</span><span>+    if (!current || task.revision &gt; current.revision) {</span></div>
+<div class="l" style="background: var(--add)"><span></span><span class="n"></span><span class="n">17</span><span>+      changed.push(task.id);</span></div>
+</div>
+<a href="Review.dc.html" class="row" style="padding: 8px 12px; border-top: 1px solid var(--b0); text-decoration: none"><svg class="i" aria-hidden="true"><use href="#i-chev"></use></svg>3 more files</a>
+</div>
+<a href="Sign.dc.html" class="row card" style="padding: 8px 12px; text-decoration: none; color: var(--fg)"><svg class="i" aria-hidden="true"><use href="#i-chev"></use></svg>Raw payload<span class="mu">412 bytes, the exact bytes that get signed</span></a>
+</div>
+</div>
+<footer class="row mu" style="flex-wrap: wrap; gap: 0; border-top: 1px solid var(--b0); background: var(--l1)">
+<span class="seg" style="background: var(--sel); color: var(--fg)">gpt-codex</span>
+<span class="seg"><svg class="i" aria-hidden="true"><use href="#i-branch"></use></svg>c41e</span>
+<a href="Env.dc.html" class="seg wa" style="text-decoration: none"><svg class="i" aria-hidden="true"><use href="#i-env"></use></svg>.envrc changed</a>
+<sc-if value="{{details}}" hint-placeholder-val="{{false}}"><span class="seg">Mod+K commands · Alt+I inspector · Alt+D details</span></sc-if>
+<span style="position: relative; margin-left: auto; display: inline-flex">
+<button onClick="{{toggleFonts}}" aria-haspopup="listbox" aria-expanded="{{fontOpen}}" class="seg" style="min-height: 32px; border: 0; border-left: 1px solid var(--b0); background: none; color: var(--fg)"><span style="font-weight: 700">Aa</span>{{fontName}}<svg class="i" aria-hidden="true"><use href="#i-down"></use></svg></button>
+<sc-if value="{{fontOpen}}" hint-placeholder-val="{{false}}">
+<div role="listbox" aria-label="Font" style="position: absolute; right: 0; bottom: 100%; z-index: 5; min-width: 340px; padding: 4px; display: flex; flex-direction: column; border: 1px solid var(--b2); background: var(--l2); box-shadow: 0 -8px 24px rgba(0,0,0,.35)">
+<sc-for list="{{fonts}}" as="f" hint-placeholder-count="8">
+<button role="option" aria-selected="{{f.on}}" onClick="{{f.pick}}" style="display: flex; align-items: center; gap: 10px; min-height: 40px; padding: 0 10px; border: 0; background: {{f.bg}}; color: var(--fg); text-align: left; font-size: 13px; font-family: {{f.stack}}"><span style="flex: 1">{{f.label}}</span><span class="mu">{{f.note}}</span></button>
+</sc-for>
+</div>
+</sc-if>
+</span>
+<button onClick="{{nextPalette}}" class="seg" style="min-height: 32px; border: 0; border-left: 1px solid var(--b0); background: none; color: var(--fg)"><span style="width: 10px; height: 10px; background: var(--ac)"></span>{{paletteName}}</button>
+</footer>
+</main>
+<sc-if value="{{rbOpen}}" hint-placeholder-val="{{true}}">
+<aside aria-label="Inspector" style="flex: 1 1 280px; max-width: 300px; min-width: 0; display: flex; flex-direction: column; border-left: 1px solid var(--b0)">
+<div class="row" style="justify-content: space-between; padding: 10px 14px; border-bottom: 1px solid var(--b0)">
+<span class="row" style="font-weight: 700">Inspector<span class="wa" aria-label="2 waiting on you" style="padding: 0 6px; border: 1px solid var(--wa)">2</span></span>
+<button class="btn" aria-label="Hide inspector" onClick="{{toggleRb}}" style="padding: 0 10px"><svg class="i" aria-hidden="true"><use href="#i-chev"></use></svg></button>
+</div>
+<section class="rs" style="gap: 10px">
+<div style="font-weight: 700">Signer</div>
+<dc-import name="M-Options" options="Local gpg,YubiKey over PC/SC" value="Local gpg" recommended="" hint-size="100%,64px"></dc-import>
+<sc-if value="{{details}}" hint-placeholder-val="{{false}}"><div class="mu">Key [YOUR KEY ID]. The YubiKey path arrives in M4.</div></sc-if>
+<button class="btn pri" style="min-height: 48px; justify-content: center"><svg class="i" aria-hidden="true"><use href="#i-lock"></use></svg>Sign 412 bytes</button>
+<div class="row" style="justify-content: space-between"><span class="mu">Request expires in 4:32</span><a href="SignStates.dc.html">All signer states</a></div>
+<div style="font-weight: 700; margin-top: 6px">Landing</div>
+<div class="row mu"><svg class="i ok" aria-hidden="true"><use href="#i-check"></use></svg>Commit built on main</div>
+<div class="row wa"><svg class="i" aria-hidden="true"><use href="#i-alert"></use></svg>Waiting for your signature</div>
+<div class="row mu"><svg class="i" aria-hidden="true"><use href="#i-dot"></use></svg>Verify signature</div>
+<div class="row mu"><svg class="i" aria-hidden="true"><use href="#i-dot"></use></svg>Push angelia/c41e, open pull request</div>
+<div class="row mu"><svg class="i" aria-hidden="true"><use href="#i-dot"></use></svg>Required checks</div>
+<div class="row mu"><svg class="i" aria-hidden="true"><use href="#i-dot"></use></svg>Fast-forward main</div>
+</section>
+<section class="rs" aria-label="Before landing">
+<div style="font-weight: 700">Before landing</div>
+<div class="row" style="min-height: 28px"><svg class="i ok" aria-hidden="true"><use href="#i-check"></use></svg>Tests reported passing</div>
+<div class="row" style="min-height: 28px"><svg class="i ok" aria-hidden="true"><use href="#i-check"></use></svg>flake.lock unchanged</div>
+<a href="Review.dc.html" class="row wa" style="min-height: 28px; text-decoration: none"><svg class="i" aria-hidden="true"><use href="#i-alert"></use></svg><span style="flex: 1">2 comments not sent</span><svg class="i mu" aria-hidden="true"><use href="#i-chev"></use></svg></a>
+<a href="Env.dc.html" class="row wa" style="min-height: 28px; text-decoration: none"><svg class="i" aria-hidden="true"><use href="#i-alert"></use></svg><span style="flex: 1">.envrc hash not approved</span><svg class="i mu" aria-hidden="true"><use href="#i-chev"></use></svg></a>
+</section>
+<section class="rs" aria-label="Plan">
+<div class="row" style="font-weight: 700"><svg class="i" aria-hidden="true"><use href="#i-todo"></use></svg><span style="flex: 1">Plan</span><span class="mu" style="font-weight: 400">6/6</span></div>
+<div style="height: 4px; background: var(--l2); margin-bottom: 4px"><div style="width: 100%; height: 4px; background: var(--ac)"></div></div>
+<div class="row mu"><svg class="i ok" aria-hidden="true"><use href="#i-check"></use></svg>All steps done</div>
+<button class="row mu" aria-expanded="false" style="min-height: 28px; padding: 0; border: 0; background: none"><svg class="i" aria-hidden="true"><use href="#i-down"></use></svg>Show all steps</button>
+</section>
+<div class="mu" style="margin-top: auto; padding: 10px 14px; border-top: 1px solid var(--b0)">
+<div class="row">Context 52% · $1.07</div>
+<sc-if value="{{details}}" hint-placeholder-val="{{false}}"><div>Alt+I show or hide · the top section follows the open view</div></sc-if>
+</div>
+</aside>
+</sc-if>
+<sc-if value="{{rbClosed}}" hint-placeholder-val="{{false}}">
+<aside aria-label="Inspector, hidden" style="flex: 0 0 56px; display: flex; flex-direction: column; align-items: center; gap: 10px; padding: 10px 0; border-left: 1px solid var(--b0)">
+<button class="btn" aria-label="Show inspector" onClick="{{toggleRb}}" style="padding: 0 10px"><span class="row" style="transform: rotate(180deg)"><svg class="i" aria-hidden="true"><use href="#i-chev"></use></svg></span></button>
+<span class="wa" aria-label="2 waiting on you" style="padding: 0 6px; border: 1px solid var(--wa)">2</span>
+</aside>
+</sc-if>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"showDetails":{"editor":"boolean","default":false},"palette":{"editor":"enum","options":["angelia-dark","oxocarbon-dark","oxocarbon-light","nord","catppuccin-mocha","gruvbox-dark","tokyo-night","clay-dark","clay-light","github-dark","github-light","angelia-light"],"default":"angelia-dark"},"font":{"editor":"enum","options":["plex-geist","plex-sans","inter","geist-mono","jetbrains","plex-mono","fira-code","source-code","atkinson-mono"],"default":"plex-geist"},"$preview":{"width":1440,"height":900}}'>
+class Component extends DCLogic {
+constructor(p) { super(p); this.state = { details: null, palette: null, font: null, fontOpen: false, allowOpen: false, rb: null, rec: false, modelOpen: false, thinkOpen: false, model: null, think: null }; }
+renderVals() {
+const ids = ['angelia-dark', 'oxocarbon-dark', 'oxocarbon-light', 'nord', 'catppuccin-mocha', 'gruvbox-dark', 'tokyo-night', 'clay-dark', 'clay-light', 'github-dark', 'github-light', 'angelia-light'];
+const names = ['Angelia Dark', 'Oxocarbon Dark', 'Oxocarbon Light', 'Nord', 'Catppuccin Mocha', 'Gruvbox Dark', 'Tokyo Night', 'Clay Dark', 'Clay Light', 'GitHub Dark', 'GitHub Light', 'Angelia Light'];
+const fontList = [["plex-geist", "IBM Plex Sans + Geist Mono", "default", "'IBM Plex Sans', system-ui, sans-serif"], ["plex-sans", "IBM Plex Sans + Plex Mono", "sans text, mono code", "'IBM Plex Sans', system-ui, sans-serif"], ["inter", "Inter + JetBrains Mono", "sans text, mono code", "Inter, system-ui, sans-serif"], ["geist-mono", "Geist Mono", "all mono", "'Geist Mono', ui-monospace, monospace"], ["jetbrains", "JetBrains Mono", "all mono", "'JetBrains Mono', ui-monospace, monospace"], ["plex-mono", "IBM Plex Mono", "all mono", "'IBM Plex Mono', ui-monospace, monospace"], ["fira-code", "Fira Code", "all mono", "'Fira Code', ui-monospace, monospace"], ["source-code", "Source Code Pro", "all mono", "'Source Code Pro', ui-monospace, monospace"], ["atkinson-mono", "Atkinson Hyperlegible Mono", "all mono, made for legibility", "'Atkinson Hyperlegible Mono', ui-monospace, monospace"]];
+const font = this.state.font ?? this.props.font ?? 'plex-geist';
+const fat = Math.max(0, fontList.findIndex((f) => f[0] === font));
+const details = this.state.details ?? this.props.showDetails ?? false;
+const palette = this.state.palette ?? this.props.palette ?? ids[0];
+const at = Math.max(0, ids.indexOf(palette));
+const modelList = [['claude-sonnet', 'Claude Sonnet', 'Claude Code'], ['claude-opus', 'Claude Opus', 'Claude Code'], ['claude-haiku', 'Claude Haiku', 'Claude Code'], ['gpt-codex', 'GPT Codex', 'Codex']];
+const mAt = Math.max(0, modelList.findIndex((m) => m[0] === (this.state.model ?? 'claude-sonnet')));
+const thinkList = [['Off', 'no thinking'], ['Low', ''], ['Medium', 'default'], ['High', 'slower, more thorough']];
+const think = this.state.think ?? 'Medium';
+const composer = { rec: this.state.rec, notRec: !this.state.rec, micColor: this.state.rec ? 'var(--er)' : 'var(--mu)', toggleRec: () => this.setState({ rec: !this.state.rec }), modelId: modelList[mAt][0], modelName: modelList[mAt][1], modelOpen: this.state.modelOpen, toggleModel: () => this.setState({ modelOpen: !this.state.modelOpen, thinkOpen: false }), models: modelList.map((m, i) => ({ label: m[1], note: m[2], on: i === mAt, bg: i === mAt ? 'var(--sel)' : 'transparent', pick: () => this.setState({ model: m[0], modelOpen: false }) })), thinkName: think, thinkOpen: this.state.thinkOpen, toggleThink: () => this.setState({ thinkOpen: !this.state.thinkOpen, modelOpen: false }), thinks: thinkList.map((t) => ({ label: t[0], note: t[1], on: t[0] === think, bg: t[0] === think ? 'var(--sel)' : 'transparent', pick: () => this.setState({ think: t[0], thinkOpen: false }) })) };
+return { ...composer, palettes: ids.map((id, i) => ({ id: id, name: names[i], on: i === at, edge: i === at ? 'var(--ac)' : 'var(--b1)', pick: () => this.setState({ palette: id }) })), rbOpen: this.state.rb ?? true, rbClosed: !(this.state.rb ?? true), toggleRb: () => this.setState({ rb: !(this.state.rb ?? true) }), yes: true, allowOpen: this.state.allowOpen, toggleAllow: () => this.setState({ allowOpen: !this.state.allowOpen }), font: fontList[fat][0], fontName: fontList[fat][1], fontOpen: this.state.fontOpen, toggleFonts: () => this.setState({ fontOpen: !this.state.fontOpen }), fonts: fontList.map((f, i) => ({ label: f[1], note: f[2], stack: f[3], on: i === fat, bg: i === fat ? 'var(--sel)' : 'transparent', pick: () => this.setState({ font: f[0], fontOpen: false }) })), details: details, setDetails: (v) => this.setState({ details: v }), palette: ids[at], paletteName: names[at], nextPalette: () => this.setState({ palette: ids[(at + 1) % ids.length] }) };
+}
+}
+</script>
+</body>
+</html>

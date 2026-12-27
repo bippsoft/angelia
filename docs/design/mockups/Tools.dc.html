@@ -1,0 +1,152 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Angelia agent tool cards</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;700&display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#0f1215}
+a{color:#7fb4ff}a:hover{color:#a9ccff}
+button{font:inherit;cursor:pointer}
+.row{display:flex;align-items:center;gap:10px}
+.col{flex:1 1 380px;min-width:0;display:flex;flex-direction:column;gap:20px}
+.cap{display:flex;flex-wrap:wrap;justify-content:space-between;gap:8px;margin-bottom:6px}
+.tool{color:#7fb4ff;font-weight:700}
+.g{color:#98a0aa}
+.card{border:1px solid #3a424d;background:#1b2026;padding:12px 14px}
+.btn{min-height:44px;padding:0 14px;border:1px solid #4d5766;background:#29303a;color:#d7dbe0}
+.opt{display:flex;align-items:flex-start;gap:10px;min-height:36px;padding:4px 0}
+.chip{padding:0 6px;border:1px solid #2a3038;white-space:nowrap}
+</style>
+</helmet>
+<div style="min-height: 960px; box-sizing: border-box; padding: 24px 28px; display: flex; flex-direction: column; gap: 20px; background: #0f1215; color: #d7dbe0; font-family: 'JetBrains Mono', ui-monospace, monospace; font-size: 13px; line-height: 1.5">
+
+<header class="row" style="flex-wrap: wrap; justify-content: space-between">
+<h1 style="margin: 0; font-size: 16px; font-weight: 700">Agent tools with their own UI</h1>
+<span class="g">served by the daemon's MCP server · same card for Claude Code, Codex and ACP agents</span>
+</header>
+
+<div style="display: flex; flex-wrap: wrap; gap: 28px; align-items: flex-start">
+
+<div class="col">
+<section>
+<div class="cap"><span class="tool">ask_user</span><span class="g">chat · blocks the turn · counts as Waiting on you</span></div>
+<fieldset class="card" style="margin: 0; border-color: #e5b567">
+<legend style="padding: 0 6px; color: #e5b567">? question 1 of 2</legend>
+<div style="font-weight: 700; margin-bottom: 6px">Where should unread state live?</div>
+<label class="opt"><input type="radio" name="q1" checked><span>Page memory only <span class="chip" style="color: #7ec98f; border-color: #7ec98f">recommended</span><span class="g" style="display: block">Matches ADR 0058. Lost on reload.</span></span></label>
+<label class="opt"><input type="radio" name="q1"><span>localStorage<span class="g" style="display: block">Survives reload. Differs between devices.</span></span></label>
+<label class="opt"><input type="radio" name="q1"><span>Coordinator method<span class="g" style="display: block">Needs a protocol change. Out of scope for #54.</span></span></label>
+<label for="other" class="g" style="display: block; margin-top: 6px">Something else</label>
+<input id="other" placeholder="Type your own answer" style="width: 100%; box-sizing: border-box; min-height: 40px; padding: 0 10px; border: 1px solid #4d5766; background: #29303a; color: #d7dbe0; font: inherit">
+<div class="row" style="flex-wrap: wrap; justify-content: space-between; margin-top: 10px"><span class="g">1–3 pick · Enter next</span><div class="row"><button class="btn">Skip, agent decides</button><button class="btn" style="border-color: #7fb4ff; background: #1d2a3a">Next</button></div></div>
+</fieldset>
+</section>
+
+<section>
+<div class="cap"><span class="tool">request_rule</span><span class="g">approval dock · answered once, audited</span></div>
+<div class="card" style="border-color: #e5b567; background: #1c1a14">
+<div><span style="color: #e5b567">◆ The agent asks for a rule</span></div>
+<div style="display: grid; grid-template-columns: 70px minmax(0, 1fr); gap: 2px 12px; margin: 8px 0">
+<span class="g">tool</span><span>Bash</span>
+<span class="g">matches</span><span>just apps::e2e *</span>
+<span class="g">scope</span><span>this task · ends when the task is archived</span>
+<span class="g">why</span><span>I will rerun the sidebar browser tests after each edit.</span>
+</div>
+<div class="row" style="flex-wrap: wrap; gap: 8px">
+<button class="btn" style="border-color: #7fb4ff; background: #1d2a3a">Allow for this task</button>
+<button class="btn">Allow for repository</button>
+<button class="btn">Ask each time</button>
+</div>
+<div class="g" style="margin-top: 8px">Listed under active rules, where you can revoke it. Each automatic answer goes to the audit log.</div>
+</div>
+</section>
+</div>
+
+<div class="col">
+<section>
+<div class="cap"><span class="tool">ready_for_review</span><span class="g">chat · moves the task to review</span></div>
+<div class="card" style="border-color: #7fb4ff">
+<div class="row" style="justify-content: space-between"><span style="font-weight: 700"><span style="color: #e5b567">◈</span> Ready for review</span><span class="g">3 files · <span style="color: #7ec98f">+27</span> <span style="color: #f0787a">−6</span></span></div>
+<div style="margin: 6px 0 10px">mergeTasks keeps the higher revision. A task is unread when its revision passes the one you last opened.</div>
+<div class="g">Suggested reading order</div>
+<div class="row" style="align-items: flex-start; padding: 4px 0"><span class="g">1</span><span style="flex: 1; min-width: 0">packages/client/src/merge.ts<span class="g" style="display: block">The rule itself. Start here.</span></span></div>
+<div class="row" style="align-items: flex-start; padding: 4px 0"><span class="g">2</span><span style="flex: 1; min-width: 0">apps/web/src/tasks.ts<span class="g" style="display: block">Wires the baseline and the open task.</span></span></div>
+<div class="row" style="align-items: flex-start; padding: 4px 0"><span class="g">3</span><span style="flex: 1; min-width: 0">packages/ui/glyphs/unicode.json<span class="g" style="display: block">Adds the unread glyph. Mechanical.</span></span></div>
+<div class="g" style="margin-top: 8px">What the agent says it ran</div>
+<div><span style="color: #7ec98f">✓</span> just apps::e2e sidebar · 9 passed</div>
+<div><span style="color: #7ec98f">✓</span> web-test · mergeTasks, needsUser</div>
+<div><span style="color: #e5b567">○</span> not run: nix flake check</div>
+<a href="Review.dc.html" style="display: flex; align-items: center; justify-content: center; min-height: 44px; margin-top: 12px; background: #7fb4ff; color: #0f1215; font-weight: 700; text-decoration: none">Open review in this order</a>
+<div class="g" style="margin-top: 8px">Agent's account, not verified. Required checks run at landing.</div>
+</div>
+</section>
+
+<section>
+<div class="cap"><span class="tool">set_task_summary</span><span class="g">sidebar and chat header · display only</span></div>
+<div class="card" style="padding: 0">
+<div class="g" style="padding: 8px 14px 0">Before</div>
+<div class="row" style="align-items: flex-start; padding: 6px 14px 10px; border-bottom: 1px solid #2a3038"><span style="color: #e5b567">◆</span><span><span style="display: block; font-weight: 700">bippsoft/angelia</span><span style="display: block; color: #e5b567">Waiting on you</span><span class="g" style="display: block">claude-code · env ready</span></span></div>
+<div class="g" style="padding: 8px 14px 0">After</div>
+<div class="row" style="align-items: flex-start; padding: 6px 14px 10px; background: #1d2a3a; border-left: 2px solid #7fb4ff"><span style="color: #e5b567">◆</span><span style="flex: 1; min-width: 0"><span style="display: block; font-weight: 700">Sidebar unread marks</span><span style="display: block; color: #e5b567">Waiting on you · wants to run e2e</span><span class="g" style="display: block">bippsoft/angelia · <a href="Repo.dc.html">#54</a> · claude-code</span></span></div>
+</div>
+<div class="g" style="margin-top: 6px">Title ≤ 60 characters, status ≤ 80, one linked issue. Never shown on the signing screen.</div>
+</section>
+</div>
+
+<div class="col">
+<section>
+<div class="cap"><span class="tool">reply_to_comment</span><span class="g">diff review · one reply per anchor</span></div>
+<div class="card" style="padding: 0">
+<div class="row" style="justify-content: space-between; padding: 8px 14px; border-bottom: 1px solid #2a3038"><span style="font-weight: 700">Your batch of 3 · 2 addressed</span><span class="g">sent 10:31</span></div>
+
+<div style="padding: 10px 14px; border-bottom: 1px solid #2a3038">
+<div class="g">apps/web/src/tasks.ts · right, line 42</div>
+<div>Skip markUnread when task.id is the open one.</div>
+<div style="margin-top: 8px; padding: 8px 10px; border-left: 2px solid #7ec98f; background: #29303a">
+<div class="row" style="flex-wrap: wrap"><span class="chip" style="color: #7ec98f; border-color: #7ec98f">✓ fixed</span><a href="Review.dc.html">see change at line 42</a></div>
+<div>Added the openId check before marking.</div>
+</div>
+<div class="row" style="justify-content: flex-end; margin-top: 8px"><button class="btn" style="min-height: 36px">Reopen</button><button class="btn" style="min-height: 36px; border-color: #7fb4ff; background: #1d2a3a">Resolve</button></div>
+</div>
+
+<div style="padding: 10px 14px; border-bottom: 1px solid #2a3038">
+<div class="g">apps/web/src/tasks.ts · right, lines 66–68</div>
+<div>Default to the baseline revision, not 0.</div>
+<div style="margin-top: 8px; padding: 8px 10px; border-left: 2px solid #e5b567; background: #29303a">
+<div class="row"><span class="chip" style="color: #e5b567; border-color: #e5b567">? question</span></div>
+<div>A task created after the baseline has no baseline revision. Treat it as unread?</div>
+</div>
+<label for="ans" class="g" style="display: block; margin-top: 8px">Your answer joins the next batch</label>
+<input id="ans" value="Yes, ADR 0058 says so." style="width: 100%; box-sizing: border-box; min-height: 40px; padding: 0 10px; border: 1px solid #4d5766; background: #29303a; color: #d7dbe0; font: inherit">
+</div>
+
+<div style="padding: 10px 14px">
+<div class="g">packages/client/src/merge.ts · right, line 19</div>
+<div>Can this be a Map instead of an object?</div>
+<div style="margin-top: 8px; padding: 8px 10px; border-left: 2px solid #98a0aa; background: #29303a">
+<div class="row"><span class="chip g">— won't fix</span></div>
+<div>held is already a Map. The object is the wire shape from task/list.</div>
+</div>
+<div class="row" style="justify-content: flex-end; margin-top: 8px"><button class="btn" style="min-height: 36px">Push back</button><button class="btn" style="min-height: 36px">Accept</button></div>
+</div>
+</div>
+<div class="g" style="margin-top: 6px">Anchors are file, side and line, as in ADR 0049. A reply to an unknown anchor is refused.</div>
+</section>
+</div>
+
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":960}}'>
+class Component extends DCLogic {
+renderVals() { return {}; }
+}
+</script>
+</body>
+</html>

@@ -1,0 +1,42 @@
+{
+  "default": "plex-geist",
+  "note": "--font is the interface face, --code is used for code, diffs, paths and terminal text.",
+  "fonts": {
+    "plex-geist": {
+      "--font": "'IBM Plex Sans',system-ui,sans-serif",
+      "--code": "'Geist Mono',ui-monospace,monospace"
+    },
+    "plex-sans": {
+      "--font": "'IBM Plex Sans',system-ui,sans-serif",
+      "--code": "'IBM Plex Mono',ui-monospace,monospace"
+    },
+    "inter": {
+      "--font": "Inter,system-ui,sans-serif",
+      "--code": "'JetBrains Mono',ui-monospace,monospace"
+    },
+    "geist-mono": {
+      "--font": "'Geist Mono',ui-monospace,monospace",
+      "--code": "'Geist Mono',ui-monospace,monospace"
+    },
+    "jetbrains": {
+      "--font": "'JetBrains Mono',ui-monospace,monospace",
+      "--code": "'JetBrains Mono',ui-monospace,monospace"
+    },
+    "plex-mono": {
+      "--font": "'IBM Plex Mono',ui-monospace,monospace",
+      "--code": "'IBM Plex Mono',ui-monospace,monospace"
+    },
+    "fira-code": {
+      "--font": "'Fira Code',ui-monospace,monospace",
+      "--code": "'Fira Code',ui-monospace,monospace"
+    },
+    "source-code": {
+      "--font": "'Source Code Pro',ui-monospace,monospace",
+      "--code": "'Source Code Pro',ui-monospace,monospace"
+    },
+    "atkinson-mono": {
+      "--font": "'Atkinson Hyperlegible Mono',ui-monospace,monospace",
+      "--code": "'Atkinson Hyperlegible Mono',ui-monospace,monospace"
+    }
+  }
+}

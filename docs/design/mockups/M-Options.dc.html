@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Main style option group</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;700&display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+</style>
+</helmet>
+<div role="radiogroup" style="background: var(--l1, #1b2026); display: flex; flex-direction: column; font-family: var(--font, 'IBM Plex Sans', system-ui, sans-serif); font-size: 13px">
+<sc-for list="{{items}}" as="item" hint-placeholder-count="2">
+<button type="button" role="radio" aria-checked="{{item.on}}" onClick="{{item.pick}}" style="display: flex; align-items: center; gap: 8px; width: 100%; min-height: 32px; padding: 0 4px; border: 0; background: {{item.bg}}; color: {{item.fg}}; cursor: pointer; font: inherit; text-align: left">
+<span style="color: var(--mu, #98a0aa)">{{item.num}}</span>
+<span style="display: inline-flex; align-items: center; justify-content: center; flex: none; width: 14px; height: 14px; box-sizing: border-box; border: 1px solid {{item.ring}}">
+<span style="width: 6px; height: 6px; background: var(--ac, #7fb4ff); opacity: {{item.dot}}"></span>
+</span>
+<span>{{item.label}}</span>
+<span style="color: var(--ok, #7ec98f)">{{item.note}}</span>
+</button>
+</sc-for>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"options":{"editor":"text","default":"selected option,another option"},"value":{"editor":"text","default":"selected option"},"recommended":{"editor":"text","default":"selected option"},"$preview":{"width":320,"height":80}}'>
+class Component extends DCLogic {
+constructor(p) { super(p); this.state = { value: null }; }
+renderVals() {
+const opts = String(this.props.options ?? 'selected option,another option').split(',');
+const value = this.state.value ?? this.props.value ?? opts[0];
+const rec = this.props.recommended ?? '';
+return { items: opts.map((o, i) => ({ label: o, num: String(i + 1), on: o === value, bg: o === value ? 'var(--l2, #29303a)' : 'transparent', fg: o === value ? 'var(--fg, #d7dbe0)' : 'var(--fg, #d7dbe0)', ring: o === value ? 'var(--ac, #7fb4ff)' : 'var(--mu, #98a0aa)', dot: o === value ? 1 : 0, note: o === rec ? 'Recommended' : '', pick: () => this.setState({ value: o }) })) };
+}
+}
+</script>
+</body>
+</html>

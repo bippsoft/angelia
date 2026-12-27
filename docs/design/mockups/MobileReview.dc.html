@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Angelia mobile review</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;700&display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#0f1215}
+a{color:#7fb4ff}a:hover{color:#a9ccff}
+button{font:inherit;cursor:pointer}
+.l{display:grid;grid-template-columns:30px minmax(0,1fr);white-space:pre-wrap;word-break:break-word}
+.n{color:#98a0aa;text-align:right;padding-right:8px}
+</style>
+</helmet>
+<div style="width: 390px; height: 844px; box-sizing: border-box; display: flex; flex-direction: column; overflow: hidden; background: #0f1215; color: #d7dbe0; font-family: 'JetBrains Mono', ui-monospace, monospace; font-size: 12px; line-height: 1.5">
+
+<header style="padding: 12px 14px; border-bottom: 1px solid #2a3038">
+<div style="display: flex; justify-content: space-between; align-items: center"><a href="#s" style="min-height: 28px; text-decoration: none">‹ sessions · 2 need you</a><span style="color: #7ec98f">● dev-01</span></div>
+<h1 style="margin: 4px 0 0; font-size: 14px; font-weight: 700">bippsoft/angelia</h1>
+<div style="color: #e5b567">◈ Ready for review · codex</div>
+</header>
+
+<div style="display: flex; border-bottom: 1px solid #2a3038; background: #1b2026">
+<a href="#s" style="flex: 1; min-height: 44px; display: flex; align-items: center; justify-content: center; text-decoration: none">Chat</a>
+<a href="#s" style="flex: 1; min-height: 44px; display: flex; align-items: center; justify-content: center; background: #1d2a3a; color: #d7dbe0; text-decoration: none">Review</a>
+<a href="#s" style="flex: 1; min-height: 44px; display: flex; align-items: center; justify-content: center; text-decoration: none">Approvals</a>
+</div>
+
+<div style="display: flex; justify-content: space-between; padding: 8px 14px; color: #98a0aa"><span>file 1 of 3 · unified</span><span><span style="color: #7ec98f">+27</span> <span style="color: #f0787a">−6</span></span></div>
+
+<main id="s" style="flex: 1; min-height: 0; overflow: hidden; margin: 0 10px; border: 1px solid #2a3038">
+<label style="display: flex; align-items: center; gap: 8px; min-height: 40px; padding: 0 10px; background: #1b2026; border-bottom: 1px solid #3a424d"><input type="checkbox"><span style="flex: 1; min-width: 0; font-weight: 700">apps/web/src/tasks.ts</span><span style="color: #98a0aa">viewed</span></label>
+<div class="l" style="color: #98a0aa; background: #1b2026"><span></span><span>@@ -38,9 +38,16 @@ mergeTasks</span></div>
+<div class="l"><span class="n">39</span><span> const current = held.get(task.id);</span></div>
+<div class="l" style="background: #3a1f23"><span class="n">40</span><span>−if (!current) held.set(task.id, task);</span></div>
+<div class="l" style="background: #1b3525"><span class="n">40</span><span>+if (!current || task.revision &gt; current.revision) {</span></div>
+<div class="l" style="background: #1b3525"><span class="n">41</span><span>+  held.set(task.id, task);</span></div>
+<div class="l" style="background: #1b3525"><span class="n">42</span><span>+  markUnread(task);</span></div>
+<div class="l" style="background: #1b3525"><span class="n">43</span><span>+}</span></div>
+<div style="margin: 6px 8px; padding: 8px 10px; border: 1px solid #e5b567; background: #1c1a14">
+<div style="color: #e5b567">✎ draft · right, line 42</div>
+<div>Skip markUnread when task.id is the open task.</div>
+</div>
+<div class="l"><span class="n">44</span><span> }</span></div>
+<div class="l" style="color: #98a0aa; background: #1b2026"><span></span><span>@@ -61,6 +64,11 @@ needsUser</span></div>
+<div class="l" style="background: #1b3525"><span class="n">66</span><span>+export function isUnread(task, lastOpened) {</span></div>
+<div class="l" style="background: #1b3525"><span class="n">67</span><span>+  return task.revision &gt; (lastOpened.get(task.id) ?? 0);</span></div>
+<div class="l" style="background: #1b3525"><span class="n">68</span><span>+}</span></div>
+<div style="padding: 8px 10px; color: #98a0aa">Tap a line number to comment. Long lines wrap.</div>
+</main>
+
+<div style="display: flex; gap: 8px; padding: 10px">
+<button style="flex: 1; min-height: 48px; border: 1px solid #e5b567; background: #1b2026; color: #e5b567">Send 2 comments</button>
+<a href="MobileSign.dc.html" style="flex: 1; min-height: 48px; display: flex; align-items: center; justify-content: center; background: #7fb4ff; color: #0f1215; font-weight: 700; text-decoration: none">Land ⇡</a>
+</div>
+<footer style="display: flex; justify-content: space-between; padding: 6px 14px 10px; border-top: 1px solid #2a3038; color: #98a0aa"><span>⎇ angelia/c41e</span><span>ctx 52%</span><span>$1.07</span></footer>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":390,"height":844}}'>
+class Component extends DCLogic {
+renderVals() { return {}; }
+}
+</script>
+</body>
+</html>

@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Main style segmented option</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;700&display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+</style>
+</helmet>
+<div role="radiogroup" style="display: inline-flex; border: 1px solid var(--b1, #3a424d); background: var(--bg, #0f1215); font-family: var(--font, 'IBM Plex Sans', system-ui, sans-serif); font-size: 13px">
+<sc-for list="{{items}}" as="item" hint-placeholder-count="2">
+<button type="button" role="radio" aria-checked="{{item.on}}" onClick="{{item.pick}}" style="min-height: 32px; padding: 0 10px; border: 0; cursor: pointer; font: inherit; background: {{item.bg}}; color: {{item.fg}}">{{item.label}}</button>
+</sc-for>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"options":{"editor":"text","default":"unified,split"},"value":{"editor":"text","default":"unified"},"$preview":{"width":260,"height":60}}'>
+class Component extends DCLogic {
+constructor(p) { super(p); this.state = { value: null }; }
+renderVals() {
+const opts = String(this.props.options ?? 'unified,split').split(',');
+const value = this.state.value ?? this.props.value ?? opts[0];
+return { items: opts.map((o) => ({ label: o, on: o === value, bg: o === value ? 'var(--ac, #7fb4ff)' : 'transparent', fg: o === value ? 'var(--onac, #0f1215)' : 'var(--mu, #98a0aa)', pick: () => this.setState({ value: o }) })) };
+}
+}
+</script>
+</body>
+</html>

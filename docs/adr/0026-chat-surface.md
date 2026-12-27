@@ -2,6 +2,7 @@
 
 - Status: Accepted
 - Date: 2026-12-19
+- Amended: 2026-12-26, interface and code faces, icons in place of glyph sets, the inspector and the composer under ADR 0059
 
 ## Context
 
@@ -21,11 +22,13 @@ The first slice contains:
 - a todo tree grouped by phase
 - an approval dock, described in [ADR 0019](0019-agent-permissions-and-approval-rules.md)
 - an inline form for agent questions, which carries the agent's recommended answer preselected
-- a status line showing model, branch, context use and cost
+- a status line showing model, branch, context use and cost, where ADR 0059 moves context use and cost to the inspector footer
 - a composer with history search
+
+**Amendment under ADR 0059.** [ADR 0059](0059-interface-design.md) supersedes the monospace type and the selectable glyph sets of this record. The interface uses a sans face and keeps a monospace face for code, diffs, paths and terminal text, and icons from one sprite replace the glyph sets. The approval dock is a card inside the chat column, and an inspector column beside the chat holds the plan, the items waiting on the user, context use and cost. The composer controls ADR 0059 draws are each checked across Claude Code, Codex and ACP by the issue that builds them, as this record requires. Issue #120 implements the change, and until it lands the client keeps the monospace type and the glyph sets described here.
 
 Later milestones add a subagent roster with per-agent cards, rewind and branching session navigation, effort cycling, a color-blind palette, and handoff to `$EDITOR`, which only the desktop client can offer. A permissive approval mode as the default and shared guest sessions are not adopted.
 
 ## Consequences
 
-Each Item type in the protocol needs a renderer and a fixture in `angelia-fake-agent`, so every card is testable without a vendor login, as [ADR 0028](0028-testing-strategy.md) requires. The terminal styling makes the web, desktop and mobile clients look the same. Users who prefer a conventional GUI are not served by this design.
+Each Item type in the protocol needs a renderer and a fixture in `angelia-fake-agent`, so every card is testable without a vendor login, as [ADR 0028](0028-testing-strategy.md) requires. The shared styling makes the web, desktop and mobile clients look the same. Under ADR 0059 the default look is a conventional interface with keyboard control, and an all-monospace font pairing keeps the terminal look available.

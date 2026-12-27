@@ -73,8 +73,9 @@
 //! daemon requests under ADR 0019, [`ask`] the agent's questions,
 //! [`method`] the JSON-RPC methods that carry them, [`repository`] the
 //! repositories a daemon holds under ADR 0055, [`task`] the tasks the
-//! coordinator stores and pushes to clients, and [`workspace`] the task
-//! workspaces a daemon makes under ADR 0057. The section "Sessions in
+//! coordinator stores and pushes to clients, [`workspace`] the task
+//! workspaces a daemon makes under ADR 0057, and [`environment`] the task
+//! environments it resolves under ADR 0061. The section "Sessions in
 //! v1" of [ADR 0008] records the rules these modules follow.
 //!
 //! - **Unknown members.** Params and results ignore members they do not
@@ -96,6 +97,7 @@
 pub mod approval;
 pub mod ask;
 mod envelope;
+pub mod environment;
 pub mod jsonrpc;
 pub mod method;
 pub mod repository;

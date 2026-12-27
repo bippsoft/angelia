@@ -11,13 +11,18 @@ use angelia_protocol::approval::{
     ApprovalScope, RuleId, RuleTarget,
 };
 use angelia_protocol::ask::{Answer, AskParams, AskResponse, Choice, Question};
+use angelia_protocol::environment::{
+    Environment, EnvironmentResolveParams, EnvironmentSource, EnvrcApprovalRequest,
+    EnvrcApproveParams,
+};
 use angelia_protocol::method::{
     AccountSession, AccountSessionParams, AccountSessionRead, ApprovalRequest, AskRequest,
-    Direction, ItemDelta, ItemDeltaParams, ItemNotification, ItemStarted, ItemUpdated,
-    NotificationMethod, RepositoryList, RepositoryRegister, RequestMethod, TaskChangedNotice,
-    TaskCreate, TaskList, TaskUpdate, ThreadRead, ThreadReadParams, TurnCompleted, TurnInterrupt,
-    TurnInterruptParams, TurnNotification, TurnStart, TurnStartParams, TurnStartResult,
-    TurnStarted, WorkspaceCreate, WorkspaceDiffRead, WorkspaceRemove,
+    Direction, EnvironmentResolve, EnvrcApprove, ItemDelta, ItemDeltaParams, ItemNotification,
+    ItemStarted, ItemUpdated, NotificationMethod, RepositoryList, RepositoryRegister,
+    RequestMethod, TaskChangedNotice, TaskCreate, TaskList, TaskUpdate, ThreadRead,
+    ThreadReadParams, TurnCompleted, TurnInterrupt, TurnInterruptParams, TurnNotification,
+    TurnStart, TurnStartParams, TurnStartResult, TurnStarted, WorkspaceCreate, WorkspaceDiffRead,
+    WorkspaceRemove,
 };
 use angelia_protocol::repository::{
     Repository, RepositoryId, RepositoryListParams, RepositoryListResult, RepositoryRefusedData,
@@ -167,6 +172,8 @@ fn methods(generator: &mut SchemaGenerator) -> Vec<Method> {
         request::<WorkspaceCreate>(generator),
         request::<WorkspaceRemove>(generator),
         request::<WorkspaceDiffRead>(generator),
+        request::<EnvironmentResolve>(generator),
+        request::<EnvrcApprove>(generator),
     ]
 }
 
@@ -210,6 +217,9 @@ fn definitions(generator: &mut SchemaGenerator) -> Result<(), String> {
         // Task workspaces on a daemon.
         Workspace, WorkspaceCreateParams, WorkspaceRemoveParams, WorkspaceRemoveResult,
         WorkspaceDiffParams, Whitespace, WorkspaceDiff, WorkspaceFileChange,
+        // Task environments on a daemon.
+        Environment, EnvironmentSource, EnvironmentResolveParams, EnvrcApprovalRequest,
+        EnvrcApproveParams,
     );
     Ok(())
 }

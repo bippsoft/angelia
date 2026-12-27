@@ -491,6 +491,114 @@
       ],
       "type": "object"
     },
+    "Environment": {
+      "description": "The environment the daemon resolved for a task.",
+      "properties": {
+        "set": {
+          "description": "The names of the variables the environment sets, sorted.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "source": {
+          "$ref": "#/$defs/EnvironmentSource",
+          "description": "Where the environment came from."
+        },
+        "task": {
+          "$ref": "#/$defs/TaskId",
+          "description": "The task whose workspace the environment was resolved in."
+        },
+        "unset": {
+          "description": "The names of the variables the environment removes, sorted.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "task",
+        "source",
+        "set",
+        "unset"
+      ],
+      "type": "object"
+    },
+    "EnvironmentResolveParams": {
+      "description": "The params of `environment/resolve`.",
+      "properties": {
+        "task": {
+          "$ref": "#/$defs/TaskId",
+          "description": "A task that has a workspace on the daemon."
+        }
+      },
+      "required": [
+        "task"
+      ],
+      "type": "object"
+    },
+    "EnvironmentSource": {
+      "description": "Where the environment of a task came from, in the order of ADR 0018.",
+      "oneOf": [
+        {
+          "const": "envrc",
+          "description": "The `.envrc` at the root of the workspace, loaded through\n`direnv export json`.",
+          "type": "string"
+        }
+      ]
+    },
+    "EnvrcApprovalRequest": {
+      "description": "The `data` member of an [`error_code::ENVRC_UNAPPROVED`](crate::error_code)\nerror, which asks the user to approve an `.envrc`.",
+      "properties": {
+        "content": {
+          "description": "The whole file, which is UTF-8 and at most 64 KiB.",
+          "type": "string"
+        },
+        "path": {
+          "description": "The absolute path of the `.envrc` on the daemon host.",
+          "type": "string"
+        },
+        "repository": {
+          "$ref": "#/$defs/RepositoryId",
+          "description": "The repository an approval applies to."
+        },
+        "sha256": {
+          "description": "The SHA-256 of the file, as 64 lowercase hexadecimal digits.",
+          "type": "string"
+        },
+        "task": {
+          "$ref": "#/$defs/TaskId",
+          "description": "The task whose workspace holds the `.envrc`."
+        }
+      },
+      "required": [
+        "task",
+        "repository",
+        "path",
+        "sha256",
+        "content"
+      ],
+      "type": "object"
+    },
+    "EnvrcApproveParams": {
+      "description": "The params of `envrc/approve`.",
+      "properties": {
+        "sha256": {
+          "description": "The SHA-256 the approval request showed. The daemon refuses it unless\nthe `.envrc` in the workspace still has this hash.",
+          "type": "string"
+        },
+        "task": {
+          "$ref": "#/$defs/TaskId",
+          "description": "The task whose workspace holds the `.envrc`."
+        }
+      },
+      "required": [
+        "task",
+        "sha256"
+      ],
+      "type": "object"
+    },
     "ErrorObject": {
       "additionalProperties": false,
       "description": "The `error` member of a failed [`Response`].",

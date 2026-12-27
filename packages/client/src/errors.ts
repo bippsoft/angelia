@@ -19,6 +19,10 @@ export const errorCode = {
   taskTransitionRefused: -32004,
   /** The daemon refused to create or remove a task workspace. */
   workspaceRefused: -32005,
+  /** The `.envrc` of a task workspace waits for the user's approval. */
+  envrcUnapproved: -32006,
+  /** The daemon could not resolve a task environment or record an approval. */
+  environmentRefused: -32007,
 } as const;
 
 /**

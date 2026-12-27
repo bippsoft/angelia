@@ -7,6 +7,9 @@ import type {
   ApprovalResponse,
   AskParams,
   AskResponse,
+  Environment,
+  EnvironmentResolveParams,
+  EnvrcApproveParams,
   ItemDeltaParams,
   ItemNotification,
   Repository,
@@ -105,6 +108,16 @@ export interface RequestMethods {
     params: WorkspaceDiffParams;
     result: WorkspaceDiff;
   };
+  "environment/resolve": {
+    direction: "client_to_daemon";
+    params: EnvironmentResolveParams;
+    result: Environment;
+  };
+  "envrc/approve": {
+    direction: "client_to_daemon";
+    params: EnvrcApproveParams;
+    result: null;
+  };
 }
 
 /** The notification methods by name, with their params. */
@@ -160,6 +173,8 @@ export const requestMethods = [
   "workspace/create",
   "workspace/remove",
   "workspace/diff",
+  "environment/resolve",
+  "envrc/approve",
 ] as const satisfies readonly RequestMethod[];
 
 /** Every notification method, in the order of `method.rs`. */
@@ -182,6 +197,8 @@ export const clientToDaemonMethods = [
   "workspace/create",
   "workspace/remove",
   "workspace/diff",
+  "environment/resolve",
+  "envrc/approve",
 ] as const satisfies readonly Method[];
 
 /** Every method whose request or notification the daemon sends, in the order of `method.rs`. */

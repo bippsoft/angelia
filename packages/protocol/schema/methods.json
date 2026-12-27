@@ -203,6 +203,28 @@
       "result": {
         "$ref": "protocol.schema.json#/$defs/WorkspaceDiff"
       }
+    },
+    {
+      "direction": "client_to_daemon",
+      "frame": "request",
+      "method": "environment/resolve",
+      "params": {
+        "$ref": "protocol.schema.json#/$defs/EnvironmentResolveParams"
+      },
+      "result": {
+        "$ref": "protocol.schema.json#/$defs/Environment"
+      }
+    },
+    {
+      "direction": "client_to_daemon",
+      "frame": "request",
+      "method": "envrc/approve",
+      "params": {
+        "$ref": "protocol.schema.json#/$defs/EnvrcApproveParams"
+      },
+      "result": {
+        "type": "null"
+      }
     }
   ]
 }

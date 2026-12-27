@@ -252,6 +252,55 @@ export interface Envelope {
   version: ProtocolVersion;
 }
 
+/** The environment the daemon resolved for a task. */
+export interface Environment {
+  /** The names of the variables the environment sets, sorted. */
+  set: string[];
+  /** Where the environment came from. */
+  source: EnvironmentSource;
+  /** The task whose workspace the environment was resolved in. */
+  task: TaskId;
+  /** The names of the variables the environment removes, sorted. */
+  unset: string[];
+}
+
+/** The params of `environment/resolve`. */
+export interface EnvironmentResolveParams {
+  /** A task that has a workspace on the daemon. */
+  task: TaskId;
+}
+
+/** Where the environment of a task came from, in the order of ADR 0018. */
+export type EnvironmentSource = "envrc";
+
+/**
+ * The `data` member of an [`error_code::ENVRC_UNAPPROVED`](crate::error_code)
+ * error, which asks the user to approve an `.envrc`.
+ */
+export interface EnvrcApprovalRequest {
+  /** The whole file, which is UTF-8 and at most 64 KiB. */
+  content: string;
+  /** The absolute path of the `.envrc` on the daemon host. */
+  path: string;
+  /** The repository an approval applies to. */
+  repository: RepositoryId;
+  /** The SHA-256 of the file, as 64 lowercase hexadecimal digits. */
+  sha256: string;
+  /** The task whose workspace holds the `.envrc`. */
+  task: TaskId;
+}
+
+/** The params of `envrc/approve`. */
+export interface EnvrcApproveParams {
+  /**
+   * The SHA-256 the approval request showed. The daemon refuses it unless
+   * the `.envrc` in the workspace still has this hash.
+   */
+  sha256: string;
+  /** The task whose workspace holds the `.envrc`. */
+  task: TaskId;
+}
+
 /** The `error` member of a failed [`Response`]. */
 export interface ErrorObject {
   /** One of the [`error_code`] values or an application code. */

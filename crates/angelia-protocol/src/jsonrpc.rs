@@ -55,6 +55,14 @@ pub mod error_code {
     /// The daemon refused to create or remove a task workspace, such as a
     /// removal without `force` of a workspace that holds changes.
     pub const WORKSPACE_REFUSED: i64 = -32005;
+    /// The `.envrc` of a task workspace has a SHA-256 the user has not
+    /// approved for its repository, so the daemon did not run it. The `data`
+    /// member is an
+    /// [`EnvrcApprovalRequest`](crate::environment::EnvrcApprovalRequest).
+    pub const ENVRC_UNAPPROVED: i64 = -32006;
+    /// The daemon could not resolve the environment of a task or record an
+    /// approval, such as a task without a workspace or a failing `direnv`.
+    pub const ENVIRONMENT_REFUSED: i64 = -32007;
 }
 
 /// The `"jsonrpc": "2.0"` member every frame carries.

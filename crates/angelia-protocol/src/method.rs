@@ -1,6 +1,6 @@
 //! The JSON-RPC methods of a session, the methods that register
-//! repositories and make task workspaces on a daemon, and the methods a
-//! client calls on the coordinator itself.
+//! repositories, make task workspaces and resolve their environments on a
+//! daemon, and the methods a client calls on the coordinator itself.
 //!
 //! Each method is a marker type that names the method and its params and
 //! result types, so a sender and a receiver agree on both from one place.
@@ -31,6 +31,8 @@
 //! | `workspace/create` | request | client to daemon | [`WorkspaceCreateParams`] | [`Workspace`] |
 //! | `workspace/remove` | request | client to daemon | [`WorkspaceRemoveParams`] | [`WorkspaceRemoveResult`] |
 //! | `workspace/diff` | request | client to daemon | [`WorkspaceDiffParams`] | [`WorkspaceDiff`] |
+//! | `environment/resolve` | request | client to daemon | [`EnvironmentResolveParams`] | [`Environment`] |
+//! | `envrc/approve` | request | client to daemon | [`EnvrcApproveParams`] | `null` |
 
 use schemars::JsonSchema;
 use serde::de::DeserializeOwned;
@@ -38,6 +40,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::approval::{ApprovalParams, ApprovalResponse};
 use crate::ask::{AskParams, AskResponse};
+use crate::environment::{Environment, EnvironmentResolveParams, EnvrcApproveParams};
 use crate::repository::{
     Repository, RepositoryListParams, RepositoryListResult, RepositoryRegisterParams,
 };
@@ -92,6 +95,8 @@ pub fn direction(name: &str) -> Option<Direction> {
         WorkspaceCreate::NAME => WorkspaceCreate::DIRECTION,
         WorkspaceRemove::NAME => WorkspaceRemove::DIRECTION,
         WorkspaceDiffRead::NAME => WorkspaceDiffRead::DIRECTION,
+        EnvironmentResolve::NAME => EnvironmentResolve::DIRECTION,
+        EnvrcApprove::NAME => EnvrcApprove::DIRECTION,
         _ => return None,
     })
 }
@@ -276,6 +281,19 @@ method! {
     WorkspaceDiffRead = "workspace/diff", request WorkspaceDiffParams => WorkspaceDiff, ClientToDaemon
 }
 
+method! {
+    /// Resolves the environment of a task in its workspace. An `.envrc`
+    /// without an approval is refused with `ENVRC_UNAPPROVED`, whose data
+    /// asks the user to approve it.
+    EnvironmentResolve = "environment/resolve", request EnvironmentResolveParams => Environment, ClientToDaemon
+}
+
+method! {
+    /// Approves the `.envrc` of a task workspace for its repository, when
+    /// the file still has the SHA-256 the params name. The result is `null`.
+    EnvrcApprove = "envrc/approve", request EnvrcApproveParams => (), ClientToDaemon
+}
+
 /// The params of `thread/read`. The thread is `routing.thread`.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct ThreadReadParams {}
@@ -416,6 +434,8 @@ mod tests {
             WorkspaceCreate::NAME,
             WorkspaceRemove::NAME,
             WorkspaceDiffRead::NAME,
+            EnvironmentResolve::NAME,
+            EnvrcApprove::NAME,
         ];
         assert_eq!(
             names,
@@ -440,6 +460,8 @@ mod tests {
                 "workspace/create",
                 "workspace/remove",
                 "workspace/diff",
+                "environment/resolve",
+                "envrc/approve",
             ]
         );
     }
@@ -492,6 +514,8 @@ mod tests {
             request::<WorkspaceCreate>(),
             request::<WorkspaceRemove>(),
             request::<WorkspaceDiffRead>(),
+            request::<EnvironmentResolve>(),
+            request::<EnvrcApprove>(),
         ];
         for (name, _, bound) in bound {
             assert_eq!(direction(name), Some(bound), "{name}");
@@ -631,6 +655,15 @@ mod tests {
             whitespace: crate::workspace::Whitespace::IgnoreAmount,
         };
         assert_eq!(request_round_trip::<WorkspaceDiffRead>(&diff), diff);
+        let resolve = EnvironmentResolveParams {
+            task: "ta-1".into(),
+        };
+        assert_eq!(request_round_trip::<EnvironmentResolve>(&resolve), resolve);
+        let approve = EnvrcApproveParams {
+            task: "ta-1".into(),
+            sha256: "0".repeat(64),
+        };
+        assert_eq!(request_round_trip::<EnvrcApprove>(&approve), approve);
 
         let started = TurnNotification {
             turn: Turn {
@@ -744,6 +777,10 @@ mod tests {
         generator.subschema_for::<WorkspaceRemoveResult>();
         generator.subschema_for::<WorkspaceDiffParams>();
         generator.subschema_for::<WorkspaceDiff>();
+        generator.subschema_for::<EnvironmentResolveParams>();
+        generator.subschema_for::<Environment>();
+        generator.subschema_for::<EnvrcApproveParams>();
+        generator.subschema_for::<crate::environment::EnvrcApprovalRequest>();
         let expected = [
             "AccountSession = {display_name?, expires_at, tenant, user_id, username}",
             "AccountSessionParams = object",
@@ -762,6 +799,11 @@ mod tests {
             "Choice = {description?, id, label}",
             "DaemonId = string",
             "Diff = {changes, output?}",
+            "Environment = {set, source, task, unset}",
+            "EnvironmentResolveParams = {task}",
+            "EnvironmentSource = envrc",
+            "EnvrcApprovalRequest = {content, path, repository, sha256, task}",
+            "EnvrcApproveParams = {sha256, task}",
             "FileChange = {change, diff, new_path?, path}",
             "FileChangeKind = add | delete | update",
             "Item = {content, id, status}",

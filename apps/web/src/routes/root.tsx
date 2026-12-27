@@ -1,4 +1,4 @@
-import { CommandPalette, GLYPH_SET_NAMES, ShortcutHelp } from "@angelia/ui";
+import { CommandPalette, ShortcutHelp } from "@angelia/ui";
 import { useQueryClient } from "@tanstack/react-query";
 import {
   type ErrorComponentProps,
@@ -8,13 +8,7 @@ import {
 } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 
-import {
-  nextGlyphs,
-  nextTheme,
-  setGlyphs,
-  setTheme,
-  useAppearance,
-} from "../appearance.ts";
+import { nextTheme, setTheme, useAppearance } from "../appearance.ts";
 import { registry } from "../commands.ts";
 import { client, sessionKey } from "../connection.ts";
 
@@ -89,19 +83,6 @@ function GlobalCommands() {
           shortcut: "Alt+T",
           run: nextTheme,
         },
-        {
-          id: "glyphs.next",
-          title: "Next glyph set",
-          group: "Appearance",
-          shortcut: "Alt+G",
-          run: nextGlyphs,
-        },
-        ...GLYPH_SET_NAMES.map((name) => ({
-          id: `glyphs.use.${name}`,
-          title: `Glyphs: ${name}`,
-          group: "Appearance",
-          run: () => setGlyphs(name),
-        })),
       ]),
     [],
   );

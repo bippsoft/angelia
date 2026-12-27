@@ -30,14 +30,21 @@ test("rows follow task changes live and across a coordinator restart", async ({
   const row = sidebar(page).getByRole("link", { name: /angelia/ });
   await expect(row).toContainText("codex");
   await expect(row).toContainText("Created");
+  await expect(row.locator("[data-icon]")).toHaveAttribute("data-icon", "dot");
   await expect(row).toContainText("unread");
+  await expect(row.locator(".unread")).toBeVisible();
 
   await tasks.move(task, "preparing", "running");
   await expect(row).toContainText("Running");
+  await expect(row.locator("[data-icon]")).toHaveAttribute("data-icon", "run");
   await expect(row).not.toHaveAttribute("data-attention");
 
   const waiting = await tasks.move(task, "waiting");
   await expect(row).toContainText("Waiting on you");
+  await expect(row.locator("[data-icon]")).toHaveAttribute(
+    "data-icon",
+    "alert",
+  );
   await expect(row).toHaveAttribute("data-attention");
   await expect(sidebar(page).getByRole("heading")).toHaveText(
     "Sessions1 waiting on you",
@@ -49,6 +56,7 @@ test("rows follow task changes live and across a coordinator restart", async ({
   const review = await tasks.move(waiting, "review");
   await expect(connection(page)).toHaveText("Connected");
   await expect(row).toContainText("Ready for review");
+  await expect(row.locator("[data-icon]")).toHaveAttribute("data-icon", "eye");
   await expect(row).toHaveAttribute("data-attention");
 
   const running = await tasks.move(review, "running");

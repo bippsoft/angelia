@@ -1,15 +1,10 @@
-// The theme and glyph set the user chose, kept in `localStorage`. The chosen
-// theme is stored whole, so a theme supplied through Nix applies before the
+// The theme the user chose, kept in `localStorage`. The chosen theme is
+// stored whole, so a theme supplied through Nix applies before the
 // first paint and is replaced by its current version once `themes.json` loads.
 import {
   applyTheme,
   BUILTIN_THEMES,
   defaultTheme,
-  GLYPH_SET_NAMES,
-  GLYPH_SETS,
-  type GlyphSet,
-  type GlyphSetName,
-  isGlyphSetName,
   joinThemes,
   parseTheme,
   parseThemes,
@@ -18,12 +13,10 @@ import {
 import { useSyncExternalStore } from "react";
 
 const THEME_KEY = "angelia.theme";
-const GLYPHS_KEY = "angelia.glyphs";
 
 export interface Appearance {
   themes: readonly Theme[];
   theme: Theme;
-  glyphs: GlyphSetName;
 }
 
 function stored<T>(key: string, parse: (value: unknown) => T): T | undefined {
@@ -44,10 +37,6 @@ function systemScheme(): "dark" | "light" {
 let state: Appearance = {
   themes: BUILTIN_THEMES,
   theme: stored(THEME_KEY, parseTheme) ?? defaultTheme(systemScheme()),
-  glyphs:
-    stored(GLYPHS_KEY, (value) =>
-      isGlyphSetName(value) ? value : undefined,
-    ) ?? "unicode",
 };
 const listeners = new Set<() => void>();
 
@@ -59,6 +48,8 @@ function update(next: Partial<Appearance>): void {
 
 /** Applies the stored theme and loads the themes the deployment supplies. */
 export async function initAppearance(): Promise<void> {
+  // The glyph sets went away under ADR 0059, and their setting with them.
+  localStorage.removeItem("angelia.glyphs");
   update({});
   let supplied: Theme[] = [];
   try {
@@ -93,16 +84,6 @@ export function nextTheme(): void {
   setTheme(state.themes[(index + 1) % state.themes.length].id);
 }
 
-export function setGlyphs(glyphs: GlyphSetName): void {
-  localStorage.setItem(GLYPHS_KEY, JSON.stringify(glyphs));
-  update({ glyphs });
-}
-
-export function nextGlyphs(): void {
-  const index = GLYPH_SET_NAMES.indexOf(state.glyphs);
-  setGlyphs(GLYPH_SET_NAMES[(index + 1) % GLYPH_SET_NAMES.length]);
-}
-
 export function useAppearance(): Appearance {
   return useSyncExternalStore(
     (notify) => {
@@ -111,8 +92,4 @@ export function useAppearance(): Appearance {
     },
     () => state,
   );
-}
-
-export function useGlyphs(): GlyphSet {
-  return GLYPH_SETS[useAppearance().glyphs];
 }

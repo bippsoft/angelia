@@ -1,12 +1,11 @@
+import { Icon } from "@angelia/ui";
 import { useParams } from "@tanstack/react-router";
 import { useEffect } from "react";
 
-import { useGlyphs } from "../appearance.ts";
 import { openTask, TASK_STATES, useTasks } from "../tasks.ts";
 
 /** One task's fields, until the chat surface takes this screen over. */
 export function TaskPage() {
-  const glyphs = useGlyphs();
   const view = useTasks();
   const { taskId } = useParams({ strict: false });
 
@@ -34,10 +33,7 @@ export function TaskPage() {
       <dl>
         <dt>State</dt>
         <dd data-state={task.state}>
-          <span className="glyph" aria-hidden="true">
-            {glyphs[state.glyph]}
-          </span>{" "}
-          {state.label}
+          <Icon name={state.icon} /> {state.label}
         </dd>
         <dt>Agent</dt>
         <dd>{task.agent}</dd>

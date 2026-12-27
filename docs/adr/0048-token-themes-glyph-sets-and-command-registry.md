@@ -20,7 +20,7 @@ Three facts constrain the design. The coordinator sends `Content-Security-Policy
 
 **The chosen theme.** The client stores the chosen theme whole in `localStorage` under `angelia.theme`, so a supplied theme applies before the first paint. Once `themes.json` loads, the stored theme is replaced by its current version, or by the built-in theme of its scheme when the deployment no longer supplies it. Without a stored choice the client follows `prefers-color-scheme`. The choice belongs to the browser and not to the account. [ADR 0060](0060-client-settings.md) supersedes the last sentence. The chosen palette becomes the `palette` setting of the user, stored on the coordinator, and `angelia.theme` stays on the device as the cache that applies before the first paint. An unset `palette` keeps the `prefers-color-scheme` rule. Until the settings issue of ADR 0060 lands, this paragraph stays in force.
 
-**Glyph sets.** `unicode`, `nerd` and `ascii` name the same 26 glyphs, which cover tool card states, todo states, disclosure, thinking, approvals, questions, the prompt, status line segments, the connection, the task states of the session sidebar and its unread mark. `unicode` stays out of the private use area, `nerd` takes its code points from the Nerd Fonts private use area, and `ascii` holds printable ASCII only. The default font list ends with `Symbols Nerd Font Mono`, so `nerd` renders wherever that font is installed. `unicode` is the default, and the choice is stored under `angelia.glyphs`. ADR 0059 supersedes the glyph sets with the icon sprite in `docs/design/icons/sprite.svg`. Issue #120 removes the sets, the `Symbols Nerd Font Mono` fallback and the `angelia.glyphs` setting, and until it lands the sets stay as described here.
+**Icons.** This record first defined three glyph sets, `unicode`, `nerd` and `ascii`, which named the same 26 glyphs, with `Symbols Nerd Font Mono` at the end of the default font list and the choice stored under `angelia.glyphs`. [ADR 0059](0059-interface-design.md) replaced them with the 34 icons of `docs/design/icons/sprite.svg`, and issue #120 removed the sets, the font fallback and the setting. `ICONS` in `@angelia/ui` holds each icon as its SVG shapes, and `Icon` draws one at 15 px and hides it from assistive technology. The client deletes a stored `angelia.glyphs` at start.
 
 **Command registry.** `CommandRegistry` in `@angelia/ui` holds every user action. A command has a dotted lowercase id such as `session.logout`, a title, a group, an optional shortcut, an optional `enabled` predicate and a `run` function. `register` returns the function that removes what it added, so a screen registers its commands in an effect and they live as long as the screen is mounted. A repeated id or a shortcut that another command holds throws, and nothing from that call is added.
 
@@ -37,8 +37,7 @@ The first commands and their default shortcuts are these.
 | `palette.open` | `Mod+K` |
 | `help.shortcuts` | `?` |
 | `theme.next` | `Alt+T` |
-| `glyphs.next` | `Alt+G` |
-| `theme.use.<id>` and `glyphs.use.<name>` | palette only |
+| `theme.use.<id>` | palette only |
 | `session.logout` | `Alt+Shift+Q` |
 | `connection.retry` | `Alt+R` |
 
@@ -50,7 +49,7 @@ ADR 0059 adds `details.toggle` on `Alt+D` and `inspector.toggle` on `Alt+I`, and
 
 ## Consequences
 
-The web client and the desktop app share the token format, the glyph sets and the registry, since `@angelia/ui` reads no browser global. The desktop app of #62 passes its own platform and storage, while `apps/web/src/commands.ts` and `apps/web/src/appearance.ts` hold the browser wiring. ADR 0060 names that storage, which is `client.json` in the app's configuration directory, reached through two commands of the app.
+The web client and the desktop app share the token format, the icons and the registry, since `@angelia/ui` reads no browser global. The desktop app of #62 passes its own platform and storage, while `apps/web/src/commands.ts` and `apps/web/src/appearance.ts` hold the browser wiring. ADR 0060 names that storage, which is `client.json` in the app's configuration directory, reached through two commands of the app.
 
 Adding a color token is a breaking change for supplied themes, since every theme must set every token. The Nix build reports the missing token, so a deployment learns of it before its users do. Hex colors rule out named colors and gradients in themes.
 
@@ -58,4 +57,4 @@ Every new action costs one command entry. A shortcut conflict throws when the se
 
 The registry has no rebinding yet. User bindings would replace the default shortcut of a command by id, and the conflict check already covers them. ADR 0060 adds them as the `shortcuts` setting of the user. An override replaces the default by id, a default that collides with another command's override is left unbound, and the throw stays for two colliding defaults.
 
-The unit tests of `@angelia/ui` run in the `web-test` check, and `apps/web/e2e/commands.spec.ts` drives the palette, the shortcut list, the theme and glyph commands and a theme served as `themes.json` in the `web-e2e` check.
+The unit tests of `@angelia/ui` run in the `web-test` check, and `apps/web/e2e/commands.spec.ts` drives the palette, the shortcut list, the theme commands, a theme served as `themes.json` and the default fonts in the `web-e2e` check.

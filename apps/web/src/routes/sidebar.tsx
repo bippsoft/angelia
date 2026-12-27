@@ -1,9 +1,9 @@
 import { needsUser } from "@angelia/client";
 import type { Task } from "@angelia/protocol";
+import { Icon } from "@angelia/ui";
 import { Link, useParams, useRouter } from "@tanstack/react-router";
 import { useEffect, useMemo } from "react";
 
-import { useGlyphs } from "../appearance.ts";
 import { registry } from "../commands.ts";
 import {
   currentTasks,
@@ -16,7 +16,6 @@ import {
 
 /** The session sidebar of ADR 0058, one row per task that is not archived. */
 export function Sidebar() {
-  const glyphs = useGlyphs();
   const view = useTasks();
   const tasks = useMemo(() => sidebarTasks(view.tasks), [view.tasks]);
   const { taskId } = useParams({ strict: false });
@@ -112,19 +111,15 @@ export function Sidebar() {
                   data-attention={needsUser(task.state) ? "" : undefined}
                   aria-current={task.id === taskId ? "page" : undefined}
                 >
-                  <span className="glyph" aria-hidden="true">
-                    {glyphs[state.glyph]}
-                  </span>
+                  <Icon name={state.icon} />
                   <span className="task-name">{task.repository}</span>
                   {isUnread(view, task) && (
                     <span className="unread" title="Changed since opened">
-                      <span aria-hidden="true">{glyphs.unread}</span>
                       <span className="visually-hidden">unread</span>
                     </span>
                   )}
                   <span className="task-meta">
-                    {task.agent}{" "}
-                    <span aria-hidden="true">{glyphs.separator}</span>{" "}
+                    {task.agent} ·{" "}
                     <span className="task-state">{state.label}</span>
                   </span>
                 </Link>

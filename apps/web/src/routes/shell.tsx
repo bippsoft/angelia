@@ -15,7 +15,6 @@ import {
 } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 
-import { useGlyphs } from "../appearance.ts";
 import { registry } from "../commands.ts";
 import {
   api,
@@ -140,7 +139,6 @@ export function Shell() {
 }
 
 function ConnectionStatus({ state }: { state: ConnectionState }) {
-  const glyphs = useGlyphs();
   const [now, setNow] = useState(() => Date.now());
   const waiting = state.status === "waiting";
 
@@ -171,13 +169,7 @@ function ConnectionStatus({ state }: { state: ConnectionState }) {
 
   return (
     <span className="connection" data-state={state.status}>
-      <span className="glyph" aria-hidden="true">
-        {state.status === "open"
-          ? glyphs.connected
-          : state.status === "closed" || state.status === "idle"
-            ? glyphs.disconnected
-            : glyphs.connecting}
-      </span>
+      <span className="status-mark" aria-hidden="true" />
       <span role="status" aria-label="Connection">
         {label}
       </span>

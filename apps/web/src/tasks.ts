@@ -3,7 +3,7 @@
 // later change, and `mergeTasks` keeps the higher revision of each task.
 import { mergeTasks } from "@angelia/client";
 import type { Task, TaskId, TaskState } from "@angelia/protocol";
-import type { GlyphName } from "@angelia/ui";
+import type { IconName } from "@angelia/ui";
 import { useSyncExternalStore } from "react";
 
 import { client } from "./connection.ts";
@@ -18,19 +18,23 @@ export interface TaskView {
   error: string | undefined;
 }
 
-/** How the sidebar and the task screen show each state. */
+/**
+ * How the sidebar and the task screen show each state, with the icons of
+ * ADR 0059. That record gives archived tasks no icon, since the sidebar puts
+ * them away, so an archived task opened by its address shows the dot.
+ */
 export const TASK_STATES: Readonly<
-  Record<TaskState, { glyph: GlyphName; label: string }>
+  Record<TaskState, { icon: IconName; label: string }>
 > = {
-  created: { glyph: "pending", label: "Created" },
-  preparing: { glyph: "preparing", label: "Preparing" },
-  running: { glyph: "running", label: "Running" },
-  waiting: { glyph: "approval", label: "Waiting on you" },
-  review: { glyph: "review", label: "Ready for review" },
-  landing: { glyph: "landing", label: "Landing" },
-  landed: { glyph: "success", label: "Landed" },
-  failed: { glyph: "failure", label: "Failed" },
-  archived: { glyph: "archived", label: "Archived" },
+  created: { icon: "dot", label: "Created" },
+  preparing: { icon: "dot", label: "Preparing" },
+  running: { icon: "run", label: "Running" },
+  waiting: { icon: "alert", label: "Waiting on you" },
+  review: { icon: "eye", label: "Ready for review" },
+  landing: { icon: "up", label: "Landing" },
+  landed: { icon: "check", label: "Landed" },
+  failed: { icon: "x", label: "Failed" },
+  archived: { icon: "dot", label: "Archived" },
 };
 
 const EMPTY: TaskView = {

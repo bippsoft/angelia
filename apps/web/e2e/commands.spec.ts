@@ -1,5 +1,5 @@
 // The command registry, its palette and its shortcut list, and the token
-// themes and glyph sets the appearance commands switch between.
+// themes the appearance commands switch between.
 import type { Page } from "@playwright/test";
 
 import { connection, expect, isMac, logIn, test } from "./fixtures.ts";
@@ -71,9 +71,7 @@ test("the shortcut list is generated from the registry", async ({
     "palette.open": `${mod}Open the command palette`,
     "help.shortcuts": "?Show keyboard shortcuts",
     "theme.next": /^(Alt\+T|\u2325T)Next theme$/,
-    "glyphs.next": /^(Alt\+G|\u2325G)Next glyph set$/,
     "theme.use.angelia-light": "paletteTheme: Angelia light",
-    "glyphs.use.nerd": "paletteGlyphs: nerd",
     "session.logout": /^(Alt\+Shift\+Q|\u2325\u21e7Q)Log out$/,
     "connection.retry": /^(Alt\+R|\u2325R)Reconnect now$/,
     "sidebar.next": /^(Alt\+J|\u2325J)Next session$/,
@@ -153,19 +151,24 @@ test("themes from themes.json join the built-in themes", async ({
   expect(await rootProperty(page, "--font-size")).toBe("15px");
 });
 
-test("shortcuts cycle the glyph set and log out", async ({
+test("the glyph commands are gone and a shortcut logs out", async ({
   page,
   coordinator,
 }) => {
   await coordinator.bootstrapOwner();
+  await page.addInitScript(() =>
+    localStorage.setItem("angelia.glyphs", JSON.stringify("nerd")),
+  );
   await logIn(page);
-  const glyph = page.locator(".connection .glyph");
-  await expect(glyph).toHaveText("\u25cf");
+  expect(
+    await page.evaluate(() => localStorage.getItem("angelia.glyphs")),
+  ).toBeNull();
+
   await page.locator("body").click();
-  await page.keyboard.press("Alt+G");
-  await expect(glyph).toHaveText("\uf1e6");
-  await page.keyboard.press("Alt+G");
-  await expect(glyph).toHaveText("+");
+  await page.keyboard.press((await isMac(page)) ? "Meta+K" : "Control+K");
+  await page.getByRole("combobox", { name: "Command" }).fill("glyph");
+  await expect(page.getByText("No command matches.")).toBeVisible();
+  await page.keyboard.press("Escape");
   await expect(connection(page)).toHaveText("Connected");
 
   await page.keyboard.press("Alt+Shift+Q");

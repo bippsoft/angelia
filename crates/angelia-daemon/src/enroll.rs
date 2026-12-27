@@ -103,6 +103,8 @@ pub struct Options {
     pub join_token_file: Option<PathBuf>,
     pub credentials_dir: Option<PathBuf>,
     pub name: Option<String>,
+    /// The directory the agent binaries come from under ADR 0065.
+    pub agent_dir: Option<PathBuf>,
 }
 
 /// What the state directory records about the enrollment.

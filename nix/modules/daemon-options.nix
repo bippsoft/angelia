@@ -24,8 +24,9 @@ in
       defaultText = lib.literalExpression "angelia.packages.\${system}.daemon-tools";
       description = ''
         The `claude`, `codex`, `jj`, `git` and `direnv` binaries the daemon
-        runs, put first on its `PATH`. The default holds the unfree `claude`
-        binary of ADR 0032.
+        runs, put first on its `PATH`. The daemon starts `claude` and `codex`
+        from its `bin` only, and never from the `PATH` of a task environment.
+        The default holds the unfree `claude` binary of ADR 0032.
       '';
     };
 

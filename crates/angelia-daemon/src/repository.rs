@@ -103,6 +103,10 @@ pub struct Tools {
     pub git: PathBuf,
     pub direnv: PathBuf,
     pub home: Option<PathBuf>,
+    /// The directory holding `claude` and `codex` under ADR 0065, which the
+    /// modules set to the `bin` of the tools package. Without it the daemon
+    /// starts no agent.
+    pub agents: Option<PathBuf>,
 }
 
 impl Default for Tools {
@@ -112,6 +116,7 @@ impl Default for Tools {
             git: PathBuf::from("git"),
             direnv: PathBuf::from("direnv"),
             home: None,
+            agents: None,
         }
     }
 }

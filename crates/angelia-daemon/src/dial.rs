@@ -27,6 +27,11 @@
 //! `environment/status` under ADR 0062, go out on the connection open at
 //! the time, and those queued when an answer is ready go out before it.
 //!
+//! On each new connection the daemon reports the state of every task whose
+//! agent it supervised since it started, under ADR 0065, which repairs the
+//! reports a lost connection missed. On SIGTERM or SIGINT it first stops
+//! every agent, and the reports of those stops go out before the close.
+//!
 //! The run ends on SIGTERM or SIGINT with close code 1001, on a refused
 //! token, on close code 4003, and on a problem on this host such as an
 //! unwritable state directory.
@@ -148,11 +153,21 @@ pub async fn run(
     timing: Timing,
     shutdown: impl Future<Output = ()>,
 ) -> Result<(), EnrollError> {
+    let tools = Tools {
+        agents: options.agent_dir.clone(),
+        ..Tools::default()
+    };
+    let host = Arc::new(Host::load(&options.state_dir, tools)?);
+    // A stop by SIGTERM or SIGINT completes once every agent has stopped.
+    let shutdown = async {
+        shutdown.await;
+        host.agents.shutdown().await;
+    };
     let mut shutdown = std::pin::pin!(shutdown);
     let mut dialer = Dialer {
         coordinator: &options.coordinator,
         state: &options.state_dir,
-        host: Arc::new(Host::load(&options.state_dir, Tools::default())?),
+        host: Arc::clone(&host),
         timing,
         backoff: Backoff::new(timing.backoff_first, timing.backoff_cap),
         token: SecretString::from(String::new()),
@@ -295,10 +310,16 @@ impl<'a> Dialer<'a> {
         let mut rotation: Option<Rotation<'a>> = None;
         let mut answers: JoinSet<Option<String>> = JoinSet::new();
         let mut notices = self.host.notices.subscribe();
+        self.host.agents.report_again();
 
         loop {
             tokio::select! {
                 () = shutdown.as_mut() => {
+                    for text in queued(&mut notices) {
+                        if socket.send(Message::Text(text.into())).await.is_err() {
+                            break;
+                        }
+                    }
                     close(&mut socket, CloseCode::Away, "the daemon is stopping").await;
                     return Ended::Stopped;
                 }
@@ -383,6 +404,14 @@ impl<'a> Dialer<'a> {
 /// `tokio::select!` alone does not, since it picks among ready branches at
 /// random. A lagged receiver skips the notifications it missed.
 fn after_queued(notices: &mut broadcast::Receiver<String>, answer: String) -> Vec<String> {
+    let mut texts = queued(notices);
+    texts.push(answer);
+    texts
+}
+
+/// The notifications already queued on `notices`. A lagged receiver skips
+/// the notifications it missed.
+fn queued(notices: &mut broadcast::Receiver<String>) -> Vec<String> {
     let mut texts = Vec::new();
     loop {
         match notices.try_recv() {
@@ -393,7 +422,6 @@ fn after_queued(notices: &mut broadcast::Receiver<String>, answer: String) -> Ve
             }
         }
     }
-    texts.push(answer);
     texts
 }
 

@@ -134,6 +134,8 @@ in
         config.nix.package
       ];
       environment.HOME = if developer == null then cfg.stateDir else developerHome;
+      # Agents start only from the tools package, under ADR 0065.
+      environment.ANGELIA_DAEMON_AGENT_DIR = "${cfg.toolsPackage}/bin";
 
       serviceConfig = {
         Type = "exec";

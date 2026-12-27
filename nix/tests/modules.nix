@@ -395,6 +395,7 @@ pkgs.testers.runNixOSTest {
           machine.succeed("test \"$(stat -c '%U %a' /var/lib/angelia-daemon)\" = 'angelia-daemon 700'")
           environment = show("angelia-daemon.service", "Environment").split()
           assert "HOME=/var/lib/angelia-daemon" in environment, environment
+          assert "ANGELIA_DAEMON_AGENT_DIR=${testTools}/bin" in environment, environment
           path = next(e for e in environment if e.startswith("PATH=")).removeprefix("PATH=").split(":")
           assert "${testTools}/bin" in path, path
           # Each tool the daemon runs resolves on that `PATH`, or the first

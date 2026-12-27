@@ -92,6 +92,10 @@ coset = { version = "0.4.2", default-features = false, features = ["std"] }
 # on the same aws-lc-rs provider, so no private key sits in the repository.
 rcgen = { version = "0.14.12", default-features = false, features = ["aws_lc_rs", "crypto", "pem"] }
 
+# The daemon signals the process group of each agent under ADR 0065. `libc`
+# already enters the graph through tokio.
+libc = "0.2.192"
+
 # Protocol types, framing and schema generation in `angelia-protocol`.
 schemars = { version = "1.2.3", features = ["raw_value"] }
 serde_json = { version = "1.0.157", features = ["raw_value"] }

@@ -11,6 +11,11 @@
 //! method differs from its kind is an invalid request, as ADR 0008 requires
 //! of a receiver. Notifications and responses get no answer.
 //!
+//! A `task/archived` notification from the coordinator stops the agent of
+//! the task under ADR 0065, and `environment/resolve` is refused while the
+//! agent of its task runs, since ADR 0061 relies on no agent running in a
+//! workspace while its `.envrc` loads.
+//!
 //! While a devShell builds under ADR 0062, the daemon sends
 //! `environment/status` under the routing of the request without `client`
 //! and `request`, so the coordinator passes it to every client of the
@@ -20,12 +25,14 @@
 use std::path::Path;
 use std::sync::Arc;
 
+use angelia_protocol::agent::TaskArchived;
 use angelia_protocol::environment::{
     EnvironmentResolveParams, EnvironmentStatus, EnvrcApproveParams,
 };
 use angelia_protocol::method::{
     EnvironmentResolve, EnvironmentStatusNotice, EnvrcApprove, NotificationMethod, RepositoryList,
-    RepositoryRegister, RequestMethod, WorkspaceCreate, WorkspaceDiffRead, WorkspaceRemove,
+    RepositoryRegister, RequestMethod, TaskArchivedNotice, WorkspaceCreate, WorkspaceDiffRead,
+    WorkspaceRemove,
 };
 use angelia_protocol::repository::{
     RepositoryListParams, RepositoryListResult, RepositoryRegisterParams, Vcs,
@@ -39,6 +46,7 @@ use angelia_protocol::{
 };
 use serde_json::Value;
 
+use crate::agent::Supervisor;
 use crate::enroll::EnrollError;
 use crate::environment::envrc::Approvals;
 use crate::environment::flake::DevShells;
@@ -53,6 +61,7 @@ pub struct Host {
     pub workspaces: Workspaces,
     pub approvals: Approvals,
     pub devshells: DevShells,
+    pub agents: Supervisor,
     /// The text of each notification the daemon sends on its own, which
     /// the open connection passes to the coordinator.
     pub notices: tokio::sync::broadcast::Sender<String>,
@@ -63,12 +72,14 @@ const NOTICES: usize = 64;
 
 impl Host {
     pub fn load(state: &Path, tools: Tools) -> Result<Self, EnrollError> {
+        let notices = tokio::sync::broadcast::channel(NOTICES).0;
         Ok(Self {
+            agents: Supervisor::new(tools.agents.clone(), state, notices.clone()),
             registry: Registry::load(state, tools)?,
             workspaces: Workspaces::load(state)?,
             approvals: Approvals::load(state)?,
             devshells: DevShells::new(state, "nix".into()),
-            notices: tokio::sync::broadcast::channel(NOTICES).0,
+            notices,
         })
     }
 
@@ -110,7 +121,16 @@ pub async fn answer(host: Arc<Host>, text: String) -> Option<String> {
                 Err(error) => Response::error(Some(id), error),
             }
         }
-        Ok(Message::Notification(_) | Message::Response(_)) => return None,
+        Ok(Message::Notification(notification)) => {
+            if notification.method == TaskArchivedNotice::NAME {
+                match params::<TaskArchived>(notification.params) {
+                    Ok(archived) => host.agents.archived(&archived.task).await,
+                    Err(error) => eprintln!("Ignored a `task/archived`: {}.", error.message),
+                }
+            }
+            return None;
+        }
+        Ok(Message::Response(_)) => return None,
         // A frame that did not decode has no id to read.
         Err(error) => Response::error(
             envelope.routing.request.clone(),
@@ -195,6 +215,13 @@ async fn call(host: &Host, routing: &Routing, request: Request) -> Result<Value,
         EnvironmentResolve::NAME => {
             let params: EnvironmentResolveParams = params(request.params)?;
             let workspace = workspace_of(host, &params.task).await?;
+            if host.agents.is_running(&params.task) {
+                return Err(EnvironmentError::Refused(format!(
+                    "the agent of task {} runs, so stop it before its environment resolves again",
+                    params.task
+                ))
+                .to_error_object());
+            }
             let sources = Sources {
                 approvals: &host.approvals,
                 devshells: &host.devshells,
@@ -511,6 +538,11 @@ mod tests {
             routed(
                 "item/delta",
                 json!({"jsonrpc": "2.0", "method": "item/delta"}),
+            ),
+            // The archive of a task without an agent stops nothing.
+            routed(
+                "task/archived",
+                json!({"jsonrpc": "2.0", "method": "task/archived", "params": {"task": "ta-1"}}),
             ),
             "not json".to_owned(),
         ] {

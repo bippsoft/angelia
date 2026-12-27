@@ -47,7 +47,10 @@ impl ResolvedEnvironment {
     /// Gives `command` this environment on top of the daemon's own.
     #[cfg_attr(
         not(test),
-        expect(dead_code, reason = "issue #35 starts agents in the environment")
+        expect(
+            dead_code,
+            reason = "the adapters of issues #36 and #39 start agents in the environment"
+        )
     )]
     pub fn apply(&self, command: &mut tokio::process::Command) {
         for name in DIRENV_STATE

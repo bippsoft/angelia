@@ -129,7 +129,8 @@ in
     };
 
   # The daemon with `toolsPackage` put first on the `PATH` it inherits, so the
-  # pinned tools win and the user's own commands stay reachable.
+  # pinned tools win and the user's own commands stay reachable. Agents start
+  # only from the `bin` of `toolsPackage`, under ADR 0065.
   daemonLauncher =
     pkgs: cfg:
     pkgs.runCommand "angelia-daemon-launcher"
@@ -139,6 +140,7 @@ in
       }
       ''
         makeBinaryWrapper ${lib.getExe cfg.package} $out/bin/angelia-daemon \
-          --prefix PATH : ${cfg.toolsPackage}/bin
+          --prefix PATH : ${cfg.toolsPackage}/bin \
+          --set ANGELIA_DAEMON_AGENT_DIR ${cfg.toolsPackage}/bin
       '';
 }

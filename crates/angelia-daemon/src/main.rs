@@ -6,6 +6,11 @@ use std::process::ExitCode;
 use clap::{Args, Parser, Subcommand};
 use url::Url;
 
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "the adapters of issues #36 and #39 start agents")
+)]
+mod agent;
 mod client;
 mod dial;
 mod enroll;
@@ -59,6 +64,12 @@ struct CoordinatorArgs {
     /// Name the coordinator shows for this daemon, such as its host name.
     #[arg(long, value_name = "NAME")]
     name: Option<String>,
+
+    /// Directory holding the `claude` and `codex` binaries the daemon starts
+    /// agents from, which the modules set to the `bin` of the tools package.
+    /// Without it the daemon starts no agent.
+    #[arg(long, value_name = "PATH", env = "ANGELIA_DAEMON_AGENT_DIR")]
+    agent_dir: Option<PathBuf>,
 
     /// Directory holding the daemon token. Defaults to the first entry of
     /// `STATE_DIRECTORY`, then `/var/lib/angelia-daemon`.
@@ -122,6 +133,7 @@ where
             join_token_file: args.join_token_file,
             credentials_dir: env_path("CREDENTIALS_DIRECTORY"),
             name: args.name,
+            agent_dir: args.agent_dir,
         });
     let result = match result {
         Ok(options) => runtime.block_on(command(options)),
@@ -226,5 +238,23 @@ mod tests {
             env("coordinator").as_deref(),
             Some("ANGELIA_DAEMON_COORDINATOR_URL")
         );
+        assert_eq!(
+            env("agent_dir").as_deref(),
+            Some("ANGELIA_DAEMON_AGENT_DIR")
+        );
+    }
+
+    #[test]
+    fn no_variable_that_configures_the_daemon_reaches_an_agent() {
+        let command = Cli::command();
+        for subcommand in command.get_subcommands() {
+            for name in subcommand.get_arguments().filter_map(|arg| arg.get_env()) {
+                let name = name.to_string_lossy();
+                assert!(
+                    crate::agent::DAEMON_VARIABLES.contains(&name.as_ref()),
+                    "{name}"
+                );
+            }
+        }
     }
 }

@@ -306,6 +306,7 @@ fn options(url: url::Url, dir: &TempDir, token: Option<&str>) -> Options {
         join_token_file: Some(join),
         credentials_dir: None,
         name: None,
+        agent_dir: None,
     }
 }
 

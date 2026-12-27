@@ -121,6 +121,24 @@ impl Tools {
         args: &[&str],
         timeout: Duration,
     ) -> Result<String, RegisterError> {
+        let stdout = self.output_for(tool, args, &[], timeout).await?;
+        String::from_utf8(stdout)
+            .map(|stdout| stdout.trim().to_owned())
+            .map_err(|_| RegisterError::Tool {
+                tool,
+                message: "the output is not UTF-8".to_owned(),
+            })
+    }
+
+    /// Runs `tool` with `args` and the variables `env`, and returns its
+    /// standard output as it is, or fails as [`Tools::run_for`] does.
+    pub(crate) async fn output_for(
+        &self,
+        tool: &'static str,
+        args: &[&str],
+        env: &[(&str, &Path)],
+        timeout: Duration,
+    ) -> Result<Vec<u8>, RegisterError> {
         let program = if tool == "jj" { &self.jj } else { &self.git };
         let mut command = tokio::process::Command::new(program);
         command
@@ -129,12 +147,14 @@ impl Tools {
             .kill_on_drop(true)
             // The daemon's own environment must not point git elsewhere.
             .env_remove("GIT_DIR")
-            .env_remove("GIT_WORK_TREE");
+            .env_remove("GIT_WORK_TREE")
+            .env_remove("GIT_INDEX_FILE");
         if let Some(home) = &self.home {
             command
                 .env("HOME", home)
                 .env("XDG_CONFIG_HOME", home.join(".config"));
         }
+        command.envs(env.iter().copied());
         let failed = |message: String| RegisterError::Tool { tool, message };
         let output = tokio::time::timeout(timeout, command.output())
             .await
@@ -144,9 +164,7 @@ impl Tools {
             let stderr = String::from_utf8_lossy(&output.stderr);
             return Err(failed(stderr.trim().to_owned()));
         }
-        String::from_utf8(output.stdout)
-            .map(|stdout| stdout.trim().to_owned())
-            .map_err(|_| failed("the output is not UTF-8".to_owned()))
+        Ok(output.stdout)
     }
 
     /// Fails unless `tool --version` reports `floor` or later.

@@ -52,6 +52,9 @@ pub enum WorkspaceError {
     #[error("no repository `{0}` is registered on this daemon")]
     UnknownRepository(String),
 
+    #[error("`{0}` is not the full hexadecimal id of a git tree in this workspace")]
+    Tree(String),
+
     #[error("{0}")]
     Refused(String),
 
@@ -66,9 +69,9 @@ impl WorkspaceError {
     /// The JSON-RPC error a client receives for this refusal.
     pub fn to_error_object(&self) -> ErrorObject {
         let code = match self {
-            WorkspaceError::TaskId(_) | WorkspaceError::UnknownRepository(_) => {
-                error_code::INVALID_PARAMS
-            }
+            WorkspaceError::TaskId(_)
+            | WorkspaceError::UnknownRepository(_)
+            | WorkspaceError::Tree(_) => error_code::INVALID_PARAMS,
             WorkspaceError::State(_) => error_code::INTERNAL_ERROR,
             WorkspaceError::Refused(_) | WorkspaceError::Tool(_) => error_code::WORKSPACE_REFUSED,
         };
@@ -463,6 +466,8 @@ fn remove_dir(path: &Path) -> Result<(), EnrollError> {
         _ => Ok(()),
     }
 }
+
+mod diff;
 
 #[cfg(test)]
 mod tests;

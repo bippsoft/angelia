@@ -2,8 +2,8 @@
 //!
 //! The daemon answers `repository/register` and `repository/list` of
 //! ADR 0055 from its [`Registry`], `workspace/create` and `workspace/remove`
-//! of ADR 0057 from its [`Workspaces`], and every other request with method
-//! not found. The answer keeps the routing of the request, which names the
+//! of ADR 0057 and `workspace/diff` of ADR 0063 from its [`Workspaces`], and
+//! every other request with method not found. The answer keeps the routing of the request, which names the
 //! client in `routing.client` and the id in `routing.request`, so the
 //! coordinator returns it to the client that asked. A request whose payload
 //! method differs from its kind is an invalid request, as ADR 0008 requires
@@ -13,13 +13,14 @@ use std::path::Path;
 use std::sync::Arc;
 
 use angelia_protocol::method::{
-    RepositoryList, RepositoryRegister, RequestMethod, WorkspaceCreate, WorkspaceRemove,
+    RepositoryList, RepositoryRegister, RequestMethod, WorkspaceCreate, WorkspaceDiffRead,
+    WorkspaceRemove,
 };
 use angelia_protocol::repository::{
     RepositoryListParams, RepositoryListResult, RepositoryRegisterParams, Vcs,
 };
 use angelia_protocol::workspace::{
-    WorkspaceCreateParams, WorkspaceRemoveParams, WorkspaceRemoveResult,
+    WorkspaceCreateParams, WorkspaceDiffParams, WorkspaceRemoveParams, WorkspaceRemoveResult,
 };
 use angelia_protocol::{Envelope, ErrorObject, Message, Params, Request, Response, error_code};
 use serde_json::Value;
@@ -126,6 +127,18 @@ async fn call(host: &Host, request: Request) -> Result<Value, ErrorObject> {
                 println!("Removed the workspace of task {}.", params.task);
             }
             result::<WorkspaceRemove>(&WorkspaceRemoveResult { removed })
+        }
+        WorkspaceDiffRead::NAME => {
+            let params: WorkspaceDiffParams = params(request.params)?;
+            let diff = host
+                .workspaces
+                .diff(registry, &params)
+                .await
+                .map_err(|error| {
+                    eprintln!("Refused the diff of task {}: {error}.", params.task);
+                    error.to_error_object()
+                })?;
+            result::<WorkspaceDiffRead>(&diff)
         }
         method => Err(ErrorObject::new(
             error_code::METHOD_NOT_FOUND,
@@ -296,6 +309,14 @@ mod tests {
             request("workspace/remove", json!({"task": "ta-1"})),
         ));
         assert_eq!(answer["payload"]["result"], json!({"removed": false}));
+        let answer = parse(answer_in(
+            &temp,
+            request("workspace/diff", json!({"task": "ta-1"})),
+        ));
+        assert_eq!(
+            answer["payload"]["error"]["code"],
+            error_code::WORKSPACE_REFUSED
+        );
     }
 
     #[test]

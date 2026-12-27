@@ -171,3 +171,19 @@ test("shortcuts cycle the glyph set and log out", async ({
   await page.keyboard.press("Alt+Shift+Q");
   await expect(page).toHaveURL(/\/login$/);
 });
+
+test("the default font pair loads from the build under the coordinator's policy", async ({
+  page,
+  coordinator,
+}) => {
+  await coordinator.bootstrapOwner();
+  await page.goto("/login");
+  const loaded = await page.evaluate(async () => {
+    const faces = await Promise.all([
+      document.fonts.load('400 13px "IBM Plex Sans"', "Angelia"),
+      document.fonts.load('700 13px "Geist Mono"', "Angelia"),
+    ]);
+    return faces.flat().map((face) => `${face.family} ${face.status}`);
+  });
+  expect(loaded).toEqual(["IBM Plex Sans loaded", "Geist Mono loaded"]);
+});

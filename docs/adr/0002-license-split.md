@@ -5,6 +5,7 @@
 - Amended: 2026-12-23, `webpki-root-certs` exception added under ADR 0034
 - Amended: 2026-12-23, `isbot` exception added under ADR 0046
 - Amended: 2026-12-23, five MPL-2.0 exceptions for the desktop app added under ADR 0053
+- Amended: 2026-12-26, two OFL-1.1 font exceptions added under ADR 0064
 
 ## Context
 
@@ -26,6 +27,8 @@ Build-time dependencies that never ship in a published artifact may carry MPL-2.
 `webpki-root-certs` may carry CDLA-Permissive-2.0 through the same kind of named exception. It is Mozilla's root certificate list as data, and `rustls-platform-verifier` builds it only for `wasm32`, which no Angelia program targets, as [ADR 0034](0034-rustls-crypto-provider.md) records.
 
 The desktop app may carry five MPL-2.0 crates through named exceptions in `apps/desktop/deny.toml`, which [ADR 0053](0053-desktop-app.md) makes the deny configuration of its own Cargo workspace. `option-ext` ships in the binary, since `tauri` reads the user's directories through `dirs` and `dirs-sys`, which needs it. `cssparser`, `cssparser-macros`, `dtoa-short` and `selectors` run only at build time, when `tauri-build` and `tauri-codegen` parse the HTML of the web build. Each crate ships unmodified, and MPL-2.0 applies per file, so it covers the files of those crates and sets no terms for the rest of the app. The exceptions hold for the desktop workspace alone, and the root `deny.toml` does not name them.
+
+`@fontsource/ibm-plex-sans` and `@fontsource/geist-mono` may carry OFL-1.1 through the same kind of named exception, although their font files ship in the web bundle. They hold IBM Plex Sans and Geist Mono, the default pair of [ADR 0059](0059-interface-design.md). OFL-1.1 covers the font files alone and sets no terms for the code that loads them, and the build ships each license text beside the fonts, as [ADR 0064](0064-font-files-in-the-web-build.md) records.
 
 ## Consequences
 

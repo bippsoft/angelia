@@ -22,9 +22,19 @@
         ];
       };
 
-      # Packages whose license falls outside the allow list but may stay, since
-      # none of them ships in the web bundle.
+      # Packages whose license falls outside the allow list but may stay. The
+      # fonts ship in the web bundle under ADR 0064, and none of the others does.
       jsExceptions = [
+        # The default font pair of ADR 0059, whose font files and license
+        # texts the web build serves from its own origin.
+        {
+          name = "@fontsource/geist-mono";
+          allow = [ "OFL-1.1" ];
+        }
+        {
+          name = "@fontsource/ibm-plex-sans";
+          allow = [ "OFL-1.1" ];
+        }
         # Vite uses Lightning CSS to transform CSS at build time. The `*`
         # covers its native binary for each platform.
         {

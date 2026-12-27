@@ -59,6 +59,12 @@ importers:
       '@angelia/ui':
         specifier: workspace:*
         version: link:../../packages/ui
+      '@fontsource/geist-mono':
+        specifier: ^6.0.0
+        version: 6.0.0
+      '@fontsource/ibm-plex-sans':
+        specifier: ^6.0.0
+        version: 6.0.0
       '@tanstack/react-query':
         specifier: ^5.108.9
         version: 5.108.9(@types/react@19.3.4)(react@19.3.1)
@@ -244,6 +250,12 @@ packages:
   '@eslint/plugin-kit@0.7.3':
     resolution: {integrity: sha512-IkO+/KEUvwbVpiURZg+P7zF74z5Jxe0UgJxVni+RtoHQ6IZieXaO02kmadomap/q+l6bc/jdPGGqTjhuZnuz1Q==}
     engines: {node: ^20.19.0 || ^22.13.0 || >=24}
+
+  '@fontsource/geist-mono@6.0.0':
+    resolution: {integrity: sha512-5NU0l6cgrhvtJYQBkVYc+MOgL8xXwwguSAq0AR8h1HijkRTZfu2C4PXvqn0hYDQn0tFjD4Nu71nJvchVD6PFww==}
+
+  '@fontsource/ibm-plex-sans@6.0.0':
+    resolution: {integrity: sha512-L8r1xxGj/CtzvHP8wpyJlubDdzG34PE1cK9gjxedSpHmm1GEqUduYEDMSNCjClqUNqIq3sZil40djT9ZItIB3w==}
 
   '@humanfs/core@0.19.2':
     resolution: {integrity: sha512-UhXNm+CFMWcbChXywFwkmhqjs3PRCmcSa/hfBgLIb7oQ5HNb1wS0icWsGtSAUNgefHeI+eBrA8I1fxmbHsGdvA==}
@@ -1260,6 +1272,10 @@ snapshots:
     dependencies:
       '@eslint/core': 1.2.1
       levn: 0.4.1
+
+  '@fontsource/geist-mono@6.0.0': {}
+
+  '@fontsource/ibm-plex-sans@6.0.0': {}
 
   '@humanfs/core@0.19.2':
     dependencies:

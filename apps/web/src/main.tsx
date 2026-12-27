@@ -1,3 +1,9 @@
+// The default font pair of ADR 0059, served from the build under ADR 0064,
+// since the coordinator's `default-src 'self'` refuses a font from elsewhere.
+import "@fontsource/geist-mono/400.css";
+import "@fontsource/geist-mono/700.css";
+import "@fontsource/ibm-plex-sans/400.css";
+import "@fontsource/ibm-plex-sans/700.css";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { RouterProvider } from "@tanstack/react-router";
 import { StrictMode } from "react";

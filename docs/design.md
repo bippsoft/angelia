@@ -171,3 +171,4 @@ Angelia is in prerelease. No version numbers are cut until these milestones are 
 | [0061](adr/0061-envrc-approval-and-loading.md) | Approval and loading of `.envrc` |
 | [0062](adr/0062-flake-devshell-environments.md) | Flake devShell environments |
 | [0063](adr/0063-workspace-diffs.md) | Workspace diffs |
+| [0064](adr/0064-font-files-in-the-web-build.md) | Font files in the web build |

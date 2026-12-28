@@ -1,8 +1,8 @@
 //! The JSON-RPC methods of a session, the methods that register
-//! repositories, make task workspaces, resolve their environments and
-//! report their agents on a daemon, the methods a client calls on the
-//! coordinator itself, and the task methods between the coordinator and a
-//! daemon.
+//! repositories, make task workspaces, resolve their environments, report
+//! their agents and keep their review comments on a daemon, the methods a
+//! client calls on the coordinator itself, and the task methods between the
+//! coordinator and a daemon.
 //!
 //! Each method is a marker type that names the method and its params and
 //! result types, so a sender and a receiver agree on both from one place.
@@ -42,6 +42,9 @@
 //! | `landing/start` | request | client to daemon | [`LandingStartParams`] | [`SigningBinding`] |
 //! | `signing/request` | request | daemon to client | [`SigningRequestParams`] | [`SigningResult`] |
 //! | `signing/report` | notification | daemon to coordinator | [`SigningReport`] | |
+//! | `review/read` | request | client to daemon | [`ReviewReadParams`] | [`Review`] |
+//! | `review/save` | request | client to daemon | [`ReviewSaveParams`] | [`Review`] |
+//! | `review/submit` | request | client to daemon | [`ReviewSubmitParams`] | [`ReviewSubmitResult`] |
 
 use schemars::JsonSchema;
 use serde::de::DeserializeOwned;
@@ -55,6 +58,9 @@ use crate::environment::{
 };
 use crate::repository::{
     Repository, RepositoryListParams, RepositoryListResult, RepositoryRegisterParams,
+};
+use crate::review::{
+    Review, ReviewReadParams, ReviewSaveParams, ReviewSubmitParams, ReviewSubmitResult,
 };
 use crate::session::{Item, ItemId, Thread, Turn, TurnId};
 use crate::signing::{
@@ -125,6 +131,9 @@ pub fn direction(name: &str) -> Option<Direction> {
         LandingStart::NAME => LandingStart::DIRECTION,
         SigningRequest::NAME => SigningRequest::DIRECTION,
         SigningReportNotice::NAME => SigningReportNotice::DIRECTION,
+        ReviewRead::NAME => ReviewRead::DIRECTION,
+        ReviewSave::NAME => ReviewSave::DIRECTION,
+        ReviewSubmit::NAME => ReviewSubmit::DIRECTION,
         _ => return None,
     })
 }
@@ -367,6 +376,23 @@ method! {
     SigningReportNotice = "signing/report", notification SigningReport, DaemonToCoordinator
 }
 
+method! {
+    /// Reads the draft review comments of a task.
+    ReviewRead = "review/read", request ReviewReadParams => Review, ClientToDaemon
+}
+
+method! {
+    /// Replaces the draft review comments of a task, when they are still at
+    /// the revision the params name.
+    ReviewSave = "review/save", request ReviewSaveParams => Review, ClientToDaemon
+}
+
+method! {
+    /// Sends the draft review comments of a task to its agent as one prompt
+    /// in a new turn, and removes them from the drafts.
+    ReviewSubmit = "review/submit", request ReviewSubmitParams => ReviewSubmitResult, ClientToDaemon
+}
+
 /// The params of `thread/read`. The thread is `routing.thread`.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct ThreadReadParams {}
@@ -521,6 +547,9 @@ mod tests {
             LandingStart::NAME,
             SigningRequest::NAME,
             SigningReportNotice::NAME,
+            ReviewRead::NAME,
+            ReviewSave::NAME,
+            ReviewSubmit::NAME,
         ];
         assert_eq!(
             names,
@@ -554,6 +583,9 @@ mod tests {
                 "landing/start",
                 "signing/request",
                 "signing/report",
+                "review/read",
+                "review/save",
+                "review/submit",
             ]
         );
     }
@@ -615,6 +647,9 @@ mod tests {
             request::<LandingStart>(),
             request::<SigningRequest>(),
             notification::<SigningReportNotice>(),
+            request::<ReviewRead>(),
+            request::<ReviewSave>(),
+            request::<ReviewSubmit>(),
         ];
         for (name, _, bound) in bound {
             assert_eq!(direction(name), Some(bound), "{name}");
@@ -853,6 +888,29 @@ mod tests {
             notification_round_trip::<SigningReportNotice>(&report),
             report
         );
+        let read = ReviewReadParams {
+            task: "ta-1".into(),
+        };
+        assert_eq!(request_round_trip::<ReviewRead>(&read), read);
+        let save = ReviewSaveParams {
+            task: "ta-1".into(),
+            revision: 2,
+            comments: vec![crate::review::ReviewComment {
+                path: "src/lib.rs".into(),
+                side: crate::review::ReviewSide::Old,
+                start: 4,
+                end: 6,
+                text: "Keep this.".into(),
+            }],
+        };
+        assert_eq!(request_round_trip::<ReviewSave>(&save), save);
+        let submit = ReviewSubmitParams {
+            task: "ta-1".into(),
+            revision: 3,
+            message: Some("Two things.".into()),
+            agent: Some("codex".into()),
+        };
+        assert_eq!(request_round_trip::<ReviewSubmit>(&submit), submit);
 
         let started = TurnNotification {
             turn: Turn {
@@ -979,6 +1037,11 @@ mod tests {
         generator.subschema_for::<SigningRequestParams>();
         generator.subschema_for::<SigningResult>();
         generator.subschema_for::<SigningReport>();
+        generator.subschema_for::<ReviewReadParams>();
+        generator.subschema_for::<Review>();
+        generator.subschema_for::<ReviewSaveParams>();
+        generator.subschema_for::<ReviewSubmitParams>();
+        generator.subschema_for::<ReviewSubmitResult>();
         let expected = [
             "AccountSession = {display_name?, expires_at, tenant, user_id, username}",
             "AccountSessionParams = object",
@@ -1024,6 +1087,13 @@ mod tests {
             "RepositoryListParams = object",
             "RepositoryListResult = {repositories}",
             "RepositoryRegisterParams = {packages?, path, shell?}",
+            "Review = {comments, revision, task}",
+            "ReviewComment = {end, path, side?, start, text}",
+            "ReviewReadParams = {task}",
+            "ReviewSaveParams = {comments, revision, task}",
+            "ReviewSide = new | old",
+            "ReviewSubmitParams = {agent?, message?, revision, task}",
+            "ReviewSubmitResult = {review, turn}",
             "RuleId = string",
             "RuleTarget = call {input, tool} | file {path, tool} | directory {path, tool}",
             "SignatureHeader = gpgsig | gpgsig-sha256",

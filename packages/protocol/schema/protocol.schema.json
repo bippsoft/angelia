@@ -1530,6 +1530,173 @@
       "type": "object",
       "unevaluatedProperties": false
     },
+    "Review": {
+      "description": "The draft comments of one task.",
+      "properties": {
+        "comments": {
+          "description": "The drafts in the order the client saved them.",
+          "items": {
+            "$ref": "#/$defs/ReviewComment"
+          },
+          "type": "array"
+        },
+        "revision": {
+          "description": "Grows by one with every change to the drafts. A task without drafts\nis at revision 0.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "task": {
+          "$ref": "#/$defs/TaskId"
+        }
+      },
+      "required": [
+        "task",
+        "revision",
+        "comments"
+      ],
+      "type": "object"
+    },
+    "ReviewComment": {
+      "description": "One inline comment on a range of lines of one file.",
+      "properties": {
+        "end": {
+          "description": "The last line of the range, which is `start` for one line.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "path": {
+          "description": "The path relative to the workspace root. For a renamed file it is\nthe new path on the new side and the old path on the old side.",
+          "type": "string"
+        },
+        "side": {
+          "$ref": "#/$defs/ReviewSide",
+          "description": "Which side of the diff the lines are on."
+        },
+        "start": {
+          "description": "The first line of the range, counted from 1.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "text": {
+          "description": "The comment as Markdown.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "path",
+        "start",
+        "end",
+        "text"
+      ],
+      "type": "object"
+    },
+    "ReviewReadParams": {
+      "description": "The params of `review/read`.",
+      "properties": {
+        "task": {
+          "$ref": "#/$defs/TaskId"
+        }
+      },
+      "required": [
+        "task"
+      ],
+      "type": "object"
+    },
+    "ReviewSaveParams": {
+      "description": "The params of `review/save`, which replace every draft of the task.",
+      "properties": {
+        "comments": {
+          "items": {
+            "$ref": "#/$defs/ReviewComment"
+          },
+          "type": "array"
+        },
+        "revision": {
+          "description": "The revision the client read the drafts at.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "task": {
+          "$ref": "#/$defs/TaskId"
+        }
+      },
+      "required": [
+        "task",
+        "revision",
+        "comments"
+      ],
+      "type": "object"
+    },
+    "ReviewSide": {
+      "description": "The side of a diff a comment's lines are on.",
+      "oneOf": [
+        {
+          "const": "new",
+          "description": "Lines of the file as the workspace has it, which are added or\ncontext lines of the hunks.",
+          "type": "string"
+        },
+        {
+          "const": "old",
+          "description": "Lines of the file at the task base, which are removed lines of the\nhunks.",
+          "type": "string"
+        }
+      ]
+    },
+    "ReviewSubmitParams": {
+      "description": "The params of `review/submit`.",
+      "properties": {
+        "agent": {
+          "description": "The agent of the task, as `turn/start` names it, for a task whose\nsession the daemon does not hold.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "message": {
+          "description": "A message as Markdown that opens the prompt.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "revision": {
+          "description": "The revision of the drafts the reviewer sends, so they send what\nthey read.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "task": {
+          "$ref": "#/$defs/TaskId"
+        }
+      },
+      "required": [
+        "task",
+        "revision"
+      ],
+      "type": "object"
+    },
+    "ReviewSubmitResult": {
+      "description": "The result of `review/submit`.",
+      "properties": {
+        "review": {
+          "$ref": "#/$defs/Review",
+          "description": "The drafts after the sent ones were removed."
+        },
+        "turn": {
+          "$ref": "#/$defs/TurnId",
+          "description": "The turn the prompt started."
+        }
+      },
+      "required": [
+        "turn",
+        "review"
+      ],
+      "type": "object"
+    },
     "Routing": {
       "description": "The routing metadata of an envelope.\n\nThe coordinator routes, audits and enforces permissions from these fields\nalone, since under ADR 0013 it cannot read the payload once M5 encrypts\nit. Nothing in here may depend on payload content.",
       "properties": {

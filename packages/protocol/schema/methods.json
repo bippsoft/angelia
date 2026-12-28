@@ -287,6 +287,39 @@
       "params": {
         "$ref": "protocol.schema.json#/$defs/SigningReport"
       }
+    },
+    {
+      "direction": "client_to_daemon",
+      "frame": "request",
+      "method": "review/read",
+      "params": {
+        "$ref": "protocol.schema.json#/$defs/ReviewReadParams"
+      },
+      "result": {
+        "$ref": "protocol.schema.json#/$defs/Review"
+      }
+    },
+    {
+      "direction": "client_to_daemon",
+      "frame": "request",
+      "method": "review/save",
+      "params": {
+        "$ref": "protocol.schema.json#/$defs/ReviewSaveParams"
+      },
+      "result": {
+        "$ref": "protocol.schema.json#/$defs/Review"
+      }
+    },
+    {
+      "direction": "client_to_daemon",
+      "frame": "request",
+      "method": "review/submit",
+      "params": {
+        "$ref": "protocol.schema.json#/$defs/ReviewSubmitParams"
+      },
+      "result": {
+        "$ref": "protocol.schema.json#/$defs/ReviewSubmitResult"
+      }
     }
   ]
 }

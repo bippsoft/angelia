@@ -777,6 +777,84 @@ export type Response = {
   /** The method failed. */
   | { error: ErrorObject });
 
+/** The draft comments of one task. */
+export interface Review {
+  /** The drafts in the order the client saved them. */
+  comments: ReviewComment[];
+  /**
+   * Grows by one with every change to the drafts. A task without drafts
+   * is at revision 0.
+   */
+  revision: number;
+  task: TaskId;
+}
+
+/** One inline comment on a range of lines of one file. */
+export interface ReviewComment {
+  /** The last line of the range, which is `start` for one line. */
+  end: number;
+  /**
+   * The path relative to the workspace root. For a renamed file it is
+   * the new path on the new side and the old path on the old side.
+   */
+  path: string;
+  /** Which side of the diff the lines are on. */
+  side?: ReviewSide;
+  /** The first line of the range, counted from 1. */
+  start: number;
+  /** The comment as Markdown. */
+  text: string;
+}
+
+/** The params of `review/read`. */
+export interface ReviewReadParams { task: TaskId }
+
+/** The params of `review/save`, which replace every draft of the task. */
+export interface ReviewSaveParams {
+  comments: ReviewComment[];
+  /** The revision the client read the drafts at. */
+  revision: number;
+  task: TaskId;
+}
+
+/** The side of a diff a comment's lines are on. */
+export type ReviewSide =
+  /**
+   * Lines of the file as the workspace has it, which are added or
+   * context lines of the hunks.
+   */
+  | "new"
+  /**
+   * Lines of the file at the task base, which are removed lines of the
+   * hunks.
+   */
+  | "old";
+
+/** The params of `review/submit`. */
+export interface ReviewSubmitParams {
+  /**
+   * The agent of the task, as `turn/start` names it, for a task whose
+   * session the daemon does not hold.
+   */
+  agent?: string | null;
+  /** A message as Markdown that opens the prompt. */
+  message?: string | null;
+  /**
+   * The revision of the drafts the reviewer sends, so they send what
+   * they read.
+   */
+  revision: number;
+  task: TaskId;
+}
+
+/** The result of `review/submit`. */
+export interface ReviewSubmitResult {
+  /** The drafts after the sent ones were removed. */
+  review: Review;
+  /** The turn the prompt started. */
+  turn: TurnId;
+}
+
 /**
  * The routing metadata of an envelope.
  *

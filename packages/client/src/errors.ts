@@ -25,6 +25,8 @@ export const errorCode = {
   environmentRefused: -32007,
   /** The daemon refused to start the agent of a task, such as with a flag that skips permissions. */
   agentRefused: -32008,
+  /** The review drafts of a task changed since the revision a save or a submit named. */
+  reviewStale: -32009,
 } as const;
 
 /**

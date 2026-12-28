@@ -74,10 +74,12 @@
 //! [`method`] the JSON-RPC methods that carry them, [`repository`] the
 //! repositories a daemon holds under ADR 0055, [`task`] the tasks the
 //! coordinator stores and pushes to clients, [`workspace`] the task
-//! workspaces a daemon makes under ADR 0057, and [`environment`] the task
-//! environments it resolves under ADR 0061 and ADR 0062, and [`signing`] the
-//! signing requests of a landing under ADR 0072. The section "Sessions in
-//! v1" of [ADR 0008] records the rules these modules follow.
+//! workspaces a daemon makes under ADR 0057, [`environment`] the task
+//! environments it resolves under ADR 0061 and ADR 0062, [`signing`] the
+//! signing requests of a landing under ADR 0072, and [`review`] the review
+//! comments a daemon keeps and sends to the agent under ADR 0075. The
+//! section "Sessions in v1" of [ADR 0008] records the rules these modules
+//! follow.
 //!
 //! - **Unknown members.** Params and results ignore members they do not
 //!   know, as the envelope does, so a later v1 build can add an optional
@@ -103,6 +105,7 @@ pub mod environment;
 pub mod jsonrpc;
 pub mod method;
 pub mod repository;
+pub mod review;
 pub mod session;
 pub mod signing;
 pub mod task;

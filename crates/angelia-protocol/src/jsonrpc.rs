@@ -70,6 +70,10 @@ pub mod error_code {
     /// that skips permissions while no sandbox tier backs the agent, or with
     /// no agent directory from its own closure.
     pub const AGENT_REFUSED: i64 = -32008;
+    /// The review drafts of a task changed since the revision a save or a
+    /// submit names. The `data` member is the current
+    /// [`Review`](crate::review::Review).
+    pub const REVIEW_STALE: i64 = -32009;
 }
 
 /// The `"jsonrpc": "2.0"` member every frame carries.

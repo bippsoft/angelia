@@ -19,6 +19,11 @@ import type {
   RepositoryListParams,
   RepositoryListResult,
   RepositoryRegisterParams,
+  Review,
+  ReviewReadParams,
+  ReviewSaveParams,
+  ReviewSubmitParams,
+  ReviewSubmitResult,
   SigningBinding,
   SigningReport,
   SigningRequestParams,
@@ -137,6 +142,21 @@ export interface RequestMethods {
     params: SigningRequestParams;
     result: SigningResult;
   };
+  "review/read": {
+    direction: "client_to_daemon";
+    params: ReviewReadParams;
+    result: Review;
+  };
+  "review/save": {
+    direction: "client_to_daemon";
+    params: ReviewSaveParams;
+    result: Review;
+  };
+  "review/submit": {
+    direction: "client_to_daemon";
+    params: ReviewSubmitParams;
+    result: ReviewSubmitResult;
+  };
 }
 
 /** The notification methods by name, with their params. */
@@ -216,6 +236,9 @@ export const requestMethods = [
   "envrc/approve",
   "landing/start",
   "signing/request",
+  "review/read",
+  "review/save",
+  "review/submit",
 ] as const satisfies readonly RequestMethod[];
 
 /** Every notification method, in the order of `method.rs`. */
@@ -246,6 +269,9 @@ export const clientToDaemonMethods = [
   "environment/resolve",
   "envrc/approve",
   "landing/start",
+  "review/read",
+  "review/save",
+  "review/submit",
 ] as const satisfies readonly Method[];
 
 /** Every method whose request or notification the daemon sends, in the order of `method.rs`. */

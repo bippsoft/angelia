@@ -20,15 +20,19 @@ use angelia_protocol::method::{
     AccountSession, AccountSessionParams, AccountSessionRead, AgentStatusNotice, ApprovalRequest,
     AskRequest, Direction, EnvironmentResolve, EnvironmentStatusNotice, EnvrcApprove, ItemDelta,
     ItemDeltaParams, ItemNotification, ItemStarted, ItemUpdated, LandingStart, NotificationMethod,
-    RepositoryList, RepositoryRegister, RequestMethod, SigningReportNotice, SigningRequest,
-    TaskArchivedNotice, TaskChangedNotice, TaskCreate, TaskList, TaskReportNotice, TaskUpdate,
-    ThreadRead, ThreadReadParams, TurnCompleted, TurnInterrupt, TurnInterruptParams,
-    TurnNotification, TurnStart, TurnStartParams, TurnStartResult, TurnStarted, WorkspaceCreate,
-    WorkspaceDiffRead, WorkspaceRemove,
+    RepositoryList, RepositoryRegister, RequestMethod, ReviewRead, ReviewSave, ReviewSubmit,
+    SigningReportNotice, SigningRequest, TaskArchivedNotice, TaskChangedNotice, TaskCreate,
+    TaskList, TaskReportNotice, TaskUpdate, ThreadRead, ThreadReadParams, TurnCompleted,
+    TurnInterrupt, TurnInterruptParams, TurnNotification, TurnStart, TurnStartParams,
+    TurnStartResult, TurnStarted, WorkspaceCreate, WorkspaceDiffRead, WorkspaceRemove,
 };
 use angelia_protocol::repository::{
     Repository, RepositoryId, RepositoryListParams, RepositoryListResult, RepositoryRefusedData,
     RepositoryRegisterParams, Vcs,
+};
+use angelia_protocol::review::{
+    Review, ReviewComment, ReviewReadParams, ReviewSaveParams, ReviewSide, ReviewSubmitParams,
+    ReviewSubmitResult,
 };
 use angelia_protocol::session::{
     Approval, AskForm, Diff, FileChange, FileChangeKind, Item, ItemContent, ItemId, ItemStatus,
@@ -187,6 +191,9 @@ fn methods(generator: &mut SchemaGenerator) -> Vec<Method> {
         request::<LandingStart>(generator),
         request::<SigningRequest>(generator),
         notification::<SigningReportNotice>(generator),
+        request::<ReviewRead>(generator),
+        request::<ReviewSave>(generator),
+        request::<ReviewSubmit>(generator),
     ]
 }
 
@@ -238,6 +245,9 @@ fn definitions(generator: &mut SchemaGenerator) -> Result<(), String> {
         // The signing requests of a landing.
         CommitPerson, LandingStartParams, SigningBinding, SignatureHeader, SigningRequestParams,
         SigningResult, SigningOutcome, SigningReport,
+        // The review comments of a task.
+        ReviewSide, ReviewComment, Review, ReviewReadParams, ReviewSaveParams, ReviewSubmitParams,
+        ReviewSubmitResult,
     );
     Ok(())
 }

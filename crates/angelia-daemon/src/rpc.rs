@@ -19,6 +19,10 @@
 //! request it answers. A turn runs in the environment `environment/resolve`
 //! resolved last for its task, or resolves it first.
 //!
+//! `review/read` and `review/save` of ADR 0075 go to the [`Reviews`], and
+//! `review/submit` sends the prompt the drafts render to as a turn, the way
+//! `turn/start` does, under the task its params name.
+//!
 //! A `task/archived` notification from the coordinator stops the agent of
 //! the task under ADR 0065, and `environment/resolve` is refused while the
 //! agent of its task runs, since ADR 0061 relies on no agent running in a
@@ -40,12 +44,16 @@ use angelia_protocol::environment::{
 };
 use angelia_protocol::method::{
     EnvironmentResolve, EnvironmentStatusNotice, EnvrcApprove, LandingStart, NotificationMethod,
-    RepositoryList, RepositoryRegister, RequestMethod, SigningRequest, TaskArchivedNotice,
-    ThreadRead, ThreadReadParams, TurnInterrupt, TurnInterruptParams, TurnStart, TurnStartParams,
-    WorkspaceCreate, WorkspaceDiffRead, WorkspaceRemove,
+    RepositoryList, RepositoryRegister, RequestMethod, ReviewRead, ReviewSave, ReviewSubmit,
+    SigningRequest, TaskArchivedNotice, ThreadRead, ThreadReadParams, TurnInterrupt,
+    TurnInterruptParams, TurnStart, TurnStartParams, TurnStartResult, WorkspaceCreate,
+    WorkspaceDiffRead, WorkspaceRemove,
 };
 use angelia_protocol::repository::{
     RepositoryListParams, RepositoryListResult, RepositoryRegisterParams, Vcs,
+};
+use angelia_protocol::review::{
+    ReviewReadParams, ReviewSaveParams, ReviewSubmitParams, ReviewSubmitResult,
 };
 use angelia_protocol::task::TaskId;
 use angelia_protocol::workspace::{
@@ -63,6 +71,7 @@ use crate::environment::fallback::Fallback;
 use crate::environment::flake::DevShells;
 use crate::environment::{self, EnvironmentError, Project, ResolvedEnvironment, Sources};
 use crate::repository::{Registry, Tools};
+use crate::review::Reviews;
 use crate::session::{Sessions, TurnContext};
 use crate::signing::Signings;
 use crate::workspace::Workspaces;
@@ -78,6 +87,7 @@ pub struct Host {
     pub sessions: Sessions,
     pub fallback: Fallback,
     pub signings: Signings,
+    pub reviews: Reviews,
     /// The text of each notification the daemon sends on its own, which
     /// the open connection passes to the coordinator.
     pub notices: tokio::sync::broadcast::Sender<String>,
@@ -106,6 +116,7 @@ impl Host {
             devshells: DevShells::new(state, "nix".into()),
             fallback: Fallback::from_env(state),
             signings: Signings::new(notices.clone()),
+            reviews: Reviews::load(state)?,
             notices,
         })
     }
@@ -154,6 +165,7 @@ pub async fn answer(host: Arc<Host>, text: String) -> Option<String> {
                     Ok(archived) => {
                         host.agents.archived(&archived.task).await;
                         host.sessions.archived(&archived.task);
+                        host.reviews.archived(&archived.task).await;
                     }
                     Err(error) => eprintln!("Ignored a `task/archived`: {}.", error.message),
                 }
@@ -264,23 +276,7 @@ async fn call(host: &Host, routing: &Routing, request: Request) -> Result<Value,
         TurnStart::NAME => {
             let params: TurnStartParams = params(request.params)?;
             let task = thread_of(routing)?;
-            let workspace = workspace_of(host, &task).await?;
-            let environment = match host.sessions.environment(&task) {
-                Some(environment) => environment,
-                None => resolve(host, routing, &task, false).await?.0,
-            };
-            let context = TurnContext {
-                workspace,
-                environment,
-            };
-            let started = host
-                .sessions
-                .turn(&routing.tenant, &task, params, context)
-                .await
-                .inspect_err(|error| {
-                    eprintln!("Refused a turn of task {task}: {}.", error.message);
-                })?;
-            println!("Started turn {} of task {task}.", started.turn);
+            let started = turn(host, routing, &task, params).await?;
             result::<TurnStart>(&started)
         }
         TurnInterrupt::NAME => {
@@ -309,6 +305,37 @@ async fn call(host: &Host, routing: &Routing, request: Request) -> Result<Value,
             );
             result::<EnvrcApprove>(&())
         }
+        ReviewRead::NAME => {
+            let params: ReviewReadParams = params(request.params)?;
+            result::<ReviewRead>(&host.reviews.read(&params.task).await)
+        }
+        ReviewSave::NAME => {
+            let params: ReviewSaveParams = params(request.params)?;
+            let task = params.task.clone();
+            let review = host.reviews.save(params).await.map_err(|error| {
+                eprintln!("Refused the review of task {task}: {error}.");
+                error.to_error_object()
+            })?;
+            result::<ReviewSave>(&review)
+        }
+        ReviewSubmit::NAME => {
+            let params: ReviewSubmitParams = params(request.params)?;
+            let task = params.task.clone();
+            let batch = host.reviews.batch(&params).await.map_err(|error| {
+                eprintln!("Refused to send the review of task {task}: {error}.");
+                error.to_error_object()
+            })?;
+            let turn_params = TurnStartParams {
+                text: batch.text.clone(),
+                agent: params.agent,
+            };
+            let started = turn(host, routing, &task, turn_params).await?;
+            let review = host.reviews.sent(batch).await;
+            result::<ReviewSubmit>(&ReviewSubmitResult {
+                turn: started.turn,
+                review,
+            })
+        }
         LandingStart::NAME => {
             let params = params(request.params)?;
             let binding = host
@@ -323,6 +350,34 @@ async fn call(host: &Host, routing: &Routing, request: Request) -> Result<Value,
             format!("the method `{method}` is not available on this daemon"),
         )),
     }
+}
+
+/// Starts a turn of `task` in its workspace and the environment resolved
+/// last for it, or resolved now.
+async fn turn(
+    host: &Host,
+    routing: &Routing,
+    task: &TaskId,
+    params: TurnStartParams,
+) -> Result<TurnStartResult, ErrorObject> {
+    let workspace = workspace_of(host, task).await?;
+    let environment = match host.sessions.environment(task) {
+        Some(environment) => environment,
+        None => resolve(host, routing, task, false).await?.0,
+    };
+    let context = TurnContext {
+        workspace,
+        environment,
+    };
+    let started = host
+        .sessions
+        .turn(&routing.tenant, task, params, context)
+        .await
+        .inspect_err(|error| {
+            eprintln!("Refused a turn of task {task}: {}.", error.message);
+        })?;
+    println!("Started turn {} of task {task}.", started.turn);
+    Ok(started)
 }
 
 /// Resolves the environment of `task` in its workspace, and keeps it for
@@ -568,6 +623,68 @@ mod tests {
         assert_eq!(
             answer["payload"]["error"]["code"],
             error_code::WORKSPACE_REFUSED
+        );
+    }
+
+    #[test]
+    fn review_drafts_outlive_the_host_and_a_refused_submit_keeps_them() {
+        let temp = TempDir::new();
+        let request = |method: &str, params: Value| {
+            routed(
+                method,
+                json!({"jsonrpc": "2.0", "id": 7, "method": method, "params": params}),
+            )
+        };
+        let comments = json!([{"path": "src/lib.rs", "start": 3, "end": 3, "text": "Why?"}]);
+        let saved = parse(answer_in(
+            &temp,
+            request(
+                "review/save",
+                json!({"task": "ta-1", "revision": 0, "comments": comments}),
+            ),
+        ));
+        let review = json!({"task": "ta-1", "revision": 1, "comments": comments});
+        assert_eq!(saved["payload"]["result"], review, "{saved}");
+        let read = parse(answer_in(
+            &temp,
+            request("review/read", json!({"task": "ta-1"})),
+        ));
+        assert_eq!(read["payload"]["result"], review);
+        let stale = parse(answer_in(
+            &temp,
+            request("review/submit", json!({"task": "ta-1", "revision": 0})),
+        ));
+        assert_eq!(stale["payload"]["error"]["code"], error_code::REVIEW_STALE);
+        assert_eq!(stale["payload"]["error"]["data"], review);
+        let refused = parse(answer_in(
+            &temp,
+            request(
+                "review/submit",
+                json!({"task": "ta-1", "revision": 1, "agent": "claude"}),
+            ),
+        ));
+        assert_eq!(
+            refused["payload"]["error"]["code"],
+            error_code::ENVIRONMENT_REFUSED,
+            "{refused}"
+        );
+        let read = parse(answer_in(
+            &temp,
+            request("review/read", json!({"task": "ta-1"})),
+        ));
+        assert_eq!(read["payload"]["result"], review);
+        let archived = routed(
+            "task/archived",
+            json!({"jsonrpc": "2.0", "method": "task/archived", "params": {"task": "ta-1"}}),
+        );
+        assert_eq!(answer_in(&temp, archived), None);
+        let read = parse(answer_in(
+            &temp,
+            request("review/read", json!({"task": "ta-1"})),
+        ));
+        assert_eq!(
+            read["payload"]["result"],
+            json!({"task": "ta-1", "revision": 0, "comments": []})
         );
     }
 

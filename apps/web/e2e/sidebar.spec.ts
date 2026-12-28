@@ -78,14 +78,24 @@ test("keyboard commands move between sessions and to the one that needs you", as
   tasks,
 }) => {
   await logIn(page);
-  await tasks.create("alpha");
-  const beta = await tasks.create("beta");
-  await tasks.create("gamma");
-  await tasks.move(beta, "preparing", "running", "waiting");
+  const created = [
+    await tasks.create("alpha"),
+    await tasks.create("beta"),
+    await tasks.create("gamma"),
+  ];
 
+  // ADR 0058 lists the newest first and breaks a tie by id, and ids ascend
+  // in creation order, so two tasks created in one millisecond list oldest
+  // first. The test reads the order and moves the task in the last row, which
+  // leaves a created task in the first.
   const rows = sidebar(page).getByRole("list").getByRole("link");
   await expect(rows).toHaveCount(3);
   const names = await rows.locator(".task-name").allTextContents();
+  const last = created.find((task) => task.repository === names[2]);
+  if (last === undefined) throw new Error(`no task named ${names[2]}`);
+  const name = last.repository;
+  await tasks.move(last, "preparing", "running", "waiting");
+  await expect(rows.nth(2)).toContainText("Waiting on you");
   const heading = page.getByRole("main").getByRole("heading", { level: 1 });
   await page.locator("body").click();
 
@@ -101,25 +111,25 @@ test("keyboard commands move between sessions and to the one that needs you", as
   await expect(rows.nth(0)).toHaveAttribute("aria-current", "page");
   await expect(rows.nth(1)).not.toHaveAttribute("aria-current");
 
-  const betaRow = sidebar(page).getByRole("link", { name: /beta/ });
+  const waitingRow = sidebar(page).getByRole("link", { name });
   await page.keyboard.press("Alt+A");
-  await expect(betaRow).toHaveAttribute("aria-current", "page");
-  await expect(heading).toHaveText("beta Waiting on you");
+  await expect(waitingRow).toHaveAttribute("aria-current", "page");
+  await expect(heading).toHaveText(`${name} Waiting on you`);
   await expect(
     page.getByRole("complementary", { name: "Inspector" }),
   ).toContainText("Answer the agent");
 
   // A change to the open task is read as it arrives.
-  await tasks.move(beta, "review");
-  await expect(betaRow).toContainText("Ready for review");
-  await expect(heading).toHaveText("beta Ready for review");
+  await tasks.move(last, "review");
+  await expect(waitingRow).toContainText("Ready for review");
+  await expect(heading).toHaveText(`${name} Ready for review`);
   await expect(
     page.getByRole("region", { name: "Before landing" }),
   ).toContainText("Review the change");
-  await expect(betaRow).not.toContainText("unread");
+  await expect(waitingRow).not.toContainText("unread");
 
   // The task's own address survives a reload.
   await page.reload();
-  await expect(heading).toHaveText("beta Ready for review");
-  await expect(betaRow).toHaveAttribute("aria-current", "page");
+  await expect(heading).toHaveText(`${name} Ready for review`);
+  await expect(waitingRow).toHaveAttribute("aria-current", "page");
 });

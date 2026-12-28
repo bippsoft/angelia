@@ -2,6 +2,7 @@
 
 - Status: Accepted
 - Date: 2026-12-28
+- Amended: 2026-12-28, the answer to `server/discover` and reads in the default mode settled under ADR 0074
 
 ## Context
 
@@ -69,7 +70,7 @@ A `result` carries the usage of its own turn, and its `total_cost_usd` counts fr
 
 ## Consequences
 
-The adapter has no vendor account behind it in any test. The fixtures of ADR 0040 and the tests' own transcripts encode what the specification of #48 describes, and three behaviors were not observed on the real binary. These are whether `--resume` in print mode keeps the session id, whether the binary accepts the error answer to `server/discover` that the fake agent tolerates, and whether the default mode asks before reads. A vendor bump re-checks them with an account.
+The adapter has no vendor account behind it in any test. The fixtures of ADR 0040 and the tests' own transcripts encode what the specification of #48 describes, and three behaviors were not observed on the real binary. These are whether `--resume` in print mode keeps the session id, whether the binary accepts the error answer to `server/discover` that the fake agent tolerates, and whether the default mode asks before reads. [ADR 0074](0074-permission-prompts-within-the-tool-timeout.md) records that the pinned binary accepts the error answer and that the documentation has the default mode read within the workspace without asking. A vendor bump re-checks the session id and the reads with an account.
 
 The threads live in the daemon's memory, so a daemon that restarts reads empty threads, while the agent's session survives on disk and the next turn resumes it with a new process. A client that joins mid-turn reads the thread with `thread/read` and receives pending requests on the next connection of the daemon, not at once.
 

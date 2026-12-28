@@ -28,6 +28,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
 
 use angelia_protocol::session::{Item, ItemContent, ItemStatus, Turn, TurnId, TurnStatus};
 use angelia_protocol::task::TaskState;
@@ -49,8 +50,19 @@ pub const RELAY: &str = "mcp-relay";
 /// The variables the adapter sets for `claude`. The task tool family is
 /// off, so the agent keeps its plan with `TodoWrite`, which
 /// `--allowedTools` lets it call without a prompt, since it changes
-/// nothing outside the session.
-const ENV: [(&str, &str); 1] = [("CLAUDE_CODE_ENABLE_TASKS", "0")];
+/// nothing outside the session. Under ADR 0074 no call to the permission
+/// prompt tool moves to a background task, however long it waits.
+const ENV: [(&str, &str); 2] = [
+    ("CLAUDE_CODE_ENABLE_TASKS", "0"),
+    ("CLAUDE_CODE_MCP_AUTO_BACKGROUND_MS", "0"),
+];
+
+/// How long a permission prompt waits for a client under ADR 0074.
+pub const PROMPT_TIMEOUT: Duration = Duration::from_secs(24 * 60 * 60);
+
+/// How much longer `claude` waits for the tool than a prompt waits for a
+/// client, so the daemon's answer arrives first.
+const TOOL_MARGIN: Duration = Duration::from_secs(60);
 
 /// Where the adapter finds what it needs besides the supervisor.
 #[derive(Clone, Debug)]
@@ -60,6 +72,9 @@ pub struct Options {
     pub relay: Option<PathBuf>,
     /// The directory of the permission servers' sockets.
     pub sockets: PathBuf,
+    /// How long a permission prompt waits for a client before the daemon
+    /// denies it, which is [`PROMPT_TIMEOUT`] outside tests.
+    pub prompt_timeout: Duration,
 }
 
 /// Numbers the sockets of the permission servers.
@@ -125,11 +140,7 @@ impl Claude {
     /// The arguments for a process that serves permission prompts on
     /// `socket`, and that starts or resumes the session.
     fn args(&self, relay: &Path, socket: &Path) -> Vec<String> {
-        let config = json!({"mcpServers": {permission::SERVER: {
-            "type": "stdio",
-            "command": relay,
-            "args": [RELAY, socket],
-        }}});
+        let config = mcp_config(relay, socket, self.options.prompt_timeout);
         let session = self.session();
         let session_flag = if session.started {
             "--resume"
@@ -200,6 +211,7 @@ impl Claude {
                 recorder: self.recorder.clone(),
                 supervisor: self.supervisor.clone(),
                 mapper: Arc::clone(&self.mapper),
+                timeout: self.options.prompt_timeout,
             }),
         ));
         tokio::spawn(read(
@@ -312,6 +324,20 @@ impl Adapter for Claude {
             .interrupt(self.recorder.task())
             .map_err(|error| error.to_error_object())
     }
+}
+
+/// The `--mcp-config` of a process whose permission server listens on
+/// `socket`. The server's `timeout` is the tool timeout of `claude` for it.
+/// It is a minute longer than `prompt_timeout`, so the daemon's answer
+/// arrives first.
+fn mcp_config(relay: &Path, socket: &Path, prompt_timeout: Duration) -> Value {
+    let timeout = (prompt_timeout + TOOL_MARGIN).as_millis();
+    json!({"mcpServers": {permission::SERVER: {
+        "type": "stdio",
+        "command": relay,
+        "args": [RELAY, socket],
+        "timeout": u64::try_from(timeout).unwrap_or(u64::MAX),
+    }}})
 }
 
 /// Maps the standard output of one process until it closes, then ends a

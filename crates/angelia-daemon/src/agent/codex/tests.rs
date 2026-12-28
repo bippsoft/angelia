@@ -115,6 +115,7 @@ impl Setup {
         let claude = claude::Options {
             relay: None,
             sockets: temp.dir("sockets"),
+            prompt_timeout: claude::PROMPT_TIMEOUT,
         };
         let sessions = Arc::new(Sessions::new(supervisor.clone(), claude, sender));
         Self {

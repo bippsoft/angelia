@@ -87,6 +87,11 @@ struct Setup {
 
 impl Setup {
     fn new() -> Self {
+        Self::with_prompt_timeout(super::PROMPT_TIMEOUT)
+    }
+
+    /// A setup whose permission prompts wait `prompt_timeout` for an answer.
+    fn with_prompt_timeout(prompt_timeout: Duration) -> Self {
         let temp = TempDir::new();
         let state = temp.dir("state");
         let enrollment =
@@ -108,6 +113,7 @@ impl Setup {
         let options = Options {
             relay: Some(built("angelia-daemon")),
             sockets: sockets.0.clone(),
+            prompt_timeout,
         };
         let sessions = Sessions::new(supervisor.clone(), options, notices);
         Self {
@@ -646,6 +652,102 @@ async fn questions_become_a_form_and_the_answers_reach_the_agent() {
     assert_eq!(items[1].status, ItemStatus::Completed);
     assert_eq!(text(&items[2]), "The service will use Postgres.");
     setup.finish().await;
+}
+
+#[tokio::test]
+async fn an_unanswered_approval_stops_the_turn_before_claude_gives_up() {
+    let mut setup = Setup::with_prompt_timeout(Duration::from_millis(300));
+    setup
+        .turn(
+            &fixture("bash-approval"),
+            "List the files in the workspace.",
+        )
+        .await
+        .unwrap();
+    let request = setup.next("approval/request").await;
+    let completed = setup.completed().await;
+    assert_eq!(completed.status, TurnStatus::Interrupted);
+    let items = setup.items(0);
+    assert_eq!(kinds(&items), ["user_message", "tool_call", "approval"]);
+    assert_eq!(items[1].status, ItemStatus::Failed);
+    assert_eq!(items[2].status, ItemStatus::Failed);
+    let ItemContent::Approval(approval) = &items[2].content else {
+        panic!("{:?}", items[2]);
+    };
+    assert_eq!(approval.decision, None);
+    assert_eq!(setup.reports(), ["running", "waiting", "running", "review"]);
+    // An answer after the daemon gave up changes nothing.
+    setup.allow(&request);
+    assert_eq!(setup.items(0), items);
+    setup.finish().await;
+}
+
+#[tokio::test]
+async fn unanswered_questions_stop_the_turn_before_claude_gives_up() {
+    let mut setup = Setup::with_prompt_timeout(Duration::from_millis(300));
+    setup
+        .turn(
+            &fixture("ask-user-question"),
+            "Set up storage for the service.",
+        )
+        .await
+        .unwrap();
+    setup.next("ask/request").await;
+    let completed = setup.completed().await;
+    assert_eq!(completed.status, TurnStatus::Interrupted);
+    let items = setup.items(0);
+    assert_eq!(kinds(&items), ["user_message", "ask_form"]);
+    assert_eq!(items[1].status, ItemStatus::Failed);
+    setup.finish().await;
+}
+
+#[test]
+fn claude_waits_a_minute_longer_for_the_tool_than_a_prompt_waits() {
+    let config = super::mcp_config(
+        Path::new("/run/angelia-daemon"),
+        Path::new("/tmp/1-1.sock"),
+        super::PROMPT_TIMEOUT,
+    );
+    assert_eq!(
+        config,
+        json!({"mcpServers": {"angelia": {
+            "type": "stdio",
+            "command": "/run/angelia-daemon",
+            "args": ["mcp-relay", "/tmp/1-1.sock"],
+            "timeout": 86_460_000,
+        }}})
+    );
+}
+
+#[tokio::test]
+async fn a_waiting_call_reports_progress_under_its_token() {
+    let (sender, mut received) = tokio::sync::mpsc::unbounded_channel();
+    let every = Duration::from_millis(20);
+    let beat = super::permission::heartbeat(&sender, Some(json!(7)), every);
+    tokio::pin!(beat);
+    for progress in 1..=2 {
+        let message = tokio::select! {
+            never = &mut beat => match never {},
+            message = received.recv() => message.unwrap(),
+        };
+        assert_eq!(
+            message,
+            json!({
+                "jsonrpc": "2.0",
+                "method": "notifications/progress",
+                "params": {"progressToken": 7, "progress": progress},
+            })
+        );
+    }
+
+    let (sender, mut received) = tokio::sync::mpsc::unbounded_channel();
+    let quiet = super::permission::heartbeat(&sender, None, every);
+    assert!(
+        tokio::time::timeout(Duration::from_millis(100), quiet)
+            .await
+            .is_err()
+    );
+    assert!(received.try_recv().is_err());
 }
 
 #[tokio::test]

@@ -350,6 +350,26 @@ fn ask_user_question_denied_or_unanswered() {
 }
 
 #[test]
+fn ask_user_question_denied_with_interrupt_stops_the_turn() {
+    let mut agent = Agent::claude(&fixture("claude", "ask-user-question"), FULL);
+    agent.prompt("Set up storage for the service.");
+    let call = agent.next_call();
+    agent.server().answer(
+        &call,
+        json!({"behavior": "deny", "message": "No answer arrived in time, so the turn stops.", "interrupt": true}),
+    );
+    agent.read_until(is_result);
+    agent.close_stdin();
+    let run = agent.finish();
+    assert_eq!(run.code, Some(1), "{}", run.stderr);
+
+    let report = check_claude(&run, &ALL);
+    let result = last_result(&report);
+    assert_eq!(result["subtype"], "error_during_execution");
+    assert_eq!(result["terminal_reason"], "aborted_tools");
+}
+
+#[test]
 fn api_error_fails_the_turn() {
     let run = one_turn("api-error", "Summarize the open issues.");
     assert_eq!(run.code, Some(1), "{}", run.stderr);

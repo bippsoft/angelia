@@ -16,6 +16,7 @@ fn sessions() -> (Sessions, broadcast::Receiver<String>) {
     let claude = claude::Options {
         relay: None,
         sockets: PathBuf::from("/nonexistent"),
+        prompt_timeout: claude::PROMPT_TIMEOUT,
     };
     (Sessions::new(supervisor, claude, notices), receiver)
 }

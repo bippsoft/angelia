@@ -95,6 +95,7 @@ impl Host {
         let claude = claude::Options {
             relay: std::env::current_exe().ok(),
             sockets: state.join("mcp"),
+            prompt_timeout: claude::PROMPT_TIMEOUT,
         };
         Ok(Self {
             sessions: Sessions::new(agents.clone(), claude, notices.clone()),

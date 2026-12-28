@@ -14,16 +14,25 @@
 //! by question text. Every other call becomes an `approval/request`. While
 //! either waits the task is `waiting`. A call that `claude` cancels, or one
 //! still open when the connection closes, is withdrawn, and its item fails.
+//!
+//! Under ADR 0074 every call is answered before the tool timeout the adapter
+//! gives `claude`. A call that no client answers in time is withdrawn and
+//! denied with an interrupt, which ends the turn. While a call waits, the
+//! server sends a progress notification each minute, which keeps the idle
+//! timeout of the binary from ending it.
 
 use std::collections::HashMap;
+use std::convert::Infallible;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
 
+use angelia_protocol::ErrorObject;
 use angelia_protocol::approval::{
     ApprovalDecision, ApprovalOption, ApprovalOptionKind, ApprovalParams, ApprovalPrompt,
     ApprovalScope,
 };
 use angelia_protocol::ask::{AskParams, Choice, Question};
-use angelia_protocol::method::{ApprovalRequest, AskRequest};
+use angelia_protocol::method::{ApprovalRequest, AskRequest, RequestMethod};
 use angelia_protocol::session::{Approval, AskForm, Item, ItemContent, ItemStatus, TurnId};
 use angelia_protocol::task::TaskState;
 use serde_json::{Map, Value, json};
@@ -52,11 +61,17 @@ const ALLOW: &str = "allow";
 const DENY: &str = "deny";
 const STOP: &str = "deny_and_stop";
 
+/// How often the server reports progress on a call that waits for an
+/// answer. The idle timeout of a stdio server in `claude` is 30 minutes.
+const PROGRESS: Duration = Duration::from_secs(60);
+
 /// What the server shares with the adapter.
 pub struct Context {
     pub recorder: Recorder,
     pub supervisor: Supervisor,
     pub mapper: Arc<Mutex<Mapper>>,
+    /// How long a call waits for a client before the server denies it.
+    pub timeout: Duration,
 }
 
 impl Context {
@@ -95,11 +110,15 @@ pub async fn serve(listener: UnixListener, context: Arc<Context>) {
         match (method, id) {
             (Some("tools/call"), Some(id)) => {
                 let params = message.get("params").cloned().unwrap_or(Value::Null);
+                let token = params.pointer("/_meta/progressToken").cloned();
                 let context = Arc::clone(&context);
                 let sender = sender.clone();
                 let reply_id = id.clone();
                 let handle = handlers.spawn(async move {
-                    let result = call(&context, &params).await;
+                    let result = tokio::select! {
+                        result = call(&context, &params) => result,
+                        never = heartbeat(&sender, token, PROGRESS) => match never {},
+                    };
                     let _ =
                         sender.send(json!({"jsonrpc": "2.0", "id": reply_id, "result": result}));
                 });
@@ -182,6 +201,53 @@ async fn call(context: &Context, params: &Value) -> Value {
 
 fn deny(message: &str) -> Value {
     json!({"behavior": "deny", "message": message})
+}
+
+/// Reports progress on the call whose request named `token`, every `every`,
+/// until the call ends and drops this future. A call without a token gets
+/// no reports.
+pub(super) async fn heartbeat(
+    sender: &mpsc::UnboundedSender<Value>,
+    token: Option<Value>,
+    every: Duration,
+) -> Infallible {
+    let Some(token) = token else {
+        return std::future::pending().await;
+    };
+    let mut ticks = tokio::time::interval_at(tokio::time::Instant::now() + every, every);
+    let mut progress: u64 = 0;
+    loop {
+        ticks.tick().await;
+        progress += 1;
+        let _ = sender.send(json!({
+            "jsonrpc": "2.0",
+            "method": "notifications/progress",
+            "params": {"progressToken": token, "progress": progress},
+        }));
+    }
+}
+
+/// Asks every client with a request of `M` and waits for the first answer
+/// until the context's timeout. `None` means no answer came in time, and
+/// the request is then withdrawn.
+async fn wait<M: RequestMethod>(
+    context: &Context,
+    params: &M::Params,
+) -> Option<Result<M::Result, ErrorObject>> {
+    tokio::time::timeout(context.timeout, context.recorder.request::<M>(params))
+        .await
+        .ok()
+}
+
+/// The decision for a call that no client answered in time. It stops the
+/// turn, so the task moves to `review` and does not wait on the next
+/// prompt of an agent nobody watches.
+fn expired() -> Value {
+    json!({
+        "behavior": "deny",
+        "message": "No answer arrived in time, so the turn stops.",
+        "interrupt": true,
+    })
 }
 
 /// Fails the item of a request that ends without an answer, and keeps the
@@ -304,7 +370,10 @@ async fn decide(context: &Context, arguments: &Value) -> Value {
         prompt: prompt.clone(),
     };
     let open = Open::new(context, turn, item);
-    let response = context.recorder.request::<ApprovalRequest>(&params).await;
+    let response = match wait::<ApprovalRequest>(context, &params).await {
+        Some(response) => response,
+        None => return expired(),
+    };
     let response = match response {
         Ok(response)
             if response.scope == ApprovalScope::Once
@@ -400,9 +469,12 @@ async fn ask(context: &Context, turn: TurnId, input: &Value) -> Value {
         questions: questions.clone(),
     };
     let open = Open::new(context, turn, item);
-    let response = match context.recorder.request::<AskRequest>(&params).await {
-        Ok(response) => response,
-        Err(error) => return deny(&format!("No answer reached the agent: {}", error.message)),
+    let response = match wait::<AskRequest>(context, &params).await {
+        Some(Ok(response)) => response,
+        Some(Err(error)) => {
+            return deny(&format!("No answer reached the agent: {}", error.message));
+        }
+        None => return expired(),
     };
     let mut answers = Map::new();
     for answer in &response.answers {

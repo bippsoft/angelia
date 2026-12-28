@@ -2,16 +2,19 @@ import { Icon } from "@angelia/ui";
 import { useParams } from "@tanstack/react-router";
 import { useEffect } from "react";
 
+import { useLayout } from "../layout.ts";
 import { openTask, TASK_STATES, useTasks } from "../tasks.ts";
+import { Chat } from "./chat.tsx";
 import { Preparation } from "./preparation.tsx";
 
 /**
- * One task's fields and, for a task created on this page, its
- * preparation, until the chat surface takes this view over. The center
- * header names the task and its state.
+ * One task's chat and, for a task created on this page, its preparation
+ * above it. The center header names the task and its state, and details
+ * mode adds the task's fields below the chat.
  */
 export function TaskPage() {
   const view = useTasks();
+  const { details } = useLayout();
   const { taskId } = useParams({ strict: false });
 
   useEffect(() => {
@@ -34,30 +37,33 @@ export function TaskPage() {
   return (
     <section className="task-page" aria-label="Session">
       <Preparation taskId={task.id} />
-      <dl>
-        <dt>State</dt>
-        <dd data-state={task.state}>
-          <Icon name={state.icon} /> {state.label}
-        </dd>
-        <dt>Agent</dt>
-        <dd>{task.agent}</dd>
-        <dt>Daemon</dt>
-        <dd>{task.daemon}</dd>
-        <dt>Workspace</dt>
-        <dd>{task.workspace ?? "Not made yet"}</dd>
-        <dt>Revision</dt>
-        <dd>{task.revision}</dd>
-        <dt>Changed</dt>
-        <dd>
-          <time dateTime={changed.toISOString()}>
-            {changed.toLocaleString()}
-          </time>
-        </dd>
-        <dt>Task</dt>
-        <dd>
-          <code>{task.id}</code>
-        </dd>
-      </dl>
+      <Chat task={task} />
+      {details && (
+        <dl aria-label="Task">
+          <dt>State</dt>
+          <dd data-state={task.state}>
+            <Icon name={state.icon} /> {state.label}
+          </dd>
+          <dt>Agent</dt>
+          <dd>{task.agent}</dd>
+          <dt>Daemon</dt>
+          <dd>{task.daemon}</dd>
+          <dt>Workspace</dt>
+          <dd>{task.workspace ?? "Not made yet"}</dd>
+          <dt>Revision</dt>
+          <dd>{task.revision}</dd>
+          <dt>Changed</dt>
+          <dd>
+            <time dateTime={changed.toISOString()}>
+              {changed.toLocaleString()}
+            </time>
+          </dd>
+          <dt>Task</dt>
+          <dd>
+            <code>{task.id}</code>
+          </dd>
+        </dl>
+      )}
     </section>
   );
 }

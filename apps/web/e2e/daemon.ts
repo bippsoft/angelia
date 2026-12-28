@@ -108,10 +108,15 @@ export class FakeDaemon {
     });
   }
 
-  /** Sends a notification to every client of the tenant. */
-  notify(method: string, params: unknown): void {
+  /** Sends a notification to every client of the tenant, on `thread` if given. */
+  notify(method: string, params: unknown, thread?: string): void {
     this.#send(
-      { tenant: this.#tenant, daemon: this.id, kind: method },
+      {
+        tenant: this.#tenant,
+        daemon: this.id,
+        kind: method,
+        ...(thread === undefined ? {} : { thread }),
+      },
       {
         jsonrpc: "2.0",
         method,

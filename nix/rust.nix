@@ -47,6 +47,17 @@
         ];
       };
 
+      # The threads the browser tests serve under ADR 0077, which a daemon test
+      # compares with what the Claude adapter records. Only the nextest check
+      # reads them, so a change to them rebuilds no program.
+      testSrc = lib.fileset.toSource {
+        root = ../.;
+        fileset = lib.fileset.unions [
+          cargoFileset
+          ../apps/web/e2e/threads
+        ];
+      };
+
       commonArgs = {
         inherit src;
         pname = "angelia";
@@ -185,6 +196,7 @@
           commonArgs
           // {
             inherit cargoArtifacts;
+            src = testSrc;
             cargoExtraArgs = "--locked";
             cargoNextestExtraArgs = "--workspace";
             # The OTLP exporter tests build a rustls client, which on Linux

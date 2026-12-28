@@ -2,6 +2,7 @@
 
 - Status: Accepted
 - Date: 2026-12-26
+- Amended: 2026-12-28, `angelia.thinking_blocks` on the device until settings of the user are stored, under ADR 0077
 
 ## Context
 
@@ -119,6 +120,8 @@ The device also keeps `theme`, the whole theme last applied for the user's palet
 2. **Device values.** `theme` and `inspector` are already per-device keys, so they stay where they are. `glyphs` is removed, since #120 removes the glyph sets.
 3. **Account values.** After the first `settings/read` answer of a session, while the device store has no `migrated` key, the client collects `palette` from the id of the cached theme when one is cached, and `font` and `details` when they are stored. It drops each one the account already holds, so a second device to migrate does not overwrite what the first device stored, and it then shows the account's values. It sends what remains as one `settings/update`.
 4. **Completion.** Once the update succeeds, or when nothing remained to send, the client removes `font` and `details` from the device store and writes `migrated` as `1`. A failed update leaves every key in place, and the next session tries again.
+
+[ADR 0077](0077-chat-messages-tool-cards-and-thinking.md) keeps `thinking_blocks` on the device as `angelia.thinking_blocks`, a boolean, until the per-user storage lands. The migration treats it as it treats `details`, so step 3 collects it and step 4 removes it.
 
 Two devices that migrate in the same moment can both find the account empty, and the later write wins, which loses nothing the user cannot choose again. The migration code stays until the M2 epic closes and is then removed, since Angelia has no installed base beyond prerelease under [ADR 0030](0030-prerelease-without-versioning.md).
 

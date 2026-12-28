@@ -961,3 +961,63 @@ async fn the_session_of_the_vm_test_runs_here_too() {
     );
     setup.finish().await;
 }
+
+/// Compares `thread` with the copy the browser tests of ADR 0077 serve in
+/// `apps/web/e2e/threads/<name>.json`, or writes the copy when
+/// `ANGELIA_WRITE_THREADS` is set.
+fn browser_thread(name: &str, thread: &angelia_protocol::session::Thread) {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../apps/web/e2e/threads")
+        .join(format!("{name}.json"));
+    let text = serde_json::to_string_pretty(thread).unwrap() + "\n";
+    if std::env::var_os("ANGELIA_WRITE_THREADS").is_some() {
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, text).unwrap();
+        return;
+    }
+    let held = std::fs::read_to_string(&path).unwrap_or_default();
+    assert!(
+        held == text,
+        "{} differs from the thread this adapter records, so run this test \
+         with ANGELIA_WRITE_THREADS=1 and commit the result:\n{text}",
+        path.display()
+    );
+}
+
+#[tokio::test]
+async fn the_browser_tests_serve_the_threads_of_the_fixtures() {
+    let mut setup = Setup::new();
+    let transcript = fixture("text-turn");
+    for prompt in ["What does this repository do?", "Thanks."] {
+        setup.turn(&transcript, prompt).await.unwrap();
+        setup.completed().await;
+    }
+    browser_thread("claude-text-turn", &setup.sessions.read(&"ta-1".into()));
+    setup.finish().await;
+
+    let mut setup = Setup::new();
+    let transcript = fixture("bash-approval");
+    setup
+        .turn(&transcript, "List the files in the workspace.")
+        .await
+        .unwrap();
+    let request = setup.next("approval/request").await;
+    setup.allow(&request);
+    setup.completed().await;
+    browser_thread("claude-bash-approval", &setup.sessions.read(&"ta-1".into()));
+    setup.finish().await;
+
+    let mut setup = Setup::new();
+    let transcript = fixture("write-edit");
+    setup
+        .turn(&transcript, "Create notes.md, then retitle it.")
+        .await
+        .unwrap();
+    for _ in 0..2 {
+        let request = setup.next("approval/request").await;
+        setup.allow(&request);
+    }
+    setup.completed().await;
+    browser_thread("claude-write-edit", &setup.sessions.read(&"ta-1".into()));
+    setup.finish().await;
+}

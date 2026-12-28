@@ -1,0 +1,108 @@
+{
+  "id": "ta-1",
+  "model": "claude-opus-5-6",
+  "turns": [
+    {
+      "id": "tu-1",
+      "status": "completed",
+      "model": "claude-opus-5-6",
+      "usage": {
+        "input_tokens": 12309,
+        "cached_input_tokens": 8200,
+        "output_tokens": 80,
+        "context_window": 1000000,
+        "cost_usd": 0.021
+      },
+      "items": [
+        {
+          "id": "it-2",
+          "status": "completed",
+          "content": {
+            "type": "user_message",
+            "text": "List the files in the workspace."
+          }
+        },
+        {
+          "id": "it-3",
+          "status": "completed",
+          "content": {
+            "type": "tool_call",
+            "name": "Bash",
+            "kind": "execute",
+            "title": "ls",
+            "input": {
+              "command": "ls",
+              "description": "List files"
+            },
+            "output": "README.md\nsrc",
+            "exit_code": 0
+          }
+        },
+        {
+          "id": "it-4",
+          "status": "completed",
+          "content": {
+            "type": "approval",
+            "prompt": {
+              "call": "it-3",
+              "tool": "Bash",
+              "title": "ls",
+              "options": [
+                {
+                  "id": "allow",
+                  "label": "Allow",
+                  "kind": "allow_once"
+                },
+                {
+                  "id": "deny",
+                  "label": "Deny",
+                  "kind": "reject_once"
+                },
+                {
+                  "id": "deny_and_stop",
+                  "label": "Deny and stop",
+                  "kind": "reject_once"
+                }
+              ],
+              "scopes": [
+                {
+                  "type": "once"
+                }
+              ]
+            },
+            "decision": {
+              "option": "allow",
+              "scope": {
+                "type": "once"
+              }
+            }
+          }
+        },
+        {
+          "id": "it-5",
+          "status": "failed",
+          "content": {
+            "type": "tool_call",
+            "name": "Bash",
+            "kind": "execute",
+            "title": "ls missing",
+            "input": {
+              "command": "ls missing",
+              "description": "List a missing directory"
+            },
+            "output": "Exit code 2\nls: missing: No such file or directory",
+            "exit_code": 2
+          }
+        },
+        {
+          "id": "it-6",
+          "status": "completed",
+          "content": {
+            "type": "agent_message",
+            "text": "The workspace holds README.md and src."
+          }
+        }
+      ]
+    }
+  ]
+}

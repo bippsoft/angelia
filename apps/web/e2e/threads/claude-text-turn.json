@@ -1,0 +1,74 @@
+{
+  "id": "ta-1",
+  "model": "claude-opus-5-6",
+  "turns": [
+    {
+      "id": "tu-1",
+      "status": "completed",
+      "model": "claude-opus-5-6",
+      "usage": {
+        "input_tokens": 4103,
+        "cached_input_tokens": 0,
+        "output_tokens": 24,
+        "context_window": 1000000,
+        "cost_usd": 0.0125
+      },
+      "items": [
+        {
+          "id": "it-2",
+          "status": "completed",
+          "content": {
+            "type": "user_message",
+            "text": "What does this repository do?"
+          }
+        },
+        {
+          "id": "it-3",
+          "status": "completed",
+          "content": {
+            "type": "thinking",
+            "text": "The user wants a summary. The README describes it."
+          }
+        },
+        {
+          "id": "it-4",
+          "status": "completed",
+          "content": {
+            "type": "agent_message",
+            "text": "It is a demo service."
+          }
+        }
+      ]
+    },
+    {
+      "id": "tu-5",
+      "status": "completed",
+      "model": "claude-opus-5-6",
+      "usage": {
+        "input_tokens": 4143,
+        "cached_input_tokens": 4100,
+        "output_tokens": 6,
+        "context_window": 1000000,
+        "cost_usd": 0.001599999999999999
+      },
+      "items": [
+        {
+          "id": "it-6",
+          "status": "completed",
+          "content": {
+            "type": "user_message",
+            "text": "Thanks."
+          }
+        },
+        {
+          "id": "it-7",
+          "status": "completed",
+          "content": {
+            "type": "agent_message",
+            "text": "You are welcome."
+          }
+        }
+      ]
+    }
+  ]
+}

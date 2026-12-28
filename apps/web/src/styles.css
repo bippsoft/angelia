@@ -1084,3 +1084,186 @@ dialog::backdrop {
 .passkeys li form {
   margin: 0.5rem 0 0.75rem;
 }
+
+/*
+ * The chat of ADR 0026 and ADR 0077. Messages sit on the background, and a
+ * card is a `layer_1` surface with the `border_1` border. Each item status
+ * colors the icon of its card with its own token, and thinking blocks take
+ * the `thinking` token.
+ */
+.chat {
+  display: grid;
+  gap: 10px;
+}
+
+.transcript {
+  display: grid;
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.turn {
+  display: grid;
+  gap: 10px;
+}
+
+.message {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.user-message {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.user-message .icon {
+  margin-top: 3px;
+  color: var(--color-accent_text);
+}
+
+.user-message p {
+  margin: 0;
+}
+
+.chat-card {
+  background: var(--color-layer_1);
+  border: 1px solid var(--color-border_1);
+}
+
+.card-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 32px;
+  padding: 0 10px;
+  font-weight: normal;
+  color: var(--color-foreground);
+  background: none;
+  border: 0;
+  text-align: left;
+}
+
+.card-head > .icon:last-child:not(:first-child) {
+  margin-left: auto;
+  color: var(--color-muted);
+}
+
+.card-target {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--color-muted);
+}
+
+.card-note {
+  color: var(--color-muted);
+}
+
+.chat-card[data-status="pending"] > .card-head > .icon:first-child {
+  color: var(--color-warning);
+}
+
+.chat-card[data-status="in_progress"] > .card-head > .icon:first-child {
+  color: var(--color-accent_text);
+}
+
+.chat-card[data-status="completed"] > .card-head > .icon:first-child {
+  color: var(--color-success);
+}
+
+.chat-card[data-status="failed"] > .card-head > .icon:first-child {
+  color: var(--color-danger);
+}
+
+.tool-card[data-status="failed"] .card-note {
+  color: var(--color-danger);
+}
+
+.card-added {
+  color: var(--color-success);
+}
+
+.card-removed {
+  color: var(--color-danger);
+}
+
+.card-body {
+  border-top: 1px solid var(--color-border_1);
+  padding: 6px 0;
+}
+
+.card-body pre,
+.card-body p {
+  margin: 0;
+  padding: 0 10px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.card-body pre {
+  max-height: 24rem;
+  overflow-y: auto;
+}
+
+.diff-card .card-body pre {
+  padding: 0;
+}
+
+.diff-card pre > span {
+  display: block;
+  padding: 0 10px;
+}
+
+.diff-card [data-line="added"] {
+  background: var(--color-added);
+}
+
+.diff-card [data-line="removed"] {
+  background: var(--color-removed);
+}
+
+.diff-card [data-line="hunk"] {
+  color: var(--color-muted);
+}
+
+.plan-entries {
+  margin: 0;
+  padding: 0 10px 0 2rem;
+}
+
+.plan-entries [data-status="completed"] {
+  color: var(--color-muted);
+  text-decoration: line-through;
+}
+
+.thinking-card {
+  border-left: 2px solid var(--color-thinking);
+}
+
+.thinking-card .card-head,
+.thinking-card .card-body {
+  color: var(--color-thinking);
+}
+
+.chat-card.thinking-card > .card-head > .icon:first-child {
+  color: var(--color-thinking);
+}
+
+.turn-end {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  color: var(--color-muted);
+}
+
+.turn[data-status="failed"] .turn-end {
+  color: var(--color-danger);
+}

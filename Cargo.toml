@@ -13,6 +13,9 @@ publish = false
 [workspace.dependencies]
 angelia-protocol = { path = "crates/angelia-protocol" }
 
+# Codex App Server types generated under ADR 0044.
+angelia-codex-protocol = { path = "crates/angelia-codex-protocol" }
+
 # TLS through rustls with the aws-lc-rs crypto provider under ADR 0034.
 angelia-tls = { path = "crates/angelia-tls" }
 rustls = { version = "0.23.49", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }

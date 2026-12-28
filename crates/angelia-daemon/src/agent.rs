@@ -72,10 +72,6 @@ pub enum Agent {
     /// Claude Code, as `claude` in stream-json mode under ADR 0015.
     Claude,
     /// Codex, as `codex app-server` under ADR 0016.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "the Codex adapter of issue #39 starts `codex`")
-    )]
     Codex,
 }
 
@@ -683,6 +679,7 @@ fn signal_group(pid: i32, signal: libc::c_int) -> io::Result<()> {
 }
 
 pub mod claude;
+pub mod codex;
 
 #[cfg(test)]
 mod tests;

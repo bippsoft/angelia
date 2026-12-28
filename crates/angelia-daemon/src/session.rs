@@ -33,7 +33,7 @@ use angelia_protocol::{
 };
 use tokio::sync::{broadcast, oneshot};
 
-use crate::agent::{Supervisor, claude};
+use crate::agent::{Supervisor, claude, codex};
 use crate::environment::ResolvedEnvironment;
 
 /// What an adapter of one agent does for the turns of one task.
@@ -391,6 +391,7 @@ impl Sessions {
                             recorder.clone(),
                             self.claude.clone(),
                         ),
+                        "codex" => codex::adapter(self.supervisor.clone(), recorder.clone()),
                         other => {
                             return Err(ErrorObject::new(
                                 error_code::AGENT_REFUSED,

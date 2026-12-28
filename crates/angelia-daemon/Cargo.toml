@@ -12,6 +12,7 @@ name = "angelia-daemon"
 path = "src/main.rs"
 
 [dependencies]
+angelia-codex-protocol.workspace = true
 angelia-protocol.workspace = true
 angelia-tls.workspace = true
 async-trait.workspace = true

@@ -86,6 +86,7 @@ dependencies = [
 name = "angelia-daemon"
 version = "0.0.0"
 dependencies = [
+ "angelia-codex-protocol",
  "angelia-protocol",
  "angelia-tls",
  "async-trait",

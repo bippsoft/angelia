@@ -6,7 +6,9 @@
 # `coordinatorUrl` set, the unit runs `angelia-daemon run` under ADR 0045 and
 # ADR 0047, which enrolls with the join token from `joinTokenFile` on the
 # first start, rotates the stored daemon token on each later one, and stays
-# connected to the coordinator. The issue that adds a
+# connected to the coordinator. `signersFile` names the keys that may sign a
+# landing, and `githubTokenFile` reaches the daemon as the credential
+# `githubToken`, under ADR 0076. The issue that adds a
 # daemon configuration adds `settings` and `*File` secrets in the shape
 # `coordinator-options.nix` uses. `daemon-options.nix` holds the options this
 # module shares with the nix-darwin and Home Manager modules.
@@ -38,6 +40,10 @@ let
   ++ lib.optionals (cfg.name != null) [
     "--name"
     cfg.name
+  ]
+  ++ lib.optionals (cfg.signersFile != null) [
+    "--signers-file"
+    "${cfg.signersFile}"
   ];
 in
 {
@@ -145,7 +151,9 @@ in
         # A refused join or daemon token, or a revocation while connected,
         # needs the operator, so the unit stops.
         RestartPreventExitStatus = refusedStatus;
-        LoadCredential = lib.optional (cfg.joinTokenFile != null) "joinToken:${cfg.joinTokenFile}";
+        LoadCredential =
+          lib.optional (cfg.joinTokenFile != null) "joinToken:${cfg.joinTokenFile}"
+          ++ lib.optional (cfg.githubTokenFile != null) "githubToken:${cfg.githubTokenFile}";
 
         User = cfg.user;
         Group = cfg.group;

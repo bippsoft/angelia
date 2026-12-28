@@ -50,10 +50,12 @@ use crate::environment::ResolvedEnvironment;
 /// The variables that configure the daemon itself. They never reach an
 /// agent, since the agent has no use for them and `CREDENTIALS_DIRECTORY`
 /// names where systemd keeps the join token.
-pub const DAEMON_VARIABLES: [&str; 4] = [
+pub const DAEMON_VARIABLES: [&str; 6] = [
     "ANGELIA_DAEMON_AGENT_DIR",
     "ANGELIA_DAEMON_COORDINATOR_URL",
+    "ANGELIA_DAEMON_GITHUB_TOKEN_FILE",
     "ANGELIA_DAEMON_JOIN_TOKEN_FILE",
+    "ANGELIA_DAEMON_SIGNERS_FILE",
     "CREDENTIALS_DIRECTORY",
 ];
 

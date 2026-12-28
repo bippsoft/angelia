@@ -1,0 +1,509 @@
+//! The landing of a signed commit, under ADR 0020 and ADR 0076.
+//!
+//! [`verify`] checks the signature of an accepted answer with `gpgv`
+//! against a keyring that `gpg --dearmor` builds from the file named by
+//! `--signers-file`, so only a key the host's operator listed can land. A
+//! daemon without that file lands nothing.
+//!
+//! [`run`] then writes the signed commit into the repository and lands it
+//! on the remote `origin`. It reads the tip of the target with
+//! `git ls-remote` and stops when the tip is no longer the parent the
+//! signer saw. It pushes the commit to `angelia/<task>` with a lease on
+//! that branch. For a remote on GitHub it opens a pull request through the
+//! [`Forge`] and waits until the required checks pass on the commit. It
+//! then pushes the same commit to the target with
+//! `--force-with-lease=<target>:<parent>`, so a target that moved in the
+//! meantime refuses the push. A jj repository runs `jj git import` last.
+
+use std::os::unix::fs::DirBuilderExt as _;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use angelia_protocol::repository::Vcs;
+use angelia_protocol::signing::SigningBinding;
+
+use crate::enroll::EnrollError;
+use crate::forge::{
+    self, CheckState, Forge, ForgeError, NewPullRequest, PullRequestState, TaskBranch, Verdict,
+};
+use crate::repository::{RegisterError, Tools, utf8};
+
+/// The remote a landing reads the target from and pushes to.
+pub const REMOTE: &str = "origin";
+
+/// How long `gpg`, `gpgv` and a local `git` command may take.
+const LOCAL_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// How long a `git ls-remote` or a `git push` may take.
+const NETWORK_TIMEOUT: Duration = Duration::from_secs(600);
+
+/// How often and how long a landing waits on the forge.
+#[derive(Clone, Copy, Debug)]
+pub struct Timing {
+    /// The pause between two reads of the required checks.
+    pub poll: Duration,
+    /// How long the required checks may take before the landing stops.
+    pub checks: Duration,
+    /// How long the forge may take to mark the pull request merged.
+    pub merged: Duration,
+}
+
+impl Timing {
+    pub const DEFAULT: Self = Self {
+        poll: Duration::from_secs(30),
+        checks: Duration::from_secs(6 * 60 * 60),
+        merged: Duration::from_secs(120),
+    };
+}
+
+/// What the daemon lands with, set once at its start.
+#[derive(Clone)]
+pub struct Config {
+    /// The file of OpenPGP public keys that may sign a landing.
+    pub signers: Option<PathBuf>,
+    /// The client of GitHub, present when the daemon has a GitHub token.
+    pub forge: Option<Arc<dyn Forge>>,
+    pub timing: Timing,
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        Self {
+            signers: None,
+            forge: None,
+            timing: Timing::DEFAULT,
+        }
+    }
+}
+
+/// Why a landing stopped before its target moved to the signed commit.
+#[derive(Debug, thiserror::Error)]
+pub enum LandingError {
+    #[error(
+        "the target {target} is at {} on `{REMOTE}`, not at the parent {expected} the signer saw",
+        found.as_deref().unwrap_or("no commit")
+    )]
+    Moved {
+        target: String,
+        expected: String,
+        found: Option<String>,
+    },
+
+    #[error(
+        "the remote `{REMOTE}` is on GitHub at {0} and the daemon has no GitHub token, so no pull request can run the checks"
+    )]
+    NoForge(String),
+
+    #[error("the required checks {} failed on the commit", .0.join(", "))]
+    ChecksFailed(Vec<String>),
+
+    #[error("the required checks did not pass within {} minutes", .0.as_secs() / 60)]
+    ChecksTimedOut(Duration),
+
+    #[error(transparent)]
+    Forge(#[from] ForgeError),
+
+    #[error(transparent)]
+    Tool(#[from] RegisterError),
+
+    #[error(transparent)]
+    State(#[from] EnrollError),
+}
+
+/// A directory in the state directory, mode 0700, that goes when dropped.
+struct Scratch(PathBuf);
+
+impl Scratch {
+    fn new(state: &Path) -> Result<Self, EnrollError> {
+        let path = state.join(format!("landing-{}", uuid::Uuid::now_v7()));
+        std::fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(&path)
+            .map_err(|source| EnrollError::State {
+                path: path.clone(),
+                source,
+            })?;
+        Ok(Self(path))
+    }
+
+    /// Writes `bytes` to `name` in the directory and returns its path.
+    fn write(&self, name: &str, bytes: &[u8]) -> Result<PathBuf, EnrollError> {
+        let path = self.0.join(name);
+        std::fs::write(&path, bytes).map_err(|source| EnrollError::State {
+            path: path.clone(),
+            source,
+        })?;
+        Ok(path)
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// Verifies `signature` over `payload` against the keys in `signers`, and
+/// returns the fingerprint of the primary key that made it.
+pub async fn verify(
+    tools: &Tools,
+    state: &Path,
+    signers: Option<&Path>,
+    payload: &[u8],
+    signature: &str,
+) -> Result<String, String> {
+    let Some(signers) = signers else {
+        return Err(
+            "no key may land on this daemon, since it runs without `--signers-file`".to_owned(),
+        );
+    };
+    let scratch = Scratch::new(state).map_err(|error| error.to_string())?;
+    let files = (
+        scratch.write("payload", payload),
+        scratch.write("signature.asc", signature.as_bytes()),
+    );
+    let (Ok(payload), Ok(signature)) = files else {
+        return Err("the payload and signature cannot be written".to_owned());
+    };
+    let keyring = scratch.0.join("signers.gpg");
+    let paths = (
+        utf8(&scratch.0),
+        utf8(&keyring),
+        utf8(signers),
+        utf8(&payload),
+        utf8(&signature),
+    );
+    let (Ok(home), Ok(keyring), Ok(listed), Ok(payload), Ok(signature)) = paths else {
+        return Err("a path of the verification is not UTF-8".to_owned());
+    };
+    let dearmor = [
+        "--homedir",
+        home,
+        "--batch",
+        "--no-tty",
+        "--quiet",
+        "--yes",
+        "--dearmor",
+        "--output",
+        keyring,
+        listed,
+    ];
+    tools
+        .output_for("gpg", &dearmor, &[], LOCAL_TIMEOUT)
+        .await
+        .map_err(|error| format!("the keys in {listed} cannot be read: {error}"))?;
+    let check = [
+        "--homedir",
+        home,
+        "--keyring",
+        keyring,
+        "--status-fd",
+        "1",
+        signature,
+        payload,
+    ];
+    let status = tools
+        .output_for("gpgv", &check, &[], LOCAL_TIMEOUT)
+        .await
+        .map_err(|error| format!("the signature is not good from a key in {listed}: {error}"))?;
+    signer(&String::from_utf8_lossy(&status))
+}
+
+/// The primary key fingerprint of the one good signature `gpgv` reported in
+/// `status`.
+fn signer(status: &str) -> Result<String, String> {
+    let mut signatures = 0;
+    let mut good = false;
+    let mut primary = None;
+    for line in status.lines() {
+        let Some(rest) = line.strip_prefix("[GNUPG:] ") else {
+            continue;
+        };
+        let mut fields = rest.split(' ');
+        match fields.next() {
+            Some("NEWSIG") => signatures += 1,
+            Some("GOODSIG") => good = true,
+            // The fingerprint, the date, the time, the expiry, the version,
+            // a reserved field, the algorithms, the class and the primary
+            // key's fingerprint.
+            Some("VALIDSIG") => {
+                let fields: Vec<&str> = fields.collect();
+                if fields.get(8) == Some(&"00") {
+                    primary = fields.get(9).map(|primary| (*primary).to_owned());
+                }
+            }
+            Some(word @ ("BADSIG" | "ERRSIG" | "EXPSIG" | "EXPKEYSIG" | "REVKEYSIG")) => {
+                return Err(format!("`gpgv` reported {word}"));
+            }
+            _ => {}
+        }
+    }
+    match primary {
+        Some(primary) if good && signatures == 1 => Ok(primary),
+        _ if signatures != 1 => Err(format!(
+            "the answer holds {signatures} signatures instead of one"
+        )),
+        _ => Err("`gpgv` reported no good signature over the commit".to_owned()),
+    }
+}
+
+/// A signed commit to land and where it lands.
+pub struct Job {
+    pub tools: Tools,
+    pub state: PathBuf,
+    /// The root of the registered repository, whose remote the landing uses.
+    pub root: String,
+    pub vcs: Vcs,
+    pub binding: SigningBinding,
+    /// The bytes of the signed commit object.
+    pub commit: Vec<u8>,
+    /// The first line of the message.
+    pub summary: String,
+    /// The fingerprint of the key that signed the commit.
+    pub signer: String,
+    pub timing: Timing,
+}
+
+/// The forge of the remote and the repository on it, when it has one.
+pub type ForgeTarget = (Arc<dyn Forge>, forge::Repository);
+
+/// The forge of the remote of `job`. A remote on GitHub needs `forge`, and
+/// any other remote has none.
+pub async fn forge_of(
+    job: &Job,
+    forge: Option<Arc<dyn Forge>>,
+) -> Result<Option<ForgeTarget>, LandingError> {
+    let url = git(
+        &job.tools,
+        &job.root,
+        &["remote", "get-url", REMOTE],
+        LOCAL_TIMEOUT,
+    )
+    .await?;
+    match (github_path(&url), forge) {
+        (Some(path), Some(forge)) => Ok(Some((forge, forge::Repository { path }))),
+        (Some(path), None) => Err(LandingError::NoForge(path)),
+        (None, _) => Ok(None),
+    }
+}
+
+/// The `owner/name` of a remote URL on github.com, as `git` writes it for
+/// SSH, for an SSH URL or for HTTPS.
+pub fn github_path(url: &str) -> Option<String> {
+    let rest = url
+        .strip_prefix("git@github.com:")
+        .or_else(|| url.strip_prefix("ssh://git@github.com/"))
+        .or_else(|| url.strip_prefix("https://github.com/"))?;
+    let rest = rest.trim_end_matches('/');
+    let rest = rest.strip_suffix(".git").unwrap_or(rest);
+    let mut parts = rest.split('/');
+    match (parts.next(), parts.next(), parts.next()) {
+        (Some(owner), Some(name), None) if !owner.is_empty() && !name.is_empty() => {
+            Some(format!("{owner}/{name}"))
+        }
+        _ => None,
+    }
+}
+
+/// What a landing did.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Landed {
+    pub commit: String,
+    /// Where a person opens the pull request.
+    pub pull_request: Option<String>,
+}
+
+/// Lands the signed commit of `job` on the remote, through `forge` when the
+/// remote has one.
+pub async fn run(job: &Job, forge: Option<ForgeTarget>) -> Result<Landed, LandingError> {
+    let tools = &job.tools;
+    let root = job.root.as_str();
+    let target = job.binding.target.as_str();
+    let parent = job.binding.parent.as_str();
+    let commit = write(job).await?;
+    check_tip(job).await?;
+
+    let branch = TaskBranch::new(job.binding.task.as_str())?;
+    let task_ref = format!("refs/heads/{}", branch.as_str());
+    let held = remote_tip(tools, root, &task_ref).await?;
+    push(tools, root, &commit, &task_ref, held.as_deref()).await?;
+    println!(
+        "Pushed the landing commit {commit} of task {} to {task_ref}.",
+        job.binding.task
+    );
+
+    let base = target.strip_prefix("refs/heads/").unwrap_or(target);
+    let mut pull_request = None;
+    if let Some((forge, repository)) = &forge {
+        let request = NewPullRequest {
+            head: branch,
+            base: base.to_owned(),
+            title: job.summary.clone(),
+            body: format!(
+                "Angelia lands this commit by fast-forward once the required checks pass. It is signed by the key {}.",
+                job.signer
+            ),
+        };
+        let opened = forge.open_pull_request(repository, &request).await?;
+        println!(
+            "Opened the pull request {} for task {}, and waiting for its checks.",
+            opened.url, job.binding.task
+        );
+        checks(forge.as_ref(), repository, base, &commit, job.timing).await?;
+        pull_request = Some(opened);
+    }
+
+    if let Err(error) = push(tools, root, &commit, target, Some(parent)).await {
+        // A lease that failed means the target moved since the last read.
+        check_tip(job).await?;
+        return Err(error.into());
+    }
+    println!(
+        "Fast-forwarded {target} to {commit} for task {}.",
+        job.binding.task
+    );
+
+    if let (Some((forge, repository)), Some(opened)) = (&forge, &pull_request) {
+        merged(forge.as_ref(), repository, opened.number, job.timing).await;
+    }
+    if job.vcs == Vcs::Jj {
+        let import = ["--color=never", "--no-pager", "-R", root, "git", "import"];
+        tools.run_for("jj", &import, LOCAL_TIMEOUT).await?;
+    }
+    Ok(Landed {
+        commit,
+        pull_request: pull_request.map(|opened| opened.url),
+    })
+}
+
+/// Writes the signed commit into the object store and returns its id.
+async fn write(job: &Job) -> Result<String, LandingError> {
+    let scratch = Scratch::new(&job.state)?;
+    let file = scratch.write("commit", &job.commit)?;
+    let args = ["hash-object", "-t", "commit", "-w", utf8(&file)?];
+    let commit = git(&job.tools, &job.root, &args, LOCAL_TIMEOUT).await?;
+    forge::check_sha(&commit)?;
+    Ok(commit)
+}
+
+/// Fails unless the target is still at the parent of the signed commit.
+async fn check_tip(job: &Job) -> Result<(), LandingError> {
+    let target = &job.binding.target;
+    let found = remote_tip(&job.tools, &job.root, target).await?;
+    if found.as_deref() == Some(job.binding.parent.as_str()) {
+        return Ok(());
+    }
+    Err(LandingError::Moved {
+        target: target.clone(),
+        expected: job.binding.parent.clone(),
+        found,
+    })
+}
+
+/// Waits until every required check of `base` passed on `commit`.
+async fn checks(
+    forge: &dyn Forge,
+    repository: &forge::Repository,
+    base: &str,
+    commit: &str,
+    timing: Timing,
+) -> Result<(), LandingError> {
+    let started = Instant::now();
+    loop {
+        let read = async {
+            let rules = forge.branch_rules(repository, base).await?;
+            forge
+                .checks(repository, commit, &rules.required_checks)
+                .await
+        };
+        match read.await {
+            Ok(results) => match forge::verdict(&results) {
+                Verdict::Passed => return Ok(()),
+                Verdict::Failed => {
+                    let failed = results
+                        .into_iter()
+                        .filter(|result| result.state == CheckState::Failed)
+                        .map(|result| result.check.name)
+                        .collect();
+                    return Err(LandingError::ChecksFailed(failed));
+                }
+                Verdict::Waiting => {}
+            },
+            Err(error) if error.is_transient() => {
+                eprintln!("Cannot read the checks of {commit} yet: {error}.");
+            }
+            Err(error) => return Err(error.into()),
+        }
+        if started.elapsed() >= timing.checks {
+            return Err(LandingError::ChecksTimedOut(timing.checks));
+        }
+        tokio::time::sleep(timing.poll).await;
+    }
+}
+
+/// Waits a while for the forge to mark the pull request merged, which only
+/// shows in the log, since the target already holds the commit.
+async fn merged(forge: &dyn Forge, repository: &forge::Repository, number: u64, timing: Timing) {
+    let started = Instant::now();
+    loop {
+        match forge.pull_request(repository, number).await {
+            Ok(read) if read.state == PullRequestState::Merged => {
+                println!("The forge marked the pull request {} merged.", read.url);
+                return;
+            }
+            Ok(_) => {}
+            Err(error) => eprintln!("Cannot read the pull request {number}: {error}."),
+        }
+        if started.elapsed() >= timing.merged {
+            eprintln!("The forge did not mark the pull request {number} merged.");
+            return;
+        }
+        tokio::time::sleep(timing.poll.min(timing.merged)).await;
+    }
+}
+
+async fn git(
+    tools: &Tools,
+    dir: &str,
+    args: &[&str],
+    timeout: Duration,
+) -> Result<String, RegisterError> {
+    let mut all = vec!["-C", dir];
+    all.extend_from_slice(args);
+    tools.run_for("git", &all, timeout).await
+}
+
+/// The commit `reference` names on the remote, if it exists there.
+async fn remote_tip(
+    tools: &Tools,
+    dir: &str,
+    reference: &str,
+) -> Result<Option<String>, LandingError> {
+    let args = ["ls-remote", "--refs", REMOTE, reference];
+    let listed = git(tools, dir, &args, NETWORK_TIMEOUT).await?;
+    Ok(listed.lines().find_map(|line| {
+        let (commit, name) = line.split_once('\t')?;
+        (name == reference).then(|| commit.to_owned())
+    }))
+}
+
+/// Pushes `commit` to `reference` on the remote, leased on `expected`, so
+/// the push fails unless the remote holds `expected` there, or nothing
+/// when it is `None`.
+async fn push(
+    tools: &Tools,
+    dir: &str,
+    commit: &str,
+    reference: &str,
+    expected: Option<&str>,
+) -> Result<(), RegisterError> {
+    let lease = format!("--force-with-lease={reference}:{}", expected.unwrap_or(""));
+    let refspec = format!("{commit}:{reference}");
+    let args = ["push", "--porcelain", &lease, REMOTE, &refspec];
+    git(tools, dir, &args, NETWORK_TIMEOUT).await.map(drop)
+}
+
+#[cfg(test)]
+pub(crate) mod tests;

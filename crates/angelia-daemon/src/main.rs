@@ -11,8 +11,8 @@ mod client;
 mod dial;
 mod enroll;
 mod environment;
-#[expect(dead_code, reason = "the landing flow of issue #47 calls the forge")]
 mod forge;
+mod landing;
 mod repository;
 mod review;
 mod rpc;
@@ -78,6 +78,16 @@ struct CoordinatorArgs {
     #[arg(long, value_name = "PATH", env = "ANGELIA_DAEMON_AGENT_DIR")]
     agent_dir: Option<PathBuf>,
 
+    /// File of the OpenPGP public keys that may sign a landing, armored or
+    /// binary. Without it the daemon lands nothing.
+    #[arg(long, value_name = "PATH", env = "ANGELIA_DAEMON_SIGNERS_FILE")]
+    signers_file: Option<PathBuf>,
+
+    /// File holding the GitHub token the daemon opens pull requests and
+    /// reads checks with. The systemd credential `githubToken` wins over it.
+    #[arg(long, value_name = "PATH", env = "ANGELIA_DAEMON_GITHUB_TOKEN_FILE")]
+    github_token_file: Option<PathBuf>,
+
     /// Directory holding the daemon token. Defaults to the first entry of
     /// `STATE_DIRECTORY`, then `/var/lib/angelia-daemon`.
     #[arg(long, value_name = "PATH")]
@@ -142,6 +152,8 @@ where
             credentials_dir: env_path("CREDENTIALS_DIRECTORY"),
             name: args.name,
             agent_dir: args.agent_dir,
+            signers_file: args.signers_file,
+            github_token_file: args.github_token_file,
         });
     let result = match result {
         Ok(options) => runtime.block_on(command(options)),
@@ -249,6 +261,14 @@ mod tests {
         assert_eq!(
             env("agent_dir").as_deref(),
             Some("ANGELIA_DAEMON_AGENT_DIR")
+        );
+        assert_eq!(
+            env("signers_file").as_deref(),
+            Some("ANGELIA_DAEMON_SIGNERS_FILE")
+        );
+        assert_eq!(
+            env("github_token_file").as_deref(),
+            Some("ANGELIA_DAEMON_GITHUB_TOKEN_FILE")
         );
     }
 

@@ -2,6 +2,7 @@
 
 - Status: Accepted
 - Date: 2026-12-28
+- Amended: 2026-12-28, the signature verifies against the signers file of ADR 0076
 
 ## Context
 
@@ -27,7 +28,7 @@ No other tool's source was studied, so ADR 0003 calls for no specification step.
 
 **Request.** `signing/request` carries the binding, the signature header of ADR 0067 and the payload as text. Its JSON-RPC id and its `routing.request` are the nonce, and its routing names no client. A client that signs answers with the binding unchanged and the armored signature, and a client that declines answers with an error.
 
-**Judgment on the daemon.** The first answer that names a pending nonce consumes it, whatever it holds. The daemon accepts it only when its id and `routing.request` both name the nonce, its tenant is the binding's, its binding equals the one sent, and its signature fits the header as `LandingCommit::signed` requires. A decline ends the request as declined. Any other answer, and any answer to a nonce that is not pending, is rejected. A request expires after 15 minutes. The daemon keeps the signed commit of an accepted answer for issue #47 and sends `signing/report` with the nonce, the outcome `signed`, `declined` or `rejected`, and the reason.
+**Judgment on the daemon.** The first answer that names a pending nonce consumes it, whatever it holds. The daemon accepts it only when its id and `routing.request` both name the nonce, its tenant is the binding's, its binding equals the one sent, its signature fits the header as `LandingCommit::signed` requires, and the signature verifies against a key of the daemon's signers file under [ADR 0076](0076-verified-landing-by-fast-forward.md). A decline ends the request as declined. Any other answer, and any answer to a nonce that is not pending, is rejected. A request expires after 15 minutes. The daemon lands the signed commit of an accepted answer under ADR 0076 and sends `signing/report` with the nonce, the outcome `signed`, `declined` or `rejected`, and the reason.
 
 **Relay on the coordinator.** A connection is native when its upgrade presented `Authorization: Bearer` and no `Origin` header. `ClientConnections` records it, and `Router` gains `to_signers`, which delivers to the native clients of the tenant. The coordinator relays a `signing/request` from a daemon only to them, after clearing `routing.client`. It refuses a request whose `routing.request` is not a nonce of that form, a nonce it relayed in the last 15 minutes, and a request beyond five relayed for the same daemon in any five minutes. It answers a request beyond the limit with an error under the request's own routing, so the daemon drops it. A replayed nonce gets no answer, since the request first relayed under it stays open. An answer from a client passes to the daemon only when it comes from a native connection, names in `routing.request` a nonce that the daemon in `routing.daemon` sent in the tenant within 15 minutes, and is the first answer to it. The coordinator drops every other answer, as it drops any refused answer under ADR 0051. These checks read `routing` alone. The coordinator reads the payload of `signing/report` only, since it is that notification's receiver.
 
@@ -42,13 +43,13 @@ No other tool's source was studied, so ADR 0003 calls for no specification step.
 
 Migration `0008_signing_rejected.sql` adds `signing_rejected` in both backends. A request settles once, and the coordinator drops a later report for it.
 
-**Key.** Neither the daemon nor the coordinator holds a signing key. The signature comes from the client, and issue #47 verifies it before anything is pushed.
+**Key.** Neither the daemon nor the coordinator holds a signing key. The signature comes from the client, and the daemon verifies it against the keys its operator listed before it accepts the answer, under ADR 0076.
 
 ## Consequences
 
-The web client never receives a signing request, and an answer from it never reaches a daemon, whatever its script does. The checks on the daemon and on the coordinator are independent. A coordinator that passes an altered answer still meets the daemon's comparison, and a daemon that sends requests too often still meets the coordinator's limit. A payload altered on its way to the signer yields a signature over other bytes, which the verification of issue #47 refuses.
+The web client never receives a signing request, and an answer from it never reaches a daemon, whatever its script does. The checks on the daemon and on the coordinator are independent. A coordinator that passes an altered answer still meets the daemon's comparison, and a daemon that sends requests too often still meets the coordinator's limit. A payload altered on its way to the signer yields a signature over other bytes, which the verification of ADR 0076 refuses.
 
-What the coordinator checks and audits stays readable after M5 encrypts payloads, since its checks read `routing` and the outcome arrives in a notification addressed to it. A report names the outcome as the daemon judged it, so a `signing_completed` row means the daemon accepted the answer, and the verification of #47 decides whether the commit lands.
+What the coordinator checks and audits stays readable after M5 encrypts payloads, since its checks read `routing` and the outcome arrives in a notification addressed to it. A report names the outcome as the daemon judged it, so a `signing_completed` row means the daemon accepted the answer and its signature verified against a key of the daemon's signers file.
 
 Both sides keep their requests in memory. A restart of the daemon rejects every answer to the requests it held, and a restart of the coordinator forgets the relayed nonces and the rate window. A daemon and its signer must reach the same replica, as ADR 0051 already requires until M5. A request that expires unanswered settles on neither side and leaves only its `signing_requested` event. An event whose actor is a user leaves `daemon_id` empty, since ADR 0038 fills that column from a daemon actor or subject, so a reader finds the daemon on the `signing_requested` event of the same nonce.
 

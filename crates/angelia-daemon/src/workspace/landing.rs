@@ -87,6 +87,12 @@ impl LandingCommit {
         self.commit.parents[0].to_string()
     }
 
+    /// The first line of the message, which titles the pull request.
+    pub fn summary(&self) -> String {
+        let message = self.commit.message.to_string();
+        message.lines().next().unwrap_or_default().trim().to_owned()
+    }
+
     /// The commit with the armored `signature` in its signature header, as
     /// the bytes of a git object. One final newline of the signature is
     /// dropped, since the header ends at the line break that follows it.

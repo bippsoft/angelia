@@ -72,8 +72,10 @@ in
             # needs the user, so the unit stops.
             RestartPreventExitStatus = user.daemonRefusedStatus;
           }
-          // lib.optionalAttrs (cfg.joinTokenFile != null) {
-            LoadCredential = "joinToken:${cfg.joinTokenFile}";
+          // lib.optionalAttrs (cfg.joinTokenFile != null || cfg.githubTokenFile != null) {
+            LoadCredential =
+              lib.optional (cfg.joinTokenFile != null) "joinToken:${cfg.joinTokenFile}"
+              ++ lib.optional (cfg.githubTokenFile != null) "githubToken:${cfg.githubTokenFile}";
           };
 
           Install.WantedBy = [ "default.target" ];

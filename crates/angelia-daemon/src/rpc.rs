@@ -11,7 +11,8 @@
 //! client that asked. A request whose payload method differs from its kind
 //! is an invalid request, as ADR 0008 requires of a receiver. Notifications
 //! and responses get no answer. `landing/start` of ADR 0072 goes to
-//! [`Signings`], which also judges each answer to its `signing/request`.
+//! [`Signings`], which also judges each answer to its `signing/request`
+//! and lands the commit of an accepted one under ADR 0076.
 //!
 //! `thread/read`, `turn/start` and `turn/interrupt` of ADR 0008 go to the
 //! [`Sessions`] of ADR 0070, under the task the thread is named by, and a
@@ -70,6 +71,7 @@ use crate::environment::envrc::Approvals;
 use crate::environment::fallback::Fallback;
 use crate::environment::flake::DevShells;
 use crate::environment::{self, EnvironmentError, Project, ResolvedEnvironment, Sources};
+use crate::landing;
 use crate::repository::{Registry, Tools};
 use crate::review::Reviews;
 use crate::session::{Sessions, TurnContext};
@@ -99,7 +101,7 @@ pub struct Host {
 const NOTICES: usize = 1024;
 
 impl Host {
-    pub fn load(state: &Path, tools: Tools) -> Result<Self, EnrollError> {
+    pub fn load(state: &Path, tools: Tools, landing: landing::Config) -> Result<Self, EnrollError> {
         let notices = tokio::sync::broadcast::channel(NOTICES).0;
         let agents = Supervisor::new(tools.agents.clone(), state, notices.clone());
         let claude = claude::Options {
@@ -115,7 +117,7 @@ impl Host {
             approvals: Approvals::load(state)?,
             devshells: DevShells::new(state, "nix".into()),
             fallback: Fallback::from_env(state),
-            signings: Signings::new(notices.clone()),
+            signings: Signings::new(notices.clone(), state.to_owned(), landing),
             reviews: Reviews::load(state)?,
             notices,
         })
@@ -174,7 +176,14 @@ pub async fn answer(host: Arc<Host>, text: String) -> Option<String> {
         }
         Ok(Message::Response(response)) => {
             if envelope.routing.kind == SigningRequest::NAME {
-                host.signings.answer(&envelope.routing, response);
+                (host.signings)
+                    .answer(
+                        &host.registry,
+                        &host.workspaces,
+                        &envelope.routing,
+                        response,
+                    )
+                    .await;
             } else {
                 host.sessions.respond(response);
             }
@@ -493,7 +502,14 @@ mod tests {
 
     /// Answers `text` with a registry in `temp`.
     fn answer_in(temp: &TempDir, text: String) -> Option<String> {
-        let host = Arc::new(Host::load(&temp.0.join("state"), Tools::default()).unwrap());
+        let host = Arc::new(
+            Host::load(
+                &temp.0.join("state"),
+                Tools::default(),
+                landing::Config::default(),
+            )
+            .unwrap(),
+        );
         tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()
@@ -724,7 +740,12 @@ mod tests {
     #[test]
     fn a_build_status_goes_to_every_client_of_the_tenant() {
         let temp = TempDir::new();
-        let host = Host::load(&temp.0.join("state"), Tools::default()).unwrap();
+        let host = Host::load(
+            &temp.0.join("state"),
+            Tools::default(),
+            landing::Config::default(),
+        )
+        .unwrap();
         let mut notices = host.notices.subscribe();
         let request: Envelope = serde_json::from_str(&routed(
             "environment/resolve",

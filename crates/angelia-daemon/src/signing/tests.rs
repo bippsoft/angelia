@@ -1,5 +1,6 @@
 //! Signing requests for a git workspace in a temporary repository, with the
-//! temporary directory as the home directory.
+//! temporary directory as the home directory. A key made for each test
+//! signs, and its public key is the signers file.
 
 use std::path::Path;
 use std::process::Command;
@@ -9,6 +10,7 @@ use angelia_protocol::workspace::{Whitespace, WorkspaceDiffParams};
 use serde_json::{Value, json};
 
 use super::*;
+use crate::landing::tests::Signer;
 use crate::repository::Tools;
 use crate::repository::tests::TempDir;
 
@@ -24,6 +26,7 @@ fn block_on<F: Future>(future: F) -> F::Output {
 }
 
 struct Fixture {
+    signer: Signer,
     _temp: TempDir,
     registry: Registry,
     workspaces: Workspaces,
@@ -74,11 +77,17 @@ impl Fixture {
         let tree = block_on(workspaces.diff(&registry, &diff)).unwrap().tree;
         let notices = broadcast::channel(16).0;
         let sent = notices.subscribe();
+        let signer = Signer::new("reviewer@example.com");
+        let config = landing::Config {
+            signers: Some(signer.public.clone()),
+            ..landing::Config::default()
+        };
         Self {
+            signer,
             _temp: temp,
             registry,
             workspaces,
-            signings: Signings::new(notices),
+            signings: Signings::new(notices, state, config),
             sent,
             tree,
             base: workspace.base,
@@ -135,13 +144,29 @@ impl Fixture {
             outcome,
             ..Response::result(nonce, Value::Null)
         };
-        self.signings.answer(&routing, response);
+        block_on(
+            self.signings
+                .answer(&self.registry, &self.workspaces, &routing, response),
+        );
     }
 
+    /// Answers the request of `binding` with the signer's signature over
+    /// its payload while it is pending, and with a made-up one after.
     fn sign(&self, binding: &SigningBinding) {
+        let pending = lock(&self.signings.pending)
+            .get(&binding.nonce)
+            .map(|held| held.landing.payload.clone());
+        let signature = match pending {
+            Some(payload) => self.signer.sign(&payload),
+            None => SIGNATURE.to_owned(),
+        };
+        self.sign_with(binding, &signature);
+    }
+
+    fn sign_with(&self, binding: &SigningBinding, signature: &str) {
         let result = SigningResult {
             binding: binding.clone(),
-            signature: SIGNATURE.into(),
+            signature: signature.into(),
         };
         let nonce = binding.nonce.as_str();
         let outcome = Outcome::Result(serde_json::to_value(result).unwrap());
@@ -211,13 +236,19 @@ fn the_first_answer_with_the_binding_is_signed_and_a_replay_is_rejected() {
     fixture.sent();
     fixture.sign(&binding);
     assert_eq!(fixture.report(), ("signed".into(), Value::Null));
-    let signed = lock(&fixture.signings.signed);
-    let commit = String::from_utf8(signed[&binding.task].commit.clone()).unwrap();
-    assert!(
-        commit.contains("\ngpgsig -----BEGIN PGP SIGNATURE-----\n \n iQEzBAABCAAdFiEE\n"),
-        "{commit}"
+    // The task lands, and no other landing of it starts meanwhile.
+    let report = fixture.sent();
+    assert_eq!(
+        report["routing"],
+        json!({"tenant": "default", "daemon": "d-1", "kind": "task/report"})
     );
-    drop(signed);
+    assert_eq!(
+        report["payload"]["params"],
+        json!({"task": "ta-1", "state": "landing"})
+    );
+    assert!(lock(&fixture.signings.landing).contains(&binding.task));
+    let error = fixture.start("refs/heads/main").unwrap_err();
+    assert_eq!(error.code, error_code::WORKSPACE_REFUSED);
 
     fixture.sign(&binding);
     let (outcome, reason) = fixture.report();
@@ -265,7 +296,26 @@ fn an_altered_binding_is_rejected_and_consumes_the_nonce() {
         fixture.sign(&binding);
         assert_eq!(fixture.report().0, "rejected");
     }
-    assert!(lock(&fixture.signings.signed).is_empty());
+    assert!(lock(&fixture.signings.landing).is_empty());
+}
+
+#[test]
+fn a_good_signature_from_a_key_outside_the_signers_file_is_rejected() {
+    let mut fixture = Fixture::new();
+    let binding = fixture.start("refs/heads/main").unwrap();
+    let request = fixture.sent();
+    let payload = request["payload"]["params"]["payload"].as_str().unwrap();
+    // A native client that answers first with its own key lands nothing.
+    let intruder = Signer::new("intruder@example.com");
+    fixture.sign_with(&binding, &intruder.sign(payload.as_bytes()));
+    let (outcome, reason) = fixture.report();
+    assert_eq!(outcome, "rejected");
+    assert!(reason.as_str().unwrap().contains("not good"), "{reason}");
+    assert!(fixture.sent.try_recv().is_err());
+    assert!(lock(&fixture.signings.landing).is_empty());
+    // The request was consumed, so the reviewer's own answer is too late.
+    fixture.sign(&binding);
+    assert_eq!(fixture.report().0, "rejected");
 }
 
 #[test]

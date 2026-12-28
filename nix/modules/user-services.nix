@@ -82,8 +82,9 @@ in
 
   # `angelia-daemon run` as an argument list, with `launcher` as the
   # program. Under launchd no credential reaches the daemon, so
-  # `readJoinTokenFile` passes `joinTokenFile` as `--join-token-file`. Under
-  # systemd the unit loads it as the credential `joinToken`.
+  # `readJoinTokenFile` passes `joinTokenFile` as `--join-token-file` and
+  # `githubTokenFile` as `--github-token-file`. Under systemd the unit loads
+  # them as the credentials `joinToken` and `githubToken`.
   daemonRunArgs =
     {
       cfg,
@@ -106,6 +107,14 @@ in
     ++ lib.optionals (readJoinTokenFile && cfg.joinTokenFile != null) [
       "--join-token-file"
       cfg.joinTokenFile
+    ]
+    ++ lib.optionals (readJoinTokenFile && cfg.githubTokenFile != null) [
+      "--github-token-file"
+      cfg.githubTokenFile
+    ]
+    ++ lib.optionals (cfg.signersFile != null) [
+      "--signers-file"
+      "${cfg.signersFile}"
     ];
 
   # A launchd program running `args`. `KeepAlive.SuccessfulExit` false starts

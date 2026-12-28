@@ -50,6 +50,16 @@
 # resolution comes from the cache, and a rebuild writes the generated flake
 # again over an edit to it.
 #
+# Under ADR 0076 a client lands a task of a git repository cloned from a
+# bare remote in the state directory. The key the test makes is the one the
+# daemon's `signersFile` lists. The client sends `landing/start` on a native
+# connection and signs the payload of the `signing/request` it receives with
+# that key. The daemon fast-forwards `main` on the remote to the signed
+# commit, which `git verify-commit` finds good from that key, and the task
+# moves to `landed`. A second landing names the old tip as its parent and
+# finds `main` moved, so the daemon pushes nothing and the task returns to
+# `review`.
+#
 # Last, the daemon switches to the `developer` specialisation, which runs it
 # as the developer user `alice` under ADR 0036. The state directory passes to
 # `alice` with the registry in it, the daemon enrolls again, a client
@@ -58,8 +68,8 @@
 #
 # `testTools` stands in for `daemon-tools`, so the test closure holds no
 # unfree `claude` binary and needs no Cachix filter, per ADR 0036. It is
-# `daemon-tools.testTools`, which holds `jj`, `git` and `direnv`, and the test
-# checks that each one is on the daemon's `PATH`.
+# `daemon-tools.testTools`, which holds `jj`, `git`, `direnv` and `gpg`, and
+# the test checks that each one is on the daemon's `PATH`.
 {
   pkgs,
   modules,
@@ -68,6 +78,9 @@
 let
   tokenFile = "/run/angelia-test/bootstrap-token";
   joinTokenFile = "/run/angelia-test/join-token";
+  # Public keys only, so the daemon's user reads the file where the test
+  # writes it once it has made the key.
+  signersFile = "/var/lib/angelia-test/signers.asc";
   daemonState = "/var/lib/angelia-daemon";
   # The wrapper of `claude` binds the store but not the host `/etc`, so the
   # transcript the fake agent replays is named by its store path.
@@ -123,7 +136,7 @@ pkgs.testers.runNixOSTest {
         enable = true;
         toolsPackage = testTools;
         coordinatorUrl = base;
-        inherit joinTokenFile;
+        inherit joinTokenFile signersFile;
       };
       # `testTools` holds the fake agent as `claude` in the wrapper of the
       # real one, and every agent the daemon starts replays this session.
@@ -421,7 +434,7 @@ pkgs.testers.runNixOSTest {
           assert "${testTools}/bin" in path, path
           # Each tool the daemon runs resolves on that `PATH`, or the first
           # request that needs it fails to spawn the program.
-          for tool in ["jj", "git", "direnv"]:
+          for tool in ["jj", "git", "direnv", "gpg", "gpgv"]:
               machine.succeed(" || ".join(f"test -x {directory}/{tool}" for directory in path))
 
       with subtest("the daemon dials again after the coordinator restarts"):
@@ -821,6 +834,140 @@ pkgs.testers.runNixOSTest {
           answer = daemon_call(67, "workspace/remove", {"task": session_task, "force": True})
           assert answer["payload"]["result"] == {"removed": True}, answer
 
+      with subtest("a signed landing fast-forwards the bare remote, and a moved target aborts one"):
+          import base64
+
+          remote = "${daemonState}/remote.git"
+          land_repo = f"{repos}/land"
+          land_identity = "-c user.name=Test -c user.email=test@example.com"
+          as_daemon("${daemonState}", f"git init -q --bare -b main {remote}")
+          as_daemon(repos, f"git clone -q {remote} land")
+          as_daemon(land_repo, "sh -c 'echo one > README && git add README'")
+          as_daemon(land_repo, f"git {land_identity} commit -q -m one")
+          as_daemon(land_repo, "git push -q origin HEAD:main")
+          land = daemon_call(70, "repository/register", {"path": land_repo})["payload"]["result"]
+
+          # `git` as root, outside the daemon's user, which owns the remote.
+          root_git = "${testTools}/bin/git -c safe.directory='*'"
+
+          # The reviewer's key, which the signers file lists.
+          gpg = "${testTools}/bin/gpg --homedir /root/signer --batch --pinentry-mode loopback --passphrase '''"
+          machine.succeed("install -d -m 0700 /root/signer && install -d -m 0755 /var/lib/angelia-test")
+          machine.succeed(f"{gpg} --quick-gen-key 'Reviewer <reviewer@example.com>' ed25519 sign never")
+          machine.succeed(f"{gpg} --armor --output ${signersFile} --export && chmod 0644 ${signersFile}")
+          listed = machine.succeed(f"{gpg} --with-colons --list-keys")
+          fingerprint = next(line.split(":")[9] for line in listed.splitlines() if line.startswith("fpr:"))
+
+          def remote_ref(reference):
+              return machine.succeed(f"{root_git} -C {remote} rev-parse --verify --quiet {reference} || true").strip()
+
+          def task_state(request_id, task_id):
+              answer = call(coordinator("task/list", request_id, {}))
+              return {t["id"]: t["state"] for t in answer["payload"]["result"]["tasks"]}[task_id]
+
+          def wait_for_state(request_id, task_id, state):
+              for _ in range(120):
+                  if task_state(request_id, task_id) == state:
+                      return
+                  machine.sleep(1)
+              raise AssertionError(f"the task {task_id} is {task_state(request_id, task_id)}, not {state}")
+
+          def reviewed_task(first_id):
+              task_id = new_task(first_id, land["id"])
+              for offset, state in enumerate(["preparing", "running", "review"], 1):
+                  answer = call(coordinator("task/update", first_id + offset, {"task": task_id, "state": state}))
+                  assert answer["payload"]["result"]["state"] == state, answer
+              answer = daemon_call(first_id + 4, "workspace/create", {"task": task_id, "repository": land["id"]})
+              created = answer["payload"]["result"]
+              as_daemon(created["path"], "sh -c 'echo two > README'")
+              answer = daemon_call(first_id + 5, "workspace/diff", {"task": task_id})
+              return task_id, created["base"], answer["payload"]["result"]["tree"]
+
+          def landing_send(message):
+              machine.succeed(f"printf '%s\n' '{json.dumps(message)}' > /tmp/landing.in")
+
+          def landing_received(predicate, what):
+              """The first message on the native connection that `predicate` accepts."""
+              messages = []
+              for _ in range(300):
+                  lines = machine.succeed("cat /tmp/landing.out").splitlines()
+                  messages = [json.loads(line) for line in lines if line.strip()]
+                  found = [m for m in messages if predicate(m)]
+                  if found:
+                      return found[0]
+                  machine.sleep(1)
+              raise AssertionError(f"no {what} in {messages}")
+
+          def land_signed(request_id, task_id, tree, parent):
+              """Starts a landing on the native connection and signs its payload with the reviewer's key."""
+              person = {"name": "Reviewer", "email": "reviewer@example.com", "seconds": 1798000000, "offset": 0}
+              landing_send({
+                  "version": 1,
+                  "routing": {"tenant": "default", "daemon": daemon_id, "kind": "landing/start", "request": request_id},
+                  "payload": {"jsonrpc": "2.0", "id": request_id, "method": "landing/start",
+                              "params": {"task": task_id, "tree": tree, "target": "refs/heads/main", "parent": parent,
+                                         "author": person, "committer": person, "message": "Land the task.\n"}},
+              })
+              started = landing_received(lambda m: m["payload"].get("id") == request_id, "answer to landing/start")
+              binding = started["payload"]["result"]
+              request = landing_received(
+                  lambda m: m["routing"]["kind"] == "signing/request" and m["payload"].get("id") == binding["nonce"],
+                  "signing/request",
+              )
+              payload = request["payload"]["params"]["payload"]
+              encoded = base64.b64encode(payload.encode()).decode()
+              machine.succeed(f"echo {encoded} | base64 -d > /root/payload")
+              signature = machine.succeed(f"{gpg} --armor --detach-sign --output - /root/payload")
+              landing_send({
+                  "version": 1,
+                  "routing": {"tenant": "default", "daemon": daemon_id, "kind": "signing/request", "request": binding["nonce"]},
+                  "payload": {"jsonrpc": "2.0", "id": binding["nonce"], "result": {"binding": binding, "signature": signature}},
+              })
+
+          # The bearer token without `Origin` makes this a native connection,
+          # the only kind a signing request reaches under ADR 0072.
+          machine.succeed(
+              "mkfifo /tmp/landing.in"
+              " && (sleep infinity > /tmp/landing.in &)"
+              " && (websocat ws://127.0.0.1:${toString port}/api/v1/ws --no-close"
+              f" -H 'Authorization: Bearer {token}' < /tmp/landing.in > /tmp/landing.out 2>&1 &)"
+          )
+
+          land_task, base, tree = reviewed_task(80)
+          assert remote_ref("refs/heads/main") == base
+          land_signed(86, land_task, tree, base)
+          machine.wait_until_succeeds(
+              f"journalctl -u {daemon_unit} -o cat | grep -qF 'Landed task {land_task} as '",
+              timeout=600,
+          )
+          landed = remote_ref("refs/heads/main")
+          assert landed != base, landed
+          assert remote_ref(f"refs/heads/angelia/{land_task}") == landed
+          assert remote_ref(f"{landed}^") == base, landed
+          commit = machine.succeed(f"{root_git} -C {remote} cat-file commit {landed}")
+          assert "\ngpgsig -----BEGIN PGP SIGNATURE-----" in commit, commit
+          verified = machine.succeed(
+              f"GNUPGHOME=/root/signer PATH=${testTools}/bin:$PATH {root_git} -C {remote} verify-commit --raw {landed} 2>&1"
+          )
+          assert f"VALIDSIG {fingerprint}" in verified, verified
+          wait_for_state(87, land_task, "landed")
+
+          # The clone still has the first commit as its HEAD, so the next
+          # workspace starts there and its landing names a parent `main` has
+          # moved past.
+          moved_task, stale, moved_tree = reviewed_task(90)
+          assert stale == base, stale
+          land_signed(96, moved_task, moved_tree, stale)
+          machine.wait_until_succeeds(
+              f"journalctl -u {daemon_unit} -o cat"
+              f" | grep -qF 'The landing of task {moved_task} stopped: the target refs/heads/main is at {landed}'",
+              timeout=600,
+          )
+          assert remote_ref("refs/heads/main") == landed
+          assert remote_ref(f"refs/heads/angelia/{moved_task}") == ""
+          wait_for_state(97, moved_task, "review")
+          machine.succeed("pkill -x -f 'sleep infinity' || true ; pkill -x websocat || true ; rm -f /tmp/landing.in")
+
       with subtest("a restart rotates the daemon token and the old one is refused"):
           before = show(daemon_unit, "InvocationID")
           machine.succeed(f"systemctl restart {daemon_unit}")
@@ -842,7 +989,7 @@ pkgs.testers.runNixOSTest {
 
           # The new process read the registry from the state directory.
           answer = daemon_call(9, "repository/list", {})
-          assert answer["payload"]["result"] == {"repositories": [app, lib, shell_app, plain]}, answer
+          assert answer["payload"]["result"] == {"repositories": [app, lib, shell_app, plain, land]}, answer
 
       with subtest("revoking the daemon closes its connection and stops the unit"):
           status, _ = request("POST", f"/api/v1/daemons/{daemon_id}/revoke", session)
@@ -959,7 +1106,7 @@ pkgs.testers.runNixOSTest {
           registered = answer["payload"]["result"]
           assert registered["vcs"] == "jj" and registered["path"] == site, answer
           answer = developer_call(21, "repository/list", {})
-          assert answer["payload"]["result"] == {"repositories": [app, lib, shell_app, plain, registered]}, answer
+          assert answer["payload"]["result"] == {"repositories": [app, lib, shell_app, plain, land, registered]}, answer
 
           print(machine.succeed("systemd-analyze security --no-pager angelia-daemon.service"))
           machine.succeed("systemd-analyze security --no-pager --threshold=50 angelia-daemon.service")

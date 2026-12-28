@@ -40,9 +40,9 @@ The daemon builds the final commit itself, so the signed bytes are produced in o
 1. The daemon squashes the task's changes onto the current target tip and builds the commit object with `gix-object`. The commit starts from the tree of the approved diff, and a path that the target also changed since the base refuses the landing until the workspace is reviewed again on the new tip. The payload is the commit without its signature header, which is `gpgsig` in a SHA-1 repository and `gpgsig-sha256` in a SHA-256 one ([ADR 0067](adr/0067-landing-commit.md)).
 2. The client receives the raw payload and a readable rendering of target repository and branch, parents, tree, author, committer, message and the full diff. The client derives the rendering from the raw payload itself.
 3. The user signs the exact payload bytes on their device. In M1 the desktop app signs through the local `gpg`. PC/SC signing on desktop and NFC or USB-C signing on mobile, all through `openpgp-card`, follow in M4 ([ADR 0021](adr/0021-signature-format-and-signers.md)).
-4. The daemon inserts the signature header, writes the object and verifies the signature.
-5. The daemon pushes the commit to `angelia/<task>` with `git push --force-with-lease` and opens a pull request so CI runs.
-6. Once the required checks pass, the daemon fast-forwards the target branch to the same SHA, and GitHub marks the pull request merged. In a jj repository the daemon then runs `jj git import`.
+4. The daemon inserts the signature header and verifies the signature with `gpgv` against the public keys of the file `signersFile` names, which the host's operator sets, so a signature from any other key is refused. It then writes the object ([ADR 0076](adr/0076-verified-landing-by-fast-forward.md)).
+5. The daemon stops when `origin` no longer holds the expected parent on the target. Otherwise it pushes the commit to `angelia/<task>` with `git push --force-with-lease`, and for a remote on GitHub it opens a pull request so CI runs.
+6. Once the required checks pass, the daemon fast-forwards the target branch to the same SHA with a lease on the parent, so a target that moved refuses the push, and GitHub marks the pull request merged. In a jj repository the daemon then runs `jj git import`. The task moves to `landed`, or back to `review` when the landing stops.
 
 The daemon reaches the forge through the `Forge` trait, which opens the pull request, reads the required checks of the target branch on the signed SHA and confirms the merge. GitHub is its one implementation in M1, called with the user's own token ([ADR 0023](adr/0023-forge-abstraction.md), [ADR 0052](adr/0052-forge-trait-and-github-client.md)).
 
@@ -183,3 +183,4 @@ Angelia is in prerelease. No version numbers are cut until these milestones are 
 | [0073](adr/0073-environment-status-in-the-client.md) | Environment status in the client |
 | [0074](adr/0074-permission-prompts-within-the-tool-timeout.md) | Permission prompts within the tool timeout |
 | [0075](adr/0075-review-comments.md) | Review comments |
+| [0076](adr/0076-verified-landing-by-fast-forward.md) | Verified landing by fast-forward |

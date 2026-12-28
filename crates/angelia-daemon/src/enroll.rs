@@ -73,6 +73,9 @@ pub enum EnrollError {
     #[error("the coordinator did not answer the ping")]
     NoPong,
 
+    #[error("{0}")]
+    Config(String),
+
     #[error(transparent)]
     Client(#[from] ClientError),
 }
@@ -93,9 +96,10 @@ impl EnrollError {
         match self {
             EnrollError::Unexpected { .. } | EnrollError::NoPong => true,
             EnrollError::Client(error) => error.is_transient(),
-            EnrollError::JoinToken(_) | EnrollError::State { .. } | EnrollError::Refused(_) => {
-                false
-            }
+            EnrollError::JoinToken(_)
+            | EnrollError::State { .. }
+            | EnrollError::Refused(_)
+            | EnrollError::Config(_) => false,
         }
     }
 }
@@ -109,6 +113,10 @@ pub struct Options {
     pub name: Option<String>,
     /// The directory the agent binaries come from under ADR 0065.
     pub agent_dir: Option<PathBuf>,
+    /// The keys that may sign a landing under ADR 0076.
+    pub signers_file: Option<PathBuf>,
+    /// The file of the GitHub token of ADR 0052.
+    pub github_token_file: Option<PathBuf>,
 }
 
 /// What the state directory records about the enrollment.

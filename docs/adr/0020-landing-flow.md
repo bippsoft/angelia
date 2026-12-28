@@ -3,6 +3,7 @@
 - Status: Accepted
 - Date: 2026-12-19
 - Amended: 2026-12-27, squash only, onto the tree of the approved diff, built with `gix-object` under ADR 0067
+- Amended: 2026-12-28, the signature verifies against the signers file before the object is written, under ADR 0076
 
 ## Context
 
@@ -20,7 +21,7 @@ The daemon runs the whole landing:
 2. Build the final commit object with `gix-object`, the object crate of `gix`.
 3. Send the exact payload bytes, with a readable rendering of repository, branch, parents, tree, author, committer, message and full diff, to the signing device described in [ADR 0021](0021-signature-format-and-signers.md).
 4. Insert the returned signature as the `gpgsig` header.
-5. Write the object and verify the signature locally.
+5. Verify the signature locally against the keys the host's operator listed, then write the object, as [ADR 0076](0076-verified-landing-by-fast-forward.md) describes.
 6. Push the signed commit to `angelia/<task>` and open a pull request so CI runs.
 7. When the required checks pass, push the same SHA to the target with `git push --force-with-lease=refs/heads/<target>:<expected-old>`. GitHub marks the pull request merged once its head is on the base branch.
 8. In a jj repository, run `jj git import` so jj sees the landed commit.

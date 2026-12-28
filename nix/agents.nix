@@ -1,10 +1,11 @@
-# The agent, version control and environment binaries the daemon runs, per
-# ADRs 0015, 0016, 0017, 0032 and 0061. `claude` and `codex` come from the
-# `llm-agents` input and `jj`, `git` and `direnv` from `nixpkgs`, so a bump is a
-# `flake.lock` change to one of those two inputs.
+# The agent, version control, environment and signature binaries the daemon
+# runs, per ADRs 0015, 0016, 0017, 0032, 0061 and 0076. `claude` and `codex`
+# come from the `llm-agents` input and `jj`, `git`, `direnv` and `gpg` from
+# `nixpkgs`, so a bump is a `flake.lock` change to one of those two inputs.
+# GnuPG also brings the `gpgv` that verifies a landing's signature.
 #
-# `packages.daemon-tools` joins the five into one `bin/` for the daemon package
-# and the NixOS module, and its `testTools` holds the three that are not
+# `packages.daemon-tools` joins the six into one `bin/` for the daemon package
+# and the NixOS module, and its `testTools` holds the four that are not
 # agents and, on Linux, the fake agent as `claude` inside the same
 # `buildFHSEnv` wrapper as the real one. Its `tools` and `versions` attributes give each package
 # and its version by name, and `devShell` gives the jj and full git the
@@ -115,15 +116,16 @@
         '';
       };
 
-      # ADR 0017 sets the jj and git floors. The claude, codex and direnv
-      # floors are the versions first locked, so a lock change cannot move
-      # them backwards.
+      # ADR 0017 sets the jj and git floors. The claude, codex, direnv and
+      # gpg floors are the versions first locked, so a lock change cannot
+      # move them backwards.
       floors = {
         claude = "2.1.356";
         codex = "0.179.0";
         jj = "0.47";
         git = "2.42";
         direnv = "2.38.2";
+        gpg = "2.4.9";
       };
 
       # The daemon takes `gitMinimal` for a smaller closure, and the devShell
@@ -134,6 +136,7 @@
         jj = pkgs.jujutsu;
         git = pkgs.gitMinimal;
         direnv = pkgs.direnv;
+        gpg = pkgs.gnupg;
       };
 
       pin =
@@ -174,7 +177,7 @@
             pathsToLink = [ "/bin" ];
           };
           devShell = {
-            inherit (tools) jj direnv;
+            inherit (tools) jj direnv gpg;
             git = pin "git" pkgs.git;
           };
         };

@@ -100,8 +100,8 @@ impl RegisterError {
     }
 }
 
-/// The `jj`, `git` and `direnv` programs the daemon runs, found on `PATH`
-/// unless a test names others. A test also names the home directory they
+/// The `jj`, `git`, `direnv`, `gpg` and `gpgv` programs the daemon runs,
+/// found on `PATH` unless a test names others. A test also names the home directory they
 /// run in, since `jj` keeps the configuration of a workspace below it and
 /// `direnv` its allow list.
 #[derive(Debug, Clone)]
@@ -109,6 +109,10 @@ pub struct Tools {
     pub jj: PathBuf,
     pub git: PathBuf,
     pub direnv: PathBuf,
+    /// `gpg` dearmors the keys that may sign a landing, and `gpgv` verifies
+    /// a landing's signature against them, under ADR 0076.
+    pub gpg: PathBuf,
+    pub gpgv: PathBuf,
     pub home: Option<PathBuf>,
     /// The directory holding `claude` and `codex` under ADR 0065, which the
     /// modules set to the `bin` of the tools package. Without it the daemon
@@ -122,6 +126,8 @@ impl Default for Tools {
             jj: PathBuf::from("jj"),
             git: PathBuf::from("git"),
             direnv: PathBuf::from("direnv"),
+            gpg: PathBuf::from("gpg"),
+            gpgv: PathBuf::from("gpgv"),
             home: None,
             agents: None,
         }
@@ -159,7 +165,12 @@ impl Tools {
         env: &[(&str, &Path)],
         timeout: Duration,
     ) -> Result<Vec<u8>, RegisterError> {
-        let program = if tool == "jj" { &self.jj } else { &self.git };
+        let program = match tool {
+            "jj" => &self.jj,
+            "gpg" => &self.gpg,
+            "gpgv" => &self.gpgv,
+            _ => &self.git,
+        };
         let mut command = tokio::process::Command::new(program);
         command
             .args(args)

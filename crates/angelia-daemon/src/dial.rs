@@ -55,10 +55,15 @@ use tokio_tungstenite::tungstenite::protocol::CloseFrame;
 use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
 use tokio_tungstenite::tungstenite::{Message, Utf8Bytes};
 
+use url::Url;
+
 use crate::client::{ClientError, Coordinator, Socket};
 use crate::enroll::{self, EnrollError, Options};
+use crate::forge::{Forge, github};
+use crate::landing;
 use crate::repository::Tools;
 use crate::rpc::{self, Host};
+use crate::secret::{self, SecretError};
 
 /// The close code the coordinator sends when the owner revokes the daemon.
 pub const CLOSE_DAEMON_REVOKED: u16 = 4003;
@@ -139,6 +144,31 @@ fn unit_random() -> f64 {
     getrandom::u64().map_or(0.5, |bits| (bits >> 11) as f64 / (1_u64 << 53) as f64)
 }
 
+/// The keys and the forge the daemon lands with under ADR 0076. Without a
+/// GitHub token the daemon has no forge.
+fn landing_config(options: &Options) -> Result<landing::Config, EnrollError> {
+    let token = secret::read(
+        github::TOKEN,
+        options.credentials_dir.as_deref(),
+        options.github_token_file.as_deref(),
+    );
+    let forge: Option<Arc<dyn Forge>> = match token {
+        Ok(token) => {
+            let api = Url::parse(github::API_URL).expect("the GitHub API URL parses");
+            let client = github::GitHub::new(api, token)
+                .map_err(|error| EnrollError::Config(error.to_string()))?;
+            Some(Arc::new(client))
+        }
+        Err(SecretError::Missing(_)) => None,
+        Err(error) => return Err(error.into()),
+    };
+    Ok(landing::Config {
+        signers: options.signers_file.clone(),
+        forge,
+        ..landing::Config::default()
+    })
+}
+
 /// How one connection ended.
 enum Ended {
     /// SIGTERM or SIGINT arrived, and the daemon closed the connection.
@@ -160,7 +190,8 @@ pub async fn run(
         agents: options.agent_dir.clone(),
         ..Tools::default()
     };
-    let host = Arc::new(Host::load(&options.state_dir, tools)?);
+    let landing = landing_config(&options)?;
+    let host = Arc::new(Host::load(&options.state_dir, tools, landing)?);
     // A stop by SIGTERM or SIGINT completes once every agent has stopped.
     let shutdown = async {
         shutdown.await;

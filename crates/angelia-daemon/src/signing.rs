@@ -14,30 +14,41 @@
 //! signature fits a commit header. Any other answer, and any answer to a
 //! nonce that is not pending, is rejected. A request expires after
 //! [`LIFETIME`]. Each answer ends in a `signing/report` to the coordinator,
-//! which writes the outcome to the audit log. The daemon keeps the signed
-//! commit of an accepted answer for the push of issue #47, and it never
-//! holds a signing key.
+//! which writes the outcome to the audit log. The daemon never holds a
+//! signing key.
+//!
+//! Under ADR 0076 an answer that passes these checks is accepted only when
+//! its signature verifies against a key of the host's `--signers-file`.
+//! The daemon then reports the task as `landing` and lands the signed
+//! commit in the background with [`landing::run`]. The task moves on to
+//! `landed` once the target holds the commit, or back to `review` when the
+//! landing stops. A task has one landing at a time, and `landing/start` is
+//! refused while it runs.
 
-use std::collections::HashMap;
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::collections::{HashMap, HashSet};
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
+use angelia_protocol::agent::TaskReport;
 use angelia_protocol::method::{
     NotificationMethod as _, RequestMethod as _, SigningReportNotice, SigningRequest,
+    TaskReportNotice,
 };
 use angelia_protocol::signing::{
     CommitPerson, LandingStartParams, SignatureHeader, SigningBinding, SigningOutcome,
     SigningReport, SigningRequestParams, SigningResult,
 };
-use angelia_protocol::task::TaskId;
+use angelia_protocol::task::{TaskId, TaskState};
 use angelia_protocol::{
     Envelope, ErrorObject, Id, Message, Outcome, Response, Routing, error_code,
 };
 use tokio::sync::broadcast;
 
+use crate::landing::{self, Job};
 use crate::repository::Registry;
 use crate::workspace::Workspaces;
-use crate::workspace::landing::{self, LandingCommit, LandingParams, Person};
+use crate::workspace::landing::{self as commit, LandingCommit, LandingParams, Person};
 
 /// How long a signing request waits for its answer.
 pub const LIFETIME: Duration = Duration::from_secs(15 * 60);
@@ -45,12 +56,16 @@ pub const LIFETIME: Duration = Duration::from_secs(15 * 60);
 /// How long `git check-ref-format` may take.
 const REF_TIMEOUT: Duration = Duration::from_secs(30);
 
-/// The signing requests of this daemon and the commits signed for them.
+/// The signing requests of this daemon and the landings they started.
 pub struct Signings {
     pending: Mutex<HashMap<String, Pending>>,
-    signed: Mutex<HashMap<TaskId, Signed>>,
+    /// The tasks whose landing runs.
+    landing: Arc<Mutex<HashSet<TaskId>>>,
     /// The connection to the coordinator, as in [`crate::rpc::Host`].
     notices: broadcast::Sender<String>,
+    /// The state directory, which holds the scratch files of a landing.
+    state: PathBuf,
+    config: landing::Config,
 }
 
 struct Pending {
@@ -59,30 +74,35 @@ struct Pending {
     sent: Instant,
 }
 
-/// A landing commit with the signature of an accepted answer.
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "issue #47 writes, verifies and pushes the signed commit"
-    )
-)]
-pub struct Signed {
-    pub binding: SigningBinding,
+/// An answer that passed every check but the signature's.
+struct Accepted {
+    binding: SigningBinding,
+    landing: LandingCommit,
+    signature: String,
     /// The bytes of the signed commit object.
-    pub commit: Vec<u8>,
+    commit: Vec<u8>,
 }
+
+/// How a signing request ended, with the reason for a decline or a
+/// rejection.
+type Ended = (SigningOutcome, Option<String>);
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 impl Signings {
-    pub fn new(notices: broadcast::Sender<String>) -> Self {
+    pub fn new(
+        notices: broadcast::Sender<String>,
+        state: PathBuf,
+        config: landing::Config,
+    ) -> Self {
         Self {
             pending: Mutex::default(),
-            signed: Mutex::default(),
+            landing: Arc::default(),
             notices,
+            state,
+            config,
         }
     }
 
@@ -97,6 +117,12 @@ impl Signings {
         params: LandingStartParams,
     ) -> Result<SigningBinding, ErrorObject> {
         let refused = |message: String| ErrorObject::new(error_code::INVALID_PARAMS, message);
+        if lock(&self.landing).contains(&params.task) {
+            return Err(ErrorObject::new(
+                error_code::WORKSPACE_REFUSED,
+                format!("the task {} is landing already", params.task),
+            ));
+        }
         let branch = params.target.strip_prefix("refs/heads/").unwrap_or("");
         let format = ["check-ref-format", params.target.as_str()];
         if branch.is_empty()
@@ -138,8 +164,8 @@ impl Signings {
         let request = SigningRequestParams {
             binding: binding.clone(),
             header: match landing.header {
-                landing::SignatureHeader::Gpgsig => SignatureHeader::Gpgsig,
-                landing::SignatureHeader::GpgsigSha256 => SignatureHeader::GpgsigSha256,
+                commit::SignatureHeader::Gpgsig => SignatureHeader::Gpgsig,
+                commit::SignatureHeader::GpgsigSha256 => SignatureHeader::GpgsigSha256,
             },
             payload: String::from_utf8(landing.payload.clone()).map_err(|_| {
                 ErrorObject::new(error_code::INTERNAL_ERROR, "the payload is not UTF-8")
@@ -166,7 +192,6 @@ impl Signings {
                 },
             );
         }
-        lock(&self.signed).remove(&binding.task);
         self.send(routing, Message::Request(frame));
         println!(
             "Sent the signing request {} for task {} with the tree {} onto {} of {}.",
@@ -175,9 +200,15 @@ impl Signings {
         Ok(binding)
     }
 
-    /// Judges the answer `response` to a `signing/request` under `routing`
-    /// and reports the outcome.
-    pub fn answer(&self, routing: &Routing, response: Response) {
+    /// Judges the answer `response` to a `signing/request` under `routing`,
+    /// reports the outcome, and lands an accepted commit.
+    pub async fn answer(
+        &self,
+        registry: &Registry,
+        workspaces: &Workspaces,
+        routing: &Routing,
+        response: Response,
+    ) {
         let Some(Id::String(nonce)) = response.id else {
             eprintln!("Ignored an answer to a signing request without a nonce.");
             return;
@@ -185,11 +216,30 @@ impl Signings {
         let held = lock(&self.pending)
             .remove(&nonce)
             .filter(|held| held.sent.elapsed() < LIFETIME);
-        let (outcome, reason) = match held {
-            None => rejected(
+        let judged = match held {
+            None => Err(rejected(
                 "the nonce is not pending, since it was answered, replaced, expired or never sent",
-            ),
-            Some(held) => self.judge(routing, &nonce, held, response.outcome),
+            )),
+            Some(held) => judge(routing, &nonce, held, response.outcome),
+        };
+        let (outcome, reason, accepted) = match judged {
+            Ok(accepted) => {
+                let signers = self.config.signers.as_deref();
+                let payload = &accepted.landing.payload;
+                match landing::verify(
+                    registry.tools(),
+                    &self.state,
+                    signers,
+                    payload,
+                    &accepted.signature,
+                )
+                .await
+                {
+                    Ok(signer) => (SigningOutcome::Signed, None, Some((accepted, signer))),
+                    Err(reason) => (SigningOutcome::Rejected, Some(reason), None),
+                }
+            }
+            Err((outcome, reason)) => (outcome, reason, None),
         };
         match &reason {
             Some(reason) => println!("The signing request {nonce} is {outcome:?}: {reason}."),
@@ -207,57 +257,150 @@ impl Signings {
             };
             self.send(routing, Message::Notification(frame));
         }
+        if let Some((accepted, signer)) = accepted {
+            self.land(registry, workspaces, routing, accepted, signer)
+                .await;
+        }
     }
 
-    fn judge(
+    /// Reports the task of `accepted` as landing and lands its commit in
+    /// the background.
+    async fn land(
         &self,
+        registry: &Registry,
+        workspaces: &Workspaces,
         routing: &Routing,
-        nonce: &str,
-        held: Pending,
-        outcome: Outcome,
-    ) -> (SigningOutcome, Option<String>) {
-        if routing.request != Some(Id::from(nonce)) {
-            return rejected("`routing.request` does not name the nonce");
-        }
-        if routing.tenant != held.binding.tenant {
-            return rejected("the answer comes from another tenant");
-        }
-        let value = match outcome {
-            Outcome::Error(error) => return (SigningOutcome::Declined, Some(error.message)),
-            Outcome::Result(value) => value,
+        accepted: Accepted,
+        signer: String,
+    ) {
+        let binding = accepted.binding;
+        let task = binding.task.clone();
+        let workspace = workspaces.get(&task).await;
+        let repository = registry.get(&binding.repository);
+        let (Some(workspace), Some(repository)) = (workspace, repository) else {
+            eprintln!("The task {task} lost its workspace or repository, so it does not land.");
+            return;
         };
-        let result: SigningResult = match serde_json::from_value(value) {
-            Ok(result) => result,
-            Err(error) => return rejected(&format!("the result does not decode: {error}")),
+        println!(
+            "Landing task {task} with the signature of the key {signer} onto {} of {}.",
+            binding.parent, binding.target
+        );
+        let routing = Routing {
+            daemon: routing.daemon.clone(),
+            ..Routing::new(routing.tenant.clone(), TaskReportNotice::NAME)
         };
-        if result.binding != held.binding {
-            return rejected("the binding of the answer differs from the request");
+        // A start that raced an answer under verification may have sent a
+        // second request, and its answer lands nothing while this runs.
+        if !lock(&self.landing).insert(task.clone()) {
+            eprintln!("The task {task} is landing already, so this answer lands nothing.");
+            return;
         }
-        match held.landing.signed(&result.signature) {
-            Ok(commit) => {
-                let signed = Signed {
-                    binding: held.binding,
-                    commit,
-                };
-                lock(&self.signed).insert(signed.binding.task.clone(), signed);
-                (SigningOutcome::Signed, None)
-            }
-            Err(error) => rejected(&error.to_string()),
-        }
+        report_task(&self.notices, &routing, &task, TaskState::Landing);
+        let job = Job {
+            tools: registry.tools().clone(),
+            state: self.state.clone(),
+            root: repository.path,
+            vcs: workspace.vcs,
+            binding,
+            commit: accepted.commit,
+            summary: accepted.landing.summary(),
+            signer,
+            timing: self.config.timing,
+        };
+        let forge = self.config.forge.clone();
+        let landing = Arc::clone(&self.landing);
+        let notices = self.notices.clone();
+        tokio::spawn(async move {
+            let landed = match landing::forge_of(&job, forge).await {
+                Ok(forge) => landing::run(&job, forge).await,
+                Err(error) => Err(error),
+            };
+            let state = match landed {
+                Ok(landed) => {
+                    println!(
+                        "Landed task {task} as {} on {}.",
+                        landed.commit, job.binding.target
+                    );
+                    TaskState::Landed
+                }
+                Err(error) => {
+                    eprintln!("The landing of task {task} stopped: {error}.");
+                    TaskState::Review
+                }
+            };
+            lock(&landing).remove(&task);
+            report_task(&notices, &routing, &task, state);
+        });
     }
 
     fn send(&self, routing: Routing, message: Message) {
-        let text = Envelope::new(routing, &message)
-            .ok()
-            .and_then(|envelope| serde_json::to_string(&envelope).ok());
-        if let Some(text) = text {
-            // No receiver means no connection is open, and the message is lost.
-            let _ = self.notices.send(text);
-        }
+        send(&self.notices, routing, &message);
     }
 }
 
-fn rejected(reason: &str) -> (SigningOutcome, Option<String>) {
+fn send(notices: &broadcast::Sender<String>, routing: Routing, message: &Message) {
+    let text = Envelope::new(routing, message)
+        .ok()
+        .and_then(|envelope| serde_json::to_string(&envelope).ok());
+    if let Some(text) = text {
+        // No receiver means no connection is open, and the message is lost.
+        let _ = notices.send(text);
+    }
+}
+
+/// Sends `task/report` for `task` in `state` under `routing`.
+fn report_task(
+    notices: &broadcast::Sender<String>,
+    routing: &Routing,
+    task: &TaskId,
+    state: TaskState,
+) {
+    let report = TaskReport {
+        task: task.clone(),
+        state,
+    };
+    if let Ok(frame) = TaskReportNotice::notification(&report) {
+        send(notices, routing.clone(), &Message::Notification(frame));
+    }
+}
+
+/// Judges the answer `outcome` to the request `held` under `routing`, short
+/// of verifying its signature.
+fn judge(
+    routing: &Routing,
+    nonce: &str,
+    held: Pending,
+    outcome: Outcome,
+) -> Result<Accepted, Ended> {
+    if routing.request != Some(Id::from(nonce)) {
+        return Err(rejected("`routing.request` does not name the nonce"));
+    }
+    if routing.tenant != held.binding.tenant {
+        return Err(rejected("the answer comes from another tenant"));
+    }
+    let value = match outcome {
+        Outcome::Error(error) => return Err((SigningOutcome::Declined, Some(error.message))),
+        Outcome::Result(value) => value,
+    };
+    let result: SigningResult = serde_json::from_value(value)
+        .map_err(|error| rejected(&format!("the result does not decode: {error}")))?;
+    if result.binding != held.binding {
+        return Err(rejected(
+            "the binding of the answer differs from the request",
+        ));
+    }
+    let commit = (held.landing)
+        .signed(&result.signature)
+        .map_err(|error| rejected(&error.to_string()))?;
+    Ok(Accepted {
+        binding: held.binding,
+        landing: held.landing,
+        signature: result.signature,
+        commit,
+    })
+}
+
+fn rejected(reason: &str) -> Ended {
     (SigningOutcome::Rejected, Some(reason.to_owned()))
 }
 

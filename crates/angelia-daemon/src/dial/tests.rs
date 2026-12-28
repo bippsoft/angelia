@@ -349,6 +349,8 @@ fn options(url: url::Url, dir: &TempDir, token: Option<&str>) -> Options {
         credentials_dir: None,
         name: None,
         agent_dir: None,
+        signers_file: None,
+        github_token_file: None,
     }
 }
 

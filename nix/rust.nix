@@ -190,12 +190,13 @@
             # The OTLP exporter tests build a rustls client, which on Linux
             # loads the system roots and fails when the sandbox has none.
             SSL_CERT_FILE = "${pkgs.cacert}/etc/ssl/certs/ca-bundle.crt";
-            # The daemon's repository and environment tests run the `jj`,
-            # `git` and `direnv` it ships.
+            # The daemon's repository, environment and landing tests run the
+            # `jj`, `git`, `direnv` and `gpg` it ships.
             nativeBuildInputs = with config.packages.daemon-tools.tools; [
               jj
               git
               direnv
+              gpg
             ];
           }
         );

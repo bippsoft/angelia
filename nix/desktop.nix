@@ -36,7 +36,7 @@
         buildAndTestSubdir = "apps/desktop";
         # One vendored derivation for the whole `Cargo.lock`. Set this to
         # `lib.fakeHash` and build once to read the new hash after the lockfile changes.
-        cargoHash = "sha256-tF80/aTiFLqL/RKWNZUVA/ffKRNSYMkD0tYoRA3IyOU=";
+        cargoHash = "sha256-rCkw3Q1/lq9yHxrtzFRig0NbzOjk55XEQ60nIw7Um4Q=";
 
         nativeBuildInputs = [
           pkgs.cargo-tauri.hook

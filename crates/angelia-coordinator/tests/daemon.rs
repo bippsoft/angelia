@@ -15,8 +15,11 @@ use angelia_coordinator::server::daemon::{
     CLOSE_DAEMON_REPLACED, CLOSE_DAEMON_REVOKED, DAEMON_TOKEN_PATH, DAEMON_WEBSOCKET_PATH,
     DAEMONS_PATH, ENROLL_PATH, JOIN_TOKENS_PATH,
 };
+use angelia_coordinator::server::signing::SIGNING_REQUESTS;
 use angelia_coordinator::server::{self, Server};
-use angelia_coordinator::storage::{AuditAction, DaemonId, SqliteStorage, Storage};
+use angelia_coordinator::storage::{
+    AuditAction, AuditActor, AuditSubject, DaemonId, SqliteStorage, Storage,
+};
 use angelia_protocol::error_code;
 use futures_util::{SinkExt as _, StreamExt as _};
 use secrecy::{ExposeSecret as _, SecretString};
@@ -185,6 +188,25 @@ impl Running {
             .connect(server::WEBSOCKET_PATH, &self.session)
             .await
             .unwrap();
+        self.wait_clients(count + 1).await;
+        socket
+    }
+
+    /// Opens a client connection as a browser page would, with the session
+    /// cookie and the coordinator's own origin.
+    async fn browser(&self) -> WebSocketStream<TcpStream> {
+        let count = self.server.client_connections().len();
+        let port = self.address.port();
+        let mut request = format!("ws://localhost:{port}{}", server::WEBSOCKET_PATH)
+            .into_client_request()
+            .unwrap();
+        let headers = request.headers_mut();
+        let cookie = format!("{}={}", server::SESSION_COOKIE, self.session);
+        headers.insert("cookie", cookie.parse().unwrap());
+        let origin = format!("http://localhost:{port}");
+        headers.insert("origin", origin.parse().unwrap());
+        let stream = TcpStream::connect(self.address).await.unwrap();
+        let (socket, _) = client_async(request, stream).await.unwrap();
         self.wait_clients(count + 1).await;
         socket
     }
@@ -1013,5 +1035,136 @@ async fn a_daemon_reports_its_own_tasks_and_learns_of_their_archive() {
         "task/archived"
     );
     drop((daemon, other, client));
+    server.stop().await;
+}
+
+/// A `signing/request` whose nonce is the hexadecimal `index`.
+fn signing_request(index: u32) -> Value {
+    let nonce = format!("{index:032x}");
+    json!({
+        "version": 1,
+        "routing": {"tenant": "default", "kind": "signing/request", "request": nonce},
+        "payload": {"jsonrpc": "2.0", "id": nonce, "method": "signing/request", "params": {"payload": "tree 1\n"}},
+    })
+}
+
+/// The actions and actor kinds the audit log holds for the signing request
+/// `nonce`, once it holds `count` of them, sorted.
+async fn audited(
+    storage: &dyn Storage,
+    nonce: &str,
+    count: usize,
+) -> Vec<(AuditAction, &'static str)> {
+    let subject = AuditSubject::SigningRequest(nonce.to_owned());
+    let read = async {
+        loop {
+            let events = storage.audit_events_for_subject(&subject).await.unwrap();
+            if events.len() >= count {
+                let mut events: Vec<_> = events
+                    .into_iter()
+                    .map(|event| {
+                        let actor = match event.actor {
+                            AuditActor::User(_) => "user",
+                            AuditActor::Daemon(_) => "daemon",
+                            _ => "other",
+                        };
+                        (event.action, actor)
+                    })
+                    .collect();
+                events.sort_by_key(|(action, actor)| (action.as_str(), *actor));
+                return events;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(10), read)
+        .await
+        .unwrap_or_else(|_| panic!("the audit log never held {count} events for {nonce}"))
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn signing_requests_reach_native_clients_once_and_are_audited() {
+    let server = start().await;
+    let (id, token) = server.enrolled().await;
+    let mut daemon = server.daemon(id, &token).await;
+    let mut native = server.client().await;
+    let mut browser = server.browser().await;
+
+    // The request reaches the native client and not the browser, which
+    // reads the notification sent after it first.
+    let request = signing_request(1);
+    let nonce = request["routing"]["request"].as_str().unwrap().to_owned();
+    send(&mut daemon, &request).await;
+    send(&mut daemon, &delta("after", json!({}))).await;
+    let asked = receive(&mut native).await;
+    assert_eq!(asked["payload"], request["payload"]);
+    assert_eq!(asked["routing"]["daemon"], id.to_string());
+    assert_eq!(asked["routing"]["request"], nonce);
+    let after = |note: Value| note["payload"]["params"]["text"].clone();
+    assert_eq!(after(receive(&mut browser).await), "after");
+    assert_eq!(after(receive(&mut native).await), "after");
+
+    // Only the first answer from the native client reaches the daemon.
+    let answer = json!({
+        "version": 1,
+        "routing": {"tenant": "default", "daemon": id.to_string(), "kind": "signing/request", "request": nonce},
+        "payload": {"jsonrpc": "2.0", "id": nonce, "result": {"signature": "sig"}},
+    });
+    send(&mut browser, &answer).await;
+    send(&mut native, &answer).await;
+    send(&mut native, &answer).await;
+    send(&mut native, &thread_read(&id, 9)).await;
+    let arrived = receive(&mut daemon).await;
+    assert_eq!(arrived["payload"], answer["payload"]);
+    assert!(arrived["routing"]["client"].is_string(), "{arrived}");
+    assert_eq!(receive(&mut daemon).await["routing"]["kind"], "thread/read");
+
+    // The daemon's report settles the request, and a replayed request is
+    // refused without an answer.
+    let report = json!({
+        "version": 1,
+        "routing": {"tenant": "default", "kind": "signing/report"},
+        "payload": {"jsonrpc": "2.0", "method": "signing/report", "params": {"nonce": nonce, "outcome": "signed"}},
+    });
+    send(&mut daemon, &report).await;
+    send(&mut daemon, &request).await;
+    assert_eq!(
+        audited(server.storage.as_ref(), &nonce, 5).await,
+        [
+            (AuditAction::SigningCompleted, "user"),
+            (AuditAction::SigningRejected, "daemon"),
+            (AuditAction::SigningRejected, "user"),
+            (AuditAction::SigningRejected, "user"),
+            (AuditAction::SigningRequested, "daemon"),
+        ]
+    );
+
+    // A daemon has a few requests relayed in its window and no more. The
+    // first message either side reads after the replay is about the next
+    // request, so the replay was neither relayed nor answered.
+    for index in 2..=u32::try_from(SIGNING_REQUESTS).unwrap() {
+        let next = signing_request(index);
+        send(&mut daemon, &next).await;
+        assert_eq!(receive(&mut native).await["payload"], next["payload"]);
+    }
+    let limited = signing_request(100);
+    send(&mut daemon, &limited).await;
+    let refused = receive(&mut daemon).await;
+    assert_eq!(refused["routing"]["request"], limited["routing"]["request"]);
+    assert_eq!(refused["payload"]["id"], limited["routing"]["request"]);
+    assert_eq!(error_of(&refused), error_code::INVALID_REQUEST);
+    assert!(
+        refused["payload"]["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("too many"),
+        "{refused}"
+    );
+    let limited = limited["routing"]["request"].as_str().unwrap();
+    assert_eq!(
+        audited(server.storage.as_ref(), limited, 1).await,
+        [(AuditAction::SigningRejected, "daemon")]
+    );
+    drop((daemon, native, browser));
     server.stop().await;
 }

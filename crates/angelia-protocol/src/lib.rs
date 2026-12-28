@@ -75,7 +75,8 @@
 //! repositories a daemon holds under ADR 0055, [`task`] the tasks the
 //! coordinator stores and pushes to clients, [`workspace`] the task
 //! workspaces a daemon makes under ADR 0057, and [`environment`] the task
-//! environments it resolves under ADR 0061 and ADR 0062. The section "Sessions in
+//! environments it resolves under ADR 0061 and ADR 0062, and [`signing`] the
+//! signing requests of a landing under ADR 0072. The section "Sessions in
 //! v1" of [ADR 0008] records the rules these modules follow.
 //!
 //! - **Unknown members.** Params and results ignore members they do not
@@ -103,6 +104,7 @@ pub mod jsonrpc;
 pub mod method;
 pub mod repository;
 pub mod session;
+pub mod signing;
 pub mod task;
 pub mod workspace;
 

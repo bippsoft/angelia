@@ -39,6 +39,9 @@
 //! | `agent/status` | notification | daemon to client | [`AgentStatus`] | |
 //! | `task/report` | notification | daemon to coordinator | [`TaskReport`] | |
 //! | `task/archived` | notification | coordinator to daemon | [`TaskArchived`] | |
+//! | `landing/start` | request | client to daemon | [`LandingStartParams`] | [`SigningBinding`] |
+//! | `signing/request` | request | daemon to client | [`SigningRequestParams`] | [`SigningResult`] |
+//! | `signing/report` | notification | daemon to coordinator | [`SigningReport`] | |
 
 use schemars::JsonSchema;
 use serde::de::DeserializeOwned;
@@ -54,6 +57,9 @@ use crate::repository::{
     Repository, RepositoryListParams, RepositoryListResult, RepositoryRegisterParams,
 };
 use crate::session::{Item, ItemId, Thread, Turn, TurnId};
+use crate::signing::{
+    LandingStartParams, SigningBinding, SigningReport, SigningRequestParams, SigningResult,
+};
 use crate::task::{
     Task, TaskChanged, TaskCreateParams, TaskListParams, TaskListResult, TaskUpdateParams,
 };
@@ -116,6 +122,9 @@ pub fn direction(name: &str) -> Option<Direction> {
         AgentStatusNotice::NAME => AgentStatusNotice::DIRECTION,
         TaskReportNotice::NAME => TaskReportNotice::DIRECTION,
         TaskArchivedNotice::NAME => TaskArchivedNotice::DIRECTION,
+        LandingStart::NAME => LandingStart::DIRECTION,
+        SigningRequest::NAME => SigningRequest::DIRECTION,
+        SigningReportNotice::NAME => SigningReportNotice::DIRECTION,
         _ => return None,
     })
 }
@@ -338,6 +347,26 @@ method! {
     TaskArchivedNotice = "task/archived", notification TaskArchived, CoordinatorToDaemon
 }
 
+method! {
+    /// Builds the landing commit of a task and sends its signing request to
+    /// the native clients of the tenant. The result is the binding of that
+    /// request.
+    LandingStart = "landing/start", request LandingStartParams => SigningBinding, ClientToDaemon
+}
+
+method! {
+    /// Asks a native client to sign the payload of a landing. Its id is the
+    /// nonce of the binding, and a client that declines answers with an
+    /// error.
+    SigningRequest = "signing/request", request SigningRequestParams => SigningResult, DaemonToClient
+}
+
+method! {
+    /// Reports how the daemon judged the answer to one of its signing
+    /// requests, which the coordinator writes to the audit log.
+    SigningReportNotice = "signing/report", notification SigningReport, DaemonToCoordinator
+}
+
 /// The params of `thread/read`. The thread is `routing.thread`.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct ThreadReadParams {}
@@ -489,6 +518,9 @@ mod tests {
             AgentStatusNotice::NAME,
             TaskReportNotice::NAME,
             TaskArchivedNotice::NAME,
+            LandingStart::NAME,
+            SigningRequest::NAME,
+            SigningReportNotice::NAME,
         ];
         assert_eq!(
             names,
@@ -519,6 +551,9 @@ mod tests {
                 "agent/status",
                 "task/report",
                 "task/archived",
+                "landing/start",
+                "signing/request",
+                "signing/report",
             ]
         );
     }
@@ -577,6 +612,9 @@ mod tests {
             notification::<AgentStatusNotice>(),
             notification::<TaskReportNotice>(),
             notification::<TaskArchivedNotice>(),
+            request::<LandingStart>(),
+            request::<SigningRequest>(),
+            notification::<SigningReportNotice>(),
         ];
         for (name, _, bound) in bound {
             assert_eq!(direction(name), Some(bound), "{name}");
@@ -776,6 +814,45 @@ mod tests {
             notification_round_trip::<TaskArchivedNotice>(&archived),
             archived
         );
+        let person = crate::signing::CommitPerson {
+            name: "Ada".into(),
+            email: "ada@example.com".into(),
+            seconds: 1_700_000_000,
+            offset: 3600,
+        };
+        let start = LandingStartParams {
+            task: "ta-1".into(),
+            tree: "b".repeat(40),
+            target: "refs/heads/main".into(),
+            parent: "a".repeat(40),
+            author: person.clone(),
+            committer: person,
+            message: "Land the task.\n".into(),
+        };
+        assert_eq!(request_round_trip::<LandingStart>(&start), start);
+        let binding = SigningBinding {
+            nonce: "0".repeat(32),
+            tenant: "acme".into(),
+            repository: "re-1".into(),
+            task: "ta-1".into(),
+            target: "refs/heads/main".into(),
+            parent: "a".repeat(40),
+        };
+        let signing = SigningRequestParams {
+            binding: binding.clone(),
+            header: crate::signing::SignatureHeader::Gpgsig,
+            payload: "tree b\n".into(),
+        };
+        assert_eq!(request_round_trip::<SigningRequest>(&signing), signing);
+        let report = SigningReport {
+            nonce: binding.nonce,
+            outcome: crate::signing::SigningOutcome::Rejected,
+            reason: Some("the binding differs".into()),
+        };
+        assert_eq!(
+            notification_round_trip::<SigningReportNotice>(&report),
+            report
+        );
 
         let started = TurnNotification {
             turn: Turn {
@@ -897,6 +974,11 @@ mod tests {
         generator.subschema_for::<AgentStatus>();
         generator.subschema_for::<TaskReport>();
         generator.subschema_for::<TaskArchived>();
+        generator.subschema_for::<LandingStartParams>();
+        generator.subschema_for::<SigningBinding>();
+        generator.subschema_for::<SigningRequestParams>();
+        generator.subschema_for::<SigningResult>();
+        generator.subschema_for::<SigningReport>();
         let expected = [
             "AccountSession = {display_name?, expires_at, tenant, user_id, username}",
             "AccountSessionParams = object",
@@ -916,6 +998,7 @@ mod tests {
             "AskParams = {item, questions, turn}",
             "AskResponse = {answers}",
             "Choice = {description?, id, label}",
+            "CommitPerson = {email, name, offset, seconds}",
             "DaemonId = string",
             "Diff = {changes, output?}",
             "Environment = {flake?, set, source, task, unset}",
@@ -934,6 +1017,7 @@ mod tests {
             "ItemId = string",
             "ItemNotification = {item, turn}",
             "ItemStatus = pending | in_progress | completed | failed",
+            "LandingStartParams = {author, committer, message, parent, target, task, tree}",
             "Question = {choices?, free_text?, header?, id, multiple?, recommended?, text}",
             "Repository = {id, packages?, path, shell?, vcs}",
             "RepositoryId = string",
@@ -942,6 +1026,12 @@ mod tests {
             "RepositoryRegisterParams = {packages?, path, shell?}",
             "RuleId = string",
             "RuleTarget = call {input, tool} | file {path, tool} | directory {path, tool}",
+            "SignatureHeader = gpgsig | gpgsig-sha256",
+            "SigningBinding = {nonce, parent, repository, target, task, tenant}",
+            "SigningOutcome = signed | declined | rejected",
+            "SigningReport = {nonce, outcome, reason?}",
+            "SigningRequestParams = {binding, header, payload}",
+            "SigningResult = {binding, signature}",
             "Task = {agent, created_at, daemon, id, repository, revision, state, updated_at, workspace?}",
             "TaskArchived = {task}",
             "TaskChanged = {task}",

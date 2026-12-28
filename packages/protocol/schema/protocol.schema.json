@@ -500,6 +500,34 @@
       "description": "One client connection to the coordinator, which the coordinator names.",
       "type": "string"
     },
+    "CommitPerson": {
+      "description": "An author or a committer of a landing commit and the moment they put on\nit.",
+      "properties": {
+        "email": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "offset": {
+          "description": "The offset of the person's time zone east of UTC, in seconds.",
+          "format": "int32",
+          "type": "integer"
+        },
+        "seconds": {
+          "description": "Seconds since the Unix epoch.",
+          "format": "int64",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "name",
+        "email",
+        "seconds",
+        "offset"
+      ],
+      "type": "object"
+    },
     "DaemonId": {
       "description": "The daemon a message comes from or goes to.",
       "type": "string"
@@ -1135,6 +1163,46 @@
       "const": "2.0",
       "type": "string"
     },
+    "LandingStartParams": {
+      "description": "The params of `landing/start`.",
+      "properties": {
+        "author": {
+          "$ref": "#/$defs/CommitPerson"
+        },
+        "committer": {
+          "$ref": "#/$defs/CommitPerson"
+        },
+        "message": {
+          "description": "The message, written into the commit byte for byte.",
+          "type": "string"
+        },
+        "parent": {
+          "description": "The full id of the commit at the tip of the target, which becomes the\none parent of the landing commit.",
+          "type": "string"
+        },
+        "target": {
+          "description": "The branch the landing fast-forwards, as a full ref under\n`refs/heads/`.",
+          "type": "string"
+        },
+        "task": {
+          "$ref": "#/$defs/TaskId"
+        },
+        "tree": {
+          "description": "The `tree` of the approved diff, as `workspace/diff` named it.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "task",
+        "tree",
+        "target",
+        "parent",
+        "author",
+        "committer",
+        "message"
+      ],
+      "type": "object"
+    },
     "Message": {
       "anyOf": [
         {
@@ -1595,6 +1663,140 @@
           "type": "object"
         }
       ]
+    },
+    "SignatureHeader": {
+      "description": "The commit header that carries the signature, which git names after the\nhash of the repository.",
+      "oneOf": [
+        {
+          "const": "gpgsig",
+          "description": "A SHA-1 repository.",
+          "type": "string"
+        },
+        {
+          "const": "gpgsig-sha256",
+          "description": "A SHA-256 repository.",
+          "type": "string"
+        }
+      ]
+    },
+    "SigningBinding": {
+      "description": "What a signing request is bound to. An answer repeats it unchanged.",
+      "properties": {
+        "nonce": {
+          "description": "32 lowercase hexadecimal digits the daemon drew at random for this\nrequest alone.",
+          "type": "string"
+        },
+        "parent": {
+          "description": "The full id of the commit the landing expects at the tip of the\ntarget, which is the one parent of the payload.",
+          "type": "string"
+        },
+        "repository": {
+          "$ref": "#/$defs/RepositoryId"
+        },
+        "target": {
+          "description": "The branch the landing fast-forwards, as a full ref.",
+          "type": "string"
+        },
+        "task": {
+          "$ref": "#/$defs/TaskId"
+        },
+        "tenant": {
+          "$ref": "#/$defs/TenantId"
+        }
+      },
+      "required": [
+        "nonce",
+        "tenant",
+        "repository",
+        "task",
+        "target",
+        "parent"
+      ],
+      "type": "object"
+    },
+    "SigningOutcome": {
+      "description": "How a signing request ended.",
+      "oneOf": [
+        {
+          "const": "signed",
+          "description": "A client returned a signature, and the daemon accepted the answer.",
+          "type": "string"
+        },
+        {
+          "const": "declined",
+          "description": "A client declined to sign.",
+          "type": "string"
+        },
+        {
+          "const": "rejected",
+          "description": "The daemon refused the answer, since its nonce was not pending, its\nbinding differed from the request, or its signature was malformed.",
+          "type": "string"
+        }
+      ]
+    },
+    "SigningReport": {
+      "description": "The params of `signing/report`.",
+      "properties": {
+        "nonce": {
+          "description": "The nonce of the request the answer named.",
+          "type": "string"
+        },
+        "outcome": {
+          "$ref": "#/$defs/SigningOutcome"
+        },
+        "reason": {
+          "description": "Why the daemon rejected the answer, or the message of a decline.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "nonce",
+        "outcome"
+      ],
+      "type": "object"
+    },
+    "SigningRequestParams": {
+      "description": "The params of `signing/request`.",
+      "properties": {
+        "binding": {
+          "$ref": "#/$defs/SigningBinding"
+        },
+        "header": {
+          "$ref": "#/$defs/SignatureHeader",
+          "description": "The header the daemon puts the signature into."
+        },
+        "payload": {
+          "description": "The commit without a signature header, which the client parses,\nshows and signs byte for byte.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "binding",
+        "header",
+        "payload"
+      ],
+      "type": "object"
+    },
+    "SigningResult": {
+      "description": "The result of `signing/request`, from a client that signed.",
+      "properties": {
+        "binding": {
+          "$ref": "#/$defs/SigningBinding",
+          "description": "The binding of the request, unchanged."
+        },
+        "signature": {
+          "description": "The ASCII-armored OpenPGP signature over the payload.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "binding",
+        "signature"
+      ],
+      "type": "object"
     },
     "Task": {
       "description": "One task.",

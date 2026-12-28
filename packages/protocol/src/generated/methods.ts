@@ -14,10 +14,15 @@ import type {
   EnvrcApproveParams,
   ItemDeltaParams,
   ItemNotification,
+  LandingStartParams,
   Repository,
   RepositoryListParams,
   RepositoryListResult,
   RepositoryRegisterParams,
+  SigningBinding,
+  SigningReport,
+  SigningRequestParams,
+  SigningResult,
   Task,
   TaskArchived,
   TaskChanged,
@@ -122,6 +127,16 @@ export interface RequestMethods {
     params: EnvrcApproveParams;
     result: null;
   };
+  "landing/start": {
+    direction: "client_to_daemon";
+    params: LandingStartParams;
+    result: SigningBinding;
+  };
+  "signing/request": {
+    direction: "daemon_to_client";
+    params: SigningRequestParams;
+    result: SigningResult;
+  };
 }
 
 /** The notification methods by name, with their params. */
@@ -166,6 +181,10 @@ export interface NotificationMethods {
     direction: "coordinator_to_daemon";
     params: TaskArchived;
   };
+  "signing/report": {
+    direction: "daemon_to_coordinator";
+    params: SigningReport;
+  };
 }
 
 /** A request method name, which is also `routing.kind` of its envelope. */
@@ -195,6 +214,8 @@ export const requestMethods = [
   "workspace/diff",
   "environment/resolve",
   "envrc/approve",
+  "landing/start",
+  "signing/request",
 ] as const satisfies readonly RequestMethod[];
 
 /** Every notification method, in the order of `method.rs`. */
@@ -209,6 +230,7 @@ export const notificationMethods = [
   "agent/status",
   "task/report",
   "task/archived",
+  "signing/report",
 ] as const satisfies readonly NotificationMethod[];
 
 /** Every method whose request or notification a client sends to a daemon, in the order of `method.rs`. */
@@ -223,6 +245,7 @@ export const clientToDaemonMethods = [
   "workspace/diff",
   "environment/resolve",
   "envrc/approve",
+  "landing/start",
 ] as const satisfies readonly Method[];
 
 /** Every method whose request or notification the daemon sends, in the order of `method.rs`. */
@@ -236,6 +259,7 @@ export const daemonToClientMethods = [
   "ask/request",
   "environment/status",
   "agent/status",
+  "signing/request",
 ] as const satisfies readonly Method[];
 
 /** Every method a client calls on the coordinator itself, in the order of `method.rs`. */
@@ -254,6 +278,7 @@ export const coordinatorToClientMethods = [
 /** Every method a daemon sends to the coordinator itself, in the order of `method.rs`. */
 export const daemonToCoordinatorMethods = [
   "task/report",
+  "signing/report",
 ] as const satisfies readonly Method[];
 
 /** Every method the coordinator sends to a daemon on its own account, in the order of `method.rs`. */

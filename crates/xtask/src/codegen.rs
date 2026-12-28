@@ -19,12 +19,12 @@ use angelia_protocol::environment::{
 use angelia_protocol::method::{
     AccountSession, AccountSessionParams, AccountSessionRead, AgentStatusNotice, ApprovalRequest,
     AskRequest, Direction, EnvironmentResolve, EnvironmentStatusNotice, EnvrcApprove, ItemDelta,
-    ItemDeltaParams, ItemNotification, ItemStarted, ItemUpdated, NotificationMethod,
-    RepositoryList, RepositoryRegister, RequestMethod, TaskArchivedNotice, TaskChangedNotice,
-    TaskCreate, TaskList, TaskReportNotice, TaskUpdate, ThreadRead, ThreadReadParams,
-    TurnCompleted, TurnInterrupt, TurnInterruptParams, TurnNotification, TurnStart,
-    TurnStartParams, TurnStartResult, TurnStarted, WorkspaceCreate, WorkspaceDiffRead,
-    WorkspaceRemove,
+    ItemDeltaParams, ItemNotification, ItemStarted, ItemUpdated, LandingStart, NotificationMethod,
+    RepositoryList, RepositoryRegister, RequestMethod, SigningReportNotice, SigningRequest,
+    TaskArchivedNotice, TaskChangedNotice, TaskCreate, TaskList, TaskReportNotice, TaskUpdate,
+    ThreadRead, ThreadReadParams, TurnCompleted, TurnInterrupt, TurnInterruptParams,
+    TurnNotification, TurnStart, TurnStartParams, TurnStartResult, TurnStarted, WorkspaceCreate,
+    WorkspaceDiffRead, WorkspaceRemove,
 };
 use angelia_protocol::repository::{
     Repository, RepositoryId, RepositoryListParams, RepositoryListResult, RepositoryRefusedData,
@@ -33,6 +33,10 @@ use angelia_protocol::repository::{
 use angelia_protocol::session::{
     Approval, AskForm, Diff, FileChange, FileChangeKind, Item, ItemContent, ItemId, ItemStatus,
     Thread, TodoEntry, TodoList, TodoStatus, ToolCall, ToolKind, Turn, TurnId, TurnStatus, Usage,
+};
+use angelia_protocol::signing::{
+    CommitPerson, LandingStartParams, SignatureHeader, SigningBinding, SigningOutcome,
+    SigningReport, SigningRequestParams, SigningResult,
 };
 use angelia_protocol::task::{
     Task, TaskChanged, TaskCreateParams, TaskId, TaskListParams, TaskListResult, TaskState,
@@ -180,6 +184,9 @@ fn methods(generator: &mut SchemaGenerator) -> Vec<Method> {
         notification::<AgentStatusNotice>(generator),
         notification::<TaskReportNotice>(generator),
         notification::<TaskArchivedNotice>(generator),
+        request::<LandingStart>(generator),
+        request::<SigningRequest>(generator),
+        notification::<SigningReportNotice>(generator),
     ]
 }
 
@@ -228,6 +235,9 @@ fn definitions(generator: &mut SchemaGenerator) -> Result<(), String> {
         EnvrcApproveParams, EnvironmentState, EnvironmentStatus, FlakeShell,
         // Agent processes on a daemon and the task reports of a daemon.
         AgentState, AgentStop, AgentStatus, TaskReport, TaskArchived,
+        // The signing requests of a landing.
+        CommitPerson, LandingStartParams, SigningBinding, SignatureHeader, SigningRequestParams,
+        SigningResult, SigningOutcome, SigningReport,
     );
     Ok(())
 }

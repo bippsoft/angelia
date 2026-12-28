@@ -10,7 +10,8 @@
 //! and the id in `routing.request`, so the coordinator returns it to the
 //! client that asked. A request whose payload method differs from its kind
 //! is an invalid request, as ADR 0008 requires of a receiver. Notifications
-//! and responses get no answer.
+//! and responses get no answer. `landing/start` of ADR 0072 goes to
+//! [`Signings`], which also judges each answer to its `signing/request`.
 //!
 //! `thread/read`, `turn/start` and `turn/interrupt` of ADR 0008 go to the
 //! [`Sessions`] of ADR 0070, under the task the thread is named by, and a
@@ -38,10 +39,10 @@ use angelia_protocol::environment::{
     EnvironmentResolveParams, EnvironmentStatus, EnvrcApproveParams,
 };
 use angelia_protocol::method::{
-    EnvironmentResolve, EnvironmentStatusNotice, EnvrcApprove, NotificationMethod, RepositoryList,
-    RepositoryRegister, RequestMethod, TaskArchivedNotice, ThreadRead, ThreadReadParams,
-    TurnInterrupt, TurnInterruptParams, TurnStart, TurnStartParams, WorkspaceCreate,
-    WorkspaceDiffRead, WorkspaceRemove,
+    EnvironmentResolve, EnvironmentStatusNotice, EnvrcApprove, LandingStart, NotificationMethod,
+    RepositoryList, RepositoryRegister, RequestMethod, SigningRequest, TaskArchivedNotice,
+    ThreadRead, ThreadReadParams, TurnInterrupt, TurnInterruptParams, TurnStart, TurnStartParams,
+    WorkspaceCreate, WorkspaceDiffRead, WorkspaceRemove,
 };
 use angelia_protocol::repository::{
     RepositoryListParams, RepositoryListResult, RepositoryRegisterParams, Vcs,
@@ -63,6 +64,7 @@ use crate::environment::flake::DevShells;
 use crate::environment::{self, EnvironmentError, Project, ResolvedEnvironment, Sources};
 use crate::repository::{Registry, Tools};
 use crate::session::{Sessions, TurnContext};
+use crate::signing::Signings;
 use crate::workspace::Workspaces;
 
 /// The state the daemon answers requests from, read from the state
@@ -75,6 +77,7 @@ pub struct Host {
     pub agents: Supervisor,
     pub sessions: Sessions,
     pub fallback: Fallback,
+    pub signings: Signings,
     /// The text of each notification the daemon sends on its own, which
     /// the open connection passes to the coordinator.
     pub notices: tokio::sync::broadcast::Sender<String>,
@@ -101,6 +104,7 @@ impl Host {
             approvals: Approvals::load(state)?,
             devshells: DevShells::new(state, "nix".into()),
             fallback: Fallback::from_env(state),
+            signings: Signings::new(notices.clone()),
             notices,
         })
     }
@@ -156,7 +160,11 @@ pub async fn answer(host: Arc<Host>, text: String) -> Option<String> {
             return None;
         }
         Ok(Message::Response(response)) => {
-            host.sessions.respond(response);
+            if envelope.routing.kind == SigningRequest::NAME {
+                host.signings.answer(&envelope.routing, response);
+            } else {
+                host.sessions.respond(response);
+            }
             return None;
         }
         // A frame that did not decode has no id to read.
@@ -299,6 +307,15 @@ async fn call(host: &Host, routing: &Routing, request: Request) -> Result<Value,
                 params.sha256, workspace.repository
             );
             result::<EnvrcApprove>(&())
+        }
+        LandingStart::NAME => {
+            let params = params(request.params)?;
+            let binding = host
+                .signings
+                .start(registry, &host.workspaces, routing, params)
+                .await
+                .inspect_err(|error| eprintln!("Refused a landing: {}.", error.message))?;
+            result::<LandingStart>(&binding)
         }
         method => Err(ErrorObject::new(
             error_code::METHOD_NOT_FOUND,

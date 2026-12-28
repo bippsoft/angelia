@@ -12,6 +12,10 @@
 //! | daemon | `client_to_daemon` | `routing.client`, as an answer to its request |
 //! | daemon | `daemon_to_coordinator` | the coordinator itself, under ADR 0065 |
 //!
+//! A `signing/request` from a daemon goes to the native clients of the
+//! tenant alone, and an answer to it from a client passes the checks of
+//! [`super::signing`] first, under ADR 0072.
+//!
 //! Every message a client sends names the client's tenant, a daemon and a
 //! session that holds [`Permission::UseDaemons`]. The coordinator writes
 //! `routing.client` on it, so a client cannot answer for another. A message
@@ -29,7 +33,9 @@
 
 use std::sync::Arc;
 
-use angelia_protocol::method::Direction;
+use angelia_protocol::method::{
+    Direction, NotificationMethod as _, RequestMethod as _, SigningReportNotice, SigningRequest,
+};
 use angelia_protocol::{ClientId, DaemonId, Envelope, Message, Response, Routing, error_code};
 use angelia_protocol::{ErrorObject, TenantId, method};
 use async_trait::async_trait;
@@ -56,6 +62,11 @@ pub trait Router: Send + Sync {
     /// `routing.tenant`, or to every client of the tenant without it. It
     /// never waits on a client.
     async fn to_clients(&self, envelope: &Envelope);
+
+    /// Delivers `envelope` to every native client of `routing.tenant`, which
+    /// the signing requests of ADR 0072 reach alone. It never waits on a
+    /// client.
+    async fn to_signers(&self, envelope: &Envelope);
 }
 
 /// The router over the connections of this replica.
@@ -92,6 +103,12 @@ impl Router for InProcess {
             let routing = &envelope.routing;
             self.clients
                 .deliver(&routing.tenant, routing.client.as_ref(), &text);
+        }
+    }
+
+    async fn to_signers(&self, envelope: &Envelope) {
+        if let Some(text) = encode(envelope) {
+            self.clients.deliver_native(&envelope.routing.tenant, &text);
         }
     }
 }
@@ -135,6 +152,11 @@ pub(super) async fn from_client(
             format!("`{}` needs the daemon in `routing.daemon`", routing.kind),
         ))
     } else {
+        if routing.kind == SigningRequest::NAME
+            && !super::signing::answer(server, client, user, routing).await
+        {
+            return None;
+        }
         envelope.routing.client = Some(client.clone());
         match server.router.to_daemon(&envelope).await {
             Ok(()) => None,
@@ -173,8 +195,16 @@ pub(super) async fn from_daemon(
     }
     routing.daemon = Some(daemon.clone());
     match method::direction(&routing.kind) {
+        Some(Direction::DaemonToClient) if routing.kind == SigningRequest::NAME => {
+            super::signing::request(server, daemon, tenant, envelope).await;
+            return;
+        }
         Some(Direction::DaemonToClient) => {}
         // The coordinator is the receiver, so it reads this payload.
+        Some(Direction::DaemonToCoordinator) if routing.kind == SigningReportNotice::NAME => {
+            super::signing::report(server, daemon, &envelope).await;
+            return;
+        }
         Some(Direction::DaemonToCoordinator) => {
             super::tasks::report(server, daemon, tenant, &envelope).await;
             return;

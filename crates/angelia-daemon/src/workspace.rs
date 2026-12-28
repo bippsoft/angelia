@@ -517,13 +517,6 @@ fn remove_dir(path: &Path) -> Result<(), EnrollError> {
 }
 
 mod diff;
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the signing requests of issue #46 carry the payload"
-    )
-)]
 pub mod landing;
 mod removed;
 

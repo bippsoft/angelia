@@ -239,6 +239,19 @@ export interface Choice {
 /** One client connection to the coordinator, which the coordinator names. */
 export type ClientId = string;
 
+/**
+ * An author or a committer of a landing commit and the moment they put on
+ * it.
+ */
+export interface CommitPerson {
+  email: string;
+  name: string;
+  /** The offset of the person's time zone east of UTC, in seconds. */
+  offset: number;
+  /** Seconds since the Unix epoch. */
+  seconds: number;
+}
+
 /** The daemon a message comes from or goes to. */
 export type DaemonId = string;
 
@@ -566,6 +579,27 @@ export type ItemStatus =
 
 export type JsonRpcVersion = "2.0";
 
+/** The params of `landing/start`. */
+export interface LandingStartParams {
+  author: CommitPerson;
+  committer: CommitPerson;
+  /** The message, written into the commit byte for byte. */
+  message: string;
+  /**
+   * The full id of the commit at the tip of the target, which becomes the
+   * one parent of the landing commit.
+   */
+  parent: string;
+  /**
+   * The branch the landing fast-forwards, as a full ref under
+   * `refs/heads/`.
+   */
+  target: string;
+  task: TaskId;
+  /** The `tree` of the approved diff, as `workspace/diff` named it. */
+  tree: string;
+}
+
 /** Any JSON-RPC 2.0 frame. */
 export type Message =
   /** A call that expects a response. */
@@ -805,6 +839,76 @@ export type RuleTarget =
       tool: string;
       type: "directory";
     };
+
+/**
+ * The commit header that carries the signature, which git names after the
+ * hash of the repository.
+ */
+export type SignatureHeader =
+  /** A SHA-1 repository. */
+  | "gpgsig"
+  /** A SHA-256 repository. */
+  | "gpgsig-sha256";
+
+/** What a signing request is bound to. An answer repeats it unchanged. */
+export interface SigningBinding {
+  /**
+   * 32 lowercase hexadecimal digits the daemon drew at random for this
+   * request alone.
+   */
+  nonce: string;
+  /**
+   * The full id of the commit the landing expects at the tip of the
+   * target, which is the one parent of the payload.
+   */
+  parent: string;
+  repository: RepositoryId;
+  /** The branch the landing fast-forwards, as a full ref. */
+  target: string;
+  task: TaskId;
+  tenant: TenantId;
+}
+
+/** How a signing request ended. */
+export type SigningOutcome =
+  /** A client returned a signature, and the daemon accepted the answer. */
+  | "signed"
+  /** A client declined to sign. */
+  | "declined"
+  /**
+   * The daemon refused the answer, since its nonce was not pending, its
+   * binding differed from the request, or its signature was malformed.
+   */
+  | "rejected";
+
+/** The params of `signing/report`. */
+export interface SigningReport {
+  /** The nonce of the request the answer named. */
+  nonce: string;
+  outcome: SigningOutcome;
+  /** Why the daemon rejected the answer, or the message of a decline. */
+  reason?: string | null;
+}
+
+/** The params of `signing/request`. */
+export interface SigningRequestParams {
+  binding: SigningBinding;
+  /** The header the daemon puts the signature into. */
+  header: SignatureHeader;
+  /**
+   * The commit without a signature header, which the client parses,
+   * shows and signs byte for byte.
+   */
+  payload: string;
+}
+
+/** The result of `signing/request`, from a client that signed. */
+export interface SigningResult {
+  /** The binding of the request, unchanged. */
+  binding: SigningBinding;
+  /** The ASCII-armored OpenPGP signature over the payload. */
+  signature: string;
+}
 
 /** One task. */
 export interface Task {

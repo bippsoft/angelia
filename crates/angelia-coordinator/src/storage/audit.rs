@@ -93,11 +93,15 @@ pub enum AuditAction {
     PasskeyRegistered,
     /// A user removed a passkey.
     PasskeyRemoved,
+    /// A signing request or an answer to one was refused, since it replayed
+    /// a nonce, came too often, came from a client that cannot sign, or
+    /// altered the binding of ADR 0072.
+    SigningRejected,
 }
 
 impl AuditAction {
     /// Every action, so the shared tests can check that each backend stores each one.
-    pub const ALL: [AuditAction; 17] = [
+    pub const ALL: [AuditAction; 18] = [
         AuditAction::ApprovalAllowed,
         AuditAction::ApprovalRejected,
         AuditAction::SigningRequested,
@@ -115,6 +119,7 @@ impl AuditAction {
         AuditAction::LoggedOut,
         AuditAction::PasskeyRegistered,
         AuditAction::PasskeyRemoved,
+        AuditAction::SigningRejected,
     ];
 
     /// The name stored in the database.
@@ -137,6 +142,7 @@ impl AuditAction {
             AuditAction::LoggedOut => "logged_out",
             AuditAction::PasskeyRegistered => "passkey_registered",
             AuditAction::PasskeyRemoved => "passkey_removed",
+            AuditAction::SigningRejected => "signing_rejected",
         }
     }
 
@@ -159,6 +165,7 @@ impl AuditAction {
             "logged_out" => AuditAction::LoggedOut,
             "passkey_registered" => AuditAction::PasskeyRegistered,
             "passkey_removed" => AuditAction::PasskeyRemoved,
+            "signing_rejected" => AuditAction::SigningRejected,
             _ => return None,
         })
     }

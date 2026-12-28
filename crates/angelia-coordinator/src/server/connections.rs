@@ -192,6 +192,9 @@ struct Client {
     queue: mpsc::Sender<String>,
     /// Whether the client asked for `task/changed` with `task/list`.
     tasks: bool,
+    /// Whether the client authenticated with `Authorization: Bearer` and
+    /// sent no `Origin`, so no browser page opened it.
+    native: bool,
 }
 
 /// One registered client connection, which leaves the registry on drop.
@@ -203,14 +206,16 @@ pub(super) struct ClientRegistration<'a> {
 }
 
 impl ClientConnections {
-    /// Registers a new client connection in `tenant` under a new id.
-    pub(super) fn register(&self, tenant: TenantId) -> ClientRegistration<'_> {
+    /// Registers a new client connection in `tenant` under a new id, native
+    /// or not.
+    pub(super) fn register(&self, tenant: TenantId, native: bool) -> ClientRegistration<'_> {
         let id = ClientId::from(uuid::Uuid::now_v7().to_string());
         let (sender, queue) = mpsc::channel(CLIENT_QUEUE);
         let client = Client {
             tenant,
             queue: sender,
             tasks: false,
+            native,
         };
         lock(&self.open).insert(id.clone(), client);
         ClientRegistration {
@@ -225,6 +230,19 @@ impl ClientConnections {
     /// gets nothing, and a client whose queue is full leaves the registry.
     pub(super) fn deliver(&self, tenant: &TenantId, to: Option<&ClientId>, text: &str) {
         self.deliver_where(tenant, text, |id, _| to.is_none_or(|to| to == id));
+    }
+
+    /// Queues `text` for every native client of `tenant`, as
+    /// [`ClientConnections::deliver`] does.
+    pub(super) fn deliver_native(&self, tenant: &TenantId, text: &str) {
+        self.deliver_where(tenant, text, |_, client| client.native);
+    }
+
+    /// Whether `client` is connected and native.
+    pub(super) fn is_native(&self, client: &ClientId) -> bool {
+        lock(&self.open)
+            .get(client)
+            .is_some_and(|client| client.native)
     }
 
     /// Sends `task/changed` to `client` from now on, until it disconnects.
@@ -331,9 +349,9 @@ mod client_tests {
     async fn delivery_stays_in_the_tenant_and_drops_a_client_that_fell_behind() {
         let clients = ClientConnections::default();
         let (ours, theirs) = (TenantId::from("default"), TenantId::from("acme"));
-        let mut one = clients.register(ours.clone());
-        let mut two = clients.register(ours.clone());
-        let mut other = clients.register(theirs);
+        let mut one = clients.register(ours.clone(), true);
+        let mut two = clients.register(ours.clone(), true);
+        let mut other = clients.register(theirs, true);
 
         clients.deliver(&ours, None, "all");
         clients.deliver(&ours, Some(&two.id), "two");
@@ -358,12 +376,26 @@ mod client_tests {
     }
 
     #[tokio::test]
+    async fn native_deliveries_reach_native_clients_only() {
+        let clients = ClientConnections::default();
+        let tenant = TenantId::from("default");
+        let mut native = clients.register(tenant.clone(), true);
+        let mut browser = clients.register(tenant.clone(), false);
+        clients.deliver_native(&tenant, "sign");
+        assert_eq!(native.queue.recv().await.as_deref(), Some("sign"));
+        assert!(browser.queue.try_recv().is_err());
+        assert!(clients.is_native(&native.id));
+        assert!(!clients.is_native(&browser.id));
+        assert!(!clients.is_native(&ClientId::from("cl-gone")));
+    }
+
+    #[tokio::test]
     async fn task_changes_reach_subscribed_clients_of_the_tenant() {
         let clients = ClientConnections::default();
         let (ours, theirs) = (TenantId::from("default"), TenantId::from("acme"));
-        let mut subscribed = clients.register(ours.clone());
-        let mut other = clients.register(ours.clone());
-        let mut foreign = clients.register(theirs);
+        let mut subscribed = clients.register(ours.clone(), true);
+        let mut other = clients.register(ours.clone(), true);
+        let mut foreign = clients.register(theirs, true);
         clients.subscribe_tasks(&subscribed.id);
         clients.subscribe_tasks(&foreign.id);
 

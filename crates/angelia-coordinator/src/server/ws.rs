@@ -6,8 +6,8 @@ use std::time::{Duration, SystemTime};
 use futures_util::{SinkExt as _, StreamExt as _};
 use hyper::body::Incoming;
 use hyper::header::{
-    CONNECTION, HeaderMap, HeaderName, HeaderValue, SEC_WEBSOCKET_ACCEPT, SEC_WEBSOCKET_KEY,
-    SEC_WEBSOCKET_VERSION, UPGRADE,
+    CONNECTION, HeaderMap, HeaderName, HeaderValue, ORIGIN, SEC_WEBSOCKET_ACCEPT,
+    SEC_WEBSOCKET_KEY, SEC_WEBSOCKET_VERSION, UPGRADE,
 };
 use hyper::upgrade::Upgraded;
 use hyper::{Request, Response, StatusCode};
@@ -60,6 +60,9 @@ pub(super) async fn upgrade(
     if presented.from_cookie && !http::same_origin(headers) {
         return http::cross_origin();
     }
+    // A browser sends `Origin` on every WebSocket and cannot set
+    // `Authorization`, so only a native client meets both conditions.
+    let native = !presented.from_cookie && headers.get(ORIGIN).is_none();
     let token = presented.token.expose_secret();
     let session = match server.accounts.session(token, SystemTime::now()).await {
         Ok(Some(session)) => session,
@@ -111,7 +114,7 @@ pub(super) async fn upgrade(
                         Some(config),
                     )
                     .await;
-                    run(&server, socket, session, hash).await;
+                    run(&server, socket, session, hash, native).await;
                 }
                 Err(error) => tracing::debug!(%error, "the upgrade did not complete"),
             }
@@ -140,9 +143,11 @@ pub(super) fn has_token(headers: &HeaderMap, name: &HeaderName, token: &str) -> 
 
 /// Answers and routes envelopes until the client leaves or falls behind,
 /// the session ends or the server stops.
-async fn run(server: &Server, mut socket: Socket, session: Session, hash: TokenHash) {
-    let mut registration = server.client_connections.register(tenant::single_tenant());
-    tracing::info!(client = %registration.id, "client connected");
+async fn run(server: &Server, mut socket: Socket, session: Session, hash: TokenHash, native: bool) {
+    let mut registration = server
+        .client_connections
+        .register(tenant::single_tenant(), native);
+    tracing::info!(client = %registration.id, native, "client connected");
     let described = account_session(&session.user, session.expires_at);
     let mut revoked = server.revoked.subscribe();
     let mut stopping = server.stopping.subscribe();

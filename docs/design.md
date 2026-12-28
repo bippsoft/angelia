@@ -46,7 +46,7 @@ The daemon builds the final commit itself, so the signed bytes are produced in o
 
 The daemon reaches the forge through the `Forge` trait, which opens the pull request, reads the required checks of the target branch on the signed SHA and confirms the merge. GitHub is its one implementation in M1, called with the user's own token ([ADR 0023](adr/0023-forge-abstraction.md), [ADR 0052](adr/0052-forge-trait-and-github-client.md)).
 
-Each signing request is bound to a nonce, the tenant, the repository, the target ref and the expected parent, so a replayed approval or a substituted payload fails. Repositories are configured with a ruleset that requires signed commits and linear history, and [`docs/github/`](github/) ships a template for it ([ADR 0005](adr/0005-signed-fast-forward-landing-for-this-repository.md)).
+Each signing request is bound to a nonce, the tenant, the repository, the target ref and the expected parent, so a replayed approval or a substituted payload fails. The daemon draws the nonce and accepts only the first answer to it with the binding unchanged. The coordinator passes the request to native clients alone, limits each daemon to five requests in five minutes, and writes each request, refusal and outcome to the audit log ([ADR 0072](adr/0072-bound-signing-requests.md)). Repositories are configured with a ruleset that requires signed commits and linear history, and [`docs/github/`](github/) ships a template for it ([ADR 0005](adr/0005-signed-fast-forward-landing-for-this-repository.md)).
 
 ### Agents
 
@@ -179,3 +179,4 @@ Angelia is in prerelease. No version numbers are cut until these milestones are 
 | [0069](adr/0069-advisory-exceptions.md) | Advisory exceptions |
 | [0070](adr/0070-claude-code-sessions.md) | Claude Code sessions |
 | [0071](adr/0071-codex-adapter.md) | Codex adapter over the App Server |
+| [0072](adr/0072-bound-signing-requests.md) | Bound signing requests |

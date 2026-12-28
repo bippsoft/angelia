@@ -17,6 +17,7 @@ mod repository;
 mod rpc;
 mod secret;
 mod session;
+mod signing;
 mod workspace;
 
 /// State directory used when neither `--state-dir` nor `STATE_DIRECTORY` names one.

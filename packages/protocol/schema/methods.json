@@ -257,6 +257,36 @@
       "params": {
         "$ref": "protocol.schema.json#/$defs/TaskArchived"
       }
+    },
+    {
+      "direction": "client_to_daemon",
+      "frame": "request",
+      "method": "landing/start",
+      "params": {
+        "$ref": "protocol.schema.json#/$defs/LandingStartParams"
+      },
+      "result": {
+        "$ref": "protocol.schema.json#/$defs/SigningBinding"
+      }
+    },
+    {
+      "direction": "daemon_to_client",
+      "frame": "request",
+      "method": "signing/request",
+      "params": {
+        "$ref": "protocol.schema.json#/$defs/SigningRequestParams"
+      },
+      "result": {
+        "$ref": "protocol.schema.json#/$defs/SigningResult"
+      }
+    },
+    {
+      "direction": "daemon_to_coordinator",
+      "frame": "notification",
+      "method": "signing/report",
+      "params": {
+        "$ref": "protocol.schema.json#/$defs/SigningReport"
+      }
     }
   ]
 }

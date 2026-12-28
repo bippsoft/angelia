@@ -45,6 +45,7 @@ pub mod limits;
 pub mod passkey;
 pub mod router;
 pub mod rpc;
+pub mod signing;
 mod tasks;
 pub mod tls;
 pub mod web;
@@ -85,6 +86,8 @@ pub struct Server {
     client_connections: Arc<connections::ClientConnections>,
     /// Delivers routed envelopes under ADR 0051.
     router: Arc<dyn router::Router>,
+    /// The signing requests relayed under ADR 0072.
+    signing: signing::SigningRelay,
     /// Becomes `true` when the server stops.
     stopping: watch::Sender<bool>,
     /// One permit per open connection.
@@ -123,6 +126,7 @@ impl Server {
             daemon_connections,
             client_connections,
             router,
+            signing: signing::SigningRelay::default(),
             stopping: watch::Sender::new(false),
             connections: Arc::new(Semaphore::new(MAX_CONNECTIONS)),
             web: std::sync::OnceLock::new(),

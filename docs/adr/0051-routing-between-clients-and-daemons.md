@@ -4,8 +4,9 @@
 - Date: 2026-12-23
 - Amended: 2026-12-24, the daemon answers the repository methods under ADR 0055 and the workspace methods under ADR 0057
 - Amended: 2026-12-26, the daemon answers `workspace/diff` under ADR 0063
-- Amended: 2026-12-28, the daemon hosts sessions and receives answers to its requests under ADR 0070
 - Amended: 2026-12-26, the daemon answers the environment methods under ADR 0061
+- Amended: 2026-12-28, the daemon hosts sessions and receives answers to its requests under ADR 0070
+- Amended: 2026-12-28, `signing/request` reaches native clients alone and `signing/report` reaches the coordinator under ADR 0072
 
 ## Context
 
@@ -24,7 +25,7 @@ Issue #27 routes envelopes between the two kinds of connection. Its criteria are
 | daemon | `daemon_to_client` | the client `routing.client` names, or every client of the tenant |
 | daemon | `client_to_daemon` | the client `routing.client` names, as an answer to its request |
 
-A kind with the direction `client_to_coordinator` is answered by the coordinator as before, and an unknown kind from a client is answered with method not found. The coordinator never decodes the payload of a routed message. The receiver checks that the payload method equals the kind, as ADR 0008 already requires of every receiver.
+A kind with the direction `client_to_coordinator` is answered by the coordinator as before, and an unknown kind from a client is answered with method not found. A `signing/request` from a daemon goes to the native clients of the tenant alone, an answer to it passes the checks of [ADR 0072](0072-bound-signing-requests.md) first, and `signing/report` goes to the coordinator, as that record describes. The coordinator never decodes the payload of a routed message. The receiver checks that the payload method equals the kind, as ADR 0008 already requires of every receiver.
 
 **Correlation.** `Routing` gains two optional members. `client` is a `ClientId`, which the coordinator generates for each client connection as a UUID v7. It writes the member on every message it passes from a client to a daemon, overwriting whatever the client sent, so no client can answer for another. `request` is the JSON-RPC id of the request a message is or answers. A client sets it on each request for a daemon, and the TypeScript client in `packages/client` does so. A daemon keeps the routing of a request on its answer. These members are the correlation member ADR 0008 asked for, and ADR 0008 is amended to name them.
 
@@ -38,7 +39,7 @@ A kind with the direction `client_to_coordinator` is answered by the coordinator
 
 **Reconnect.** Nothing a client holds refers to a daemon connection. Once a daemon reconnects, its next request reaches the new connection, and requests in flight at the loss have already been answered with -32001, so the client retries them.
 
-**Daemon.** `angelia-daemon` answers each routed request under the routing of the request, so the answer returns to the client that asked. It handles the repository methods of [ADR 0055](0055-repository-registration-and-version-control-detection.md), the workspace methods of [ADR 0057](0057-task-workspaces.md), `workspace/diff` of [ADR 0063](0063-workspace-diffs.md) the environment methods of [ADR 0061](0061-envrc-approval-and-loading.md) and the session methods of [ADR 0070](0070-claude-code-sessions.md), and it answers every other request with method not found. A request whose payload method differs from its kind is an invalid request. Notifications and responses get no answer, and a response is handed to the daemon's request it answers. The NixOS VM test of [ADR 0036](0036-nixos-modules.md) sends `thread/read` through the coordinator and reads the daemon's empty thread, and after the revocation it reads -32001 for the same request.
+**Daemon.** `angelia-daemon` answers each routed request under the routing of the request, so the answer returns to the client that asked. It handles the repository methods of [ADR 0055](0055-repository-registration-and-version-control-detection.md), the workspace methods of [ADR 0057](0057-task-workspaces.md), `workspace/diff` of [ADR 0063](0063-workspace-diffs.md), the environment methods of [ADR 0061](0061-envrc-approval-and-loading.md), the session methods of [ADR 0070](0070-claude-code-sessions.md) and `landing/start` of [ADR 0072](0072-bound-signing-requests.md), and it answers every other request with method not found. A request whose payload method differs from its kind is an invalid request. Notifications and responses get no answer, and a response is handed to the daemon's request it answers, which is a `signing/request` of ADR 0072 or a request of a session. The NixOS VM test of [ADR 0036](0036-nixos-modules.md) sends `thread/read` through the coordinator and reads the daemon's empty thread, and after the revocation it reads -32001 for the same request.
 
 **Across replicas.** Delivery across replicas is out of scope. A client on one replica gets -32001 for a daemon connected to another, and a deployment runs one replica until M5, as ADR 0047 says. A router across replicas implements the same two methods and publishes what the local registries do not hold over Postgres `LISTEN/NOTIFY` or NATS. The requests a daemon connection carried stay with the replica that holds its socket, since that replica sees the connection end.
 

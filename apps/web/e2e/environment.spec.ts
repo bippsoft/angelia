@@ -1,7 +1,8 @@
-// The environment beside each session under ADR 0073, against a real
-// coordinator and the fake daemon of ADR 0068. The daemon answers
-// `environment/resolve` from a handler each test sets, and sends
-// `environment/status` to every client of the tenant.
+// The environment beside each session under ADR 0073 and ADR 0078, against
+// a real coordinator and the fake daemon of ADR 0068. The daemon answers
+// `environment/resolve` and `environment/list` from a handler each test
+// sets, and sends `environment/status` and `environment/changed` to every
+// client of the tenant.
 import type { Page } from "@playwright/test";
 import type { Task } from "@angelia/protocol";
 
@@ -313,4 +314,82 @@ test("devenv shows as a source the daemon refuses until M2", async ({
   await expect(view(page).getByRole("button", { name: "Rebuild" })).toHaveCount(
     0,
   );
+});
+
+test("the daemon's records show after a reload without a build", async ({
+  page,
+  daemon,
+  tasks,
+}) => {
+  const waiting = await preparedTask(tasks, daemon);
+  const built = await preparedTask(tasks, daemon, "re-docs");
+  const approval = {
+    task: waiting.id,
+    repository: "re-angelia",
+    path: `${WORKSPACE}/${waiting.id}/.envrc`,
+    sha256: "d".repeat(64),
+    content: "export RUST_LOG=debug\n",
+  };
+  const ready = {
+    task: built.id,
+    phase: "ready",
+    source: "flake",
+    shell: SHELL,
+    environment: {
+      task: built.id,
+      source: "flake",
+      set: ["PATH"],
+      unset: [],
+      flake: {
+        shell: SHELL,
+        lock_drift: false,
+        cache_hit: false,
+        build_ms: 12_000,
+      },
+    },
+  };
+  let records: unknown[] = [
+    { task: waiting.id, phase: "approval", source: "envrc", approval },
+    ready,
+  ];
+  daemon.handle("environment/list", () => ({ environments: records }));
+
+  await logIn(page);
+  await expect(row(page, waiting.id)).toContainText(
+    "Environment envrc · needs approval",
+  );
+  await expect(row(page, waiting.id)).toHaveAttribute("data-attention", "");
+  await expect(row(page, built.id)).toContainText("Environment flake · ready");
+
+  // An outcome that another client asked for reaches this page.
+  const failed = {
+    task: built.id,
+    phase: "failed",
+    source: "flake",
+    shell: SHELL,
+    log: ["error: builder failed with exit code 1"],
+    error: "exit code 1",
+  };
+  records = [records[0], failed];
+  daemon.notify("environment/changed", failed);
+  await expect(row(page, built.id)).toContainText("Environment flake · failed");
+
+  await page.reload();
+  await expect(row(page, built.id)).toContainText("Environment flake · failed");
+  await row(page, waiting.id).click();
+  await expect(segment(page)).toHaveAccessibleName(
+    "Environment, envrc · needs approval",
+  );
+  await segment(page).click();
+  await expect(view(page)).toContainText("The .envrc needs your approval");
+  await expect(view(page).getByLabel(approval.path)).toHaveText(
+    "export RUST_LOG=debug",
+  );
+  await expect(
+    view(page).getByRole("button", { name: "Approve this .envrc" }),
+  ).toBeVisible();
+  // The page learned both from the daemon and resolved nothing itself.
+  expect(
+    daemon.received.filter((call) => call.method === "environment/resolve"),
+  ).toEqual([]);
 });

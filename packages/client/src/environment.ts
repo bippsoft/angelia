@@ -1,15 +1,19 @@
-// The environment of each task as a client learns it, under ADR 0073. The
-// daemon keeps no record a client can read, so a client knows what the
-// answers to its own `environment/resolve` requests said and what the
-// `environment/status` notifications of every build in the tenant said.
-// `recordStatus` and `recordOutcome` fold each of them into one
-// `EnvironmentRecord` per task, and the later event wins.
+// The environment of each task as a client learns it, under ADR 0073 and
+// ADR 0078. A client knows what the answers to its own
+// `environment/resolve` requests said, what the `environment/status`
+// notifications of every build in the tenant said, and what the daemon's
+// own records say through `environment/list` and `environment/changed`.
+// `recordStatus`, `recordOutcome` and `recordFromDaemon` fold each of them
+// into one `EnvironmentRecord` per task, and the later event wins.
 import type {
+  DaemonId,
   Environment,
+  EnvironmentPhase,
   EnvironmentSource,
   EnvironmentStatus,
   EnvrcApprovalRequest,
   Task,
+  TaskEnvironment,
   TaskId,
 } from "@angelia/protocol";
 
@@ -48,7 +52,7 @@ export type EnvironmentOutcome =
  * How far the environment of a task has come. `approval` is an `.envrc`
  * that waits on the user, and `failed` covers every refusal.
  */
-export type EnvironmentPhase = "building" | "ready" | "approval" | "failed";
+export type { EnvironmentPhase };
 
 export const PHASE_LABELS: Readonly<Record<EnvironmentPhase, string>> = {
   building: "building",
@@ -141,6 +145,39 @@ export function recordOutcome(
       };
     }
   }
+}
+
+/**
+ * The record the daemon keeps of a task, from `environment/list` or
+ * `environment/changed`, as the record of this client.
+ */
+export function recordFromDaemon(entry: TaskEnvironment): EnvironmentRecord {
+  return {
+    task: entry.task,
+    phase: entry.phase,
+    source: entry.source ?? undefined,
+    shell: entry.shell ?? undefined,
+    log: entry.log ?? [],
+    error: entry.error ?? undefined,
+    approval: entry.approval ?? undefined,
+    environment: entry.environment ?? undefined,
+  };
+}
+
+/**
+ * The records `daemon` keeps of its tasks. A daemon that is not connected,
+ * or one that predates `environment/list`, throws.
+ */
+export async function listEnvironments(
+  client: Pick<ProtocolClient, "request">,
+  daemon: DaemonId,
+): Promise<EnvironmentRecord[]> {
+  const { environments } = await client.request(
+    "environment/list",
+    {},
+    { daemon },
+  );
+  return environments.map(recordFromDaemon);
 }
 
 /** The short form beside a session, such as `flake · ready`. */

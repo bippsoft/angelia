@@ -665,6 +665,51 @@
       ],
       "type": "object"
     },
+    "EnvironmentListParams": {
+      "description": "The params of `environment/list`.",
+      "type": "object"
+    },
+    "EnvironmentListResult": {
+      "description": "The result of `environment/list`.",
+      "properties": {
+        "environments": {
+          "description": "The last resolution of each task that has a workspace on the daemon\nand was resolved, ordered by task id.",
+          "items": {
+            "$ref": "#/$defs/TaskEnvironment"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "environments"
+      ],
+      "type": "object"
+    },
+    "EnvironmentPhase": {
+      "description": "How far the last resolution of a task came.",
+      "oneOf": [
+        {
+          "const": "building",
+          "description": "A devShell builds, and the build has not ended yet.",
+          "type": "string"
+        },
+        {
+          "const": "ready",
+          "description": "The environment resolved, and the agent can start in it.",
+          "type": "string"
+        },
+        {
+          "const": "approval",
+          "description": "The `.envrc` waits for the user's approval of its content.",
+          "type": "string"
+        },
+        {
+          "const": "failed",
+          "description": "The daemon refused the environment.",
+          "type": "string"
+        }
+      ]
+    },
     "EnvironmentResolveParams": {
       "description": "The params of `environment/resolve`.",
       "properties": {
@@ -2075,6 +2120,77 @@
         "daemon",
         "repository",
         "agent"
+      ],
+      "type": "object"
+    },
+    "TaskEnvironment": {
+      "description": "The last resolution of the environment of a task, as the daemon keeps\nit.",
+      "properties": {
+        "approval": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/EnvrcApprovalRequest"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The `.envrc` that waits for approval, in the `approval` phase."
+        },
+        "environment": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Environment"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "What `environment/resolve` answered, in the `ready` phase."
+        },
+        "error": {
+          "description": "Why the daemon refused the environment, in the `failed` phase.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "log": {
+          "description": "The last lines of the build, oldest first, at most 40 of them.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "phase": {
+          "$ref": "#/$defs/EnvironmentPhase"
+        },
+        "shell": {
+          "description": "The flake output, or `devenv.nix` for the source `devenv`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "source": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/EnvironmentSource"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Where the environment came from. It is absent after a refusal that\nnames no source, such as an `.envrc` that is not UTF-8."
+        },
+        "task": {
+          "$ref": "#/$defs/TaskId",
+          "description": "The task whose workspace the environment was resolved in."
+        }
+      },
+      "required": [
+        "task",
+        "phase"
       ],
       "type": "object"
     },

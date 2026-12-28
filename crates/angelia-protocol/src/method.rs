@@ -36,6 +36,8 @@
 //! | `environment/resolve` | request | client to daemon | [`EnvironmentResolveParams`] | [`Environment`] |
 //! | `envrc/approve` | request | client to daemon | [`EnvrcApproveParams`] | `null` |
 //! | `environment/status` | notification | daemon to client | [`EnvironmentStatus`] | |
+//! | `environment/list` | request | client to daemon | [`EnvironmentListParams`] | [`EnvironmentListResult`] |
+//! | `environment/changed` | notification | daemon to client | [`TaskEnvironment`] | |
 //! | `agent/status` | notification | daemon to client | [`AgentStatus`] | |
 //! | `task/report` | notification | daemon to coordinator | [`TaskReport`] | |
 //! | `task/archived` | notification | coordinator to daemon | [`TaskArchived`] | |
@@ -54,7 +56,8 @@ use crate::agent::{AgentStatus, TaskArchived, TaskReport};
 use crate::approval::{ApprovalParams, ApprovalResponse};
 use crate::ask::{AskParams, AskResponse};
 use crate::environment::{
-    Environment, EnvironmentResolveParams, EnvironmentStatus, EnvrcApproveParams,
+    Environment, EnvironmentListParams, EnvironmentListResult, EnvironmentResolveParams,
+    EnvironmentStatus, EnvrcApproveParams, TaskEnvironment,
 };
 use crate::repository::{
     Repository, RepositoryListParams, RepositoryListResult, RepositoryRegisterParams,
@@ -125,6 +128,8 @@ pub fn direction(name: &str) -> Option<Direction> {
         EnvironmentResolve::NAME => EnvironmentResolve::DIRECTION,
         EnvrcApprove::NAME => EnvrcApprove::DIRECTION,
         EnvironmentStatusNotice::NAME => EnvironmentStatusNotice::DIRECTION,
+        EnvironmentList::NAME => EnvironmentList::DIRECTION,
+        EnvironmentChanged::NAME => EnvironmentChanged::DIRECTION,
         AgentStatusNotice::NAME => AgentStatusNotice::DIRECTION,
         TaskReportNotice::NAME => TaskReportNotice::DIRECTION,
         TaskArchivedNotice::NAME => TaskArchivedNotice::DIRECTION,
@@ -339,6 +344,18 @@ method! {
 }
 
 method! {
+    /// Returns the last resolution of the environment of each task the
+    /// daemon holds a workspace for.
+    EnvironmentList = "environment/list", request EnvironmentListParams => EnvironmentListResult, ClientToDaemon
+}
+
+method! {
+    /// Reports the outcome of a resolution of a task's environment, to
+    /// every client of the tenant.
+    EnvironmentChanged = "environment/changed", notification TaskEnvironment, DaemonToClient
+}
+
+method! {
     /// Reports that the agent process of a task started or exited, to every
     /// client of the tenant.
     AgentStatusNotice = "agent/status", notification AgentStatus, DaemonToClient
@@ -541,6 +558,8 @@ mod tests {
             EnvironmentResolve::NAME,
             EnvrcApprove::NAME,
             EnvironmentStatusNotice::NAME,
+            EnvironmentList::NAME,
+            EnvironmentChanged::NAME,
             AgentStatusNotice::NAME,
             TaskReportNotice::NAME,
             TaskArchivedNotice::NAME,
@@ -577,6 +596,8 @@ mod tests {
                 "environment/resolve",
                 "envrc/approve",
                 "environment/status",
+                "environment/list",
+                "environment/changed",
                 "agent/status",
                 "task/report",
                 "task/archived",
@@ -641,6 +662,8 @@ mod tests {
             request::<EnvironmentResolve>(),
             request::<EnvrcApprove>(),
             notification::<EnvironmentStatusNotice>(),
+            request::<EnvironmentList>(),
+            notification::<EnvironmentChanged>(),
             notification::<AgentStatusNotice>(),
             notification::<TaskReportNotice>(),
             notification::<TaskArchivedNotice>(),
@@ -826,6 +849,22 @@ mod tests {
         assert_eq!(
             notification_round_trip::<EnvironmentStatusNotice>(&status),
             status
+        );
+        let list = EnvironmentListParams {};
+        assert_eq!(request_round_trip::<EnvironmentList>(&list), list);
+        let changed = TaskEnvironment {
+            task: "ta-1".into(),
+            phase: crate::environment::EnvironmentPhase::Failed,
+            source: Some(crate::environment::EnvironmentSource::Flake),
+            shell: Some("devShells.x86_64-linux.default".into()),
+            log: vec!["error: build failed".into()],
+            error: Some("the build failed".into()),
+            approval: None,
+            environment: None,
+        };
+        assert_eq!(
+            notification_round_trip::<EnvironmentChanged>(&changed),
+            changed
         );
         let agent = AgentStatus {
             task: "ta-1".into(),
@@ -1029,6 +1068,9 @@ mod tests {
         generator.subschema_for::<EnvrcApproveParams>();
         generator.subschema_for::<crate::environment::EnvrcApprovalRequest>();
         generator.subschema_for::<EnvironmentStatus>();
+        generator.subschema_for::<EnvironmentListParams>();
+        generator.subschema_for::<EnvironmentListResult>();
+        generator.subschema_for::<TaskEnvironment>();
         generator.subschema_for::<AgentStatus>();
         generator.subschema_for::<TaskReport>();
         generator.subschema_for::<TaskArchived>();
@@ -1065,6 +1107,9 @@ mod tests {
             "DaemonId = string",
             "Diff = {changes, output?}",
             "Environment = {flake?, set, source, task, unset}",
+            "EnvironmentListParams = object",
+            "EnvironmentListResult = {environments}",
+            "EnvironmentPhase = building | ready | approval | failed",
             "EnvironmentResolveParams = {rebuild?, task}",
             "EnvironmentSource = envrc | flake | fallback | devenv",
             "EnvironmentState = building | ready | failed",
@@ -1106,6 +1151,7 @@ mod tests {
             "TaskArchived = {task}",
             "TaskChanged = {task}",
             "TaskCreateParams = {agent, daemon, repository}",
+            "TaskEnvironment = {approval?, environment?, error?, log?, phase, shell?, source?, task}",
             "TaskId = string",
             "TaskListParams = {subscribe?}",
             "TaskListResult = {tasks}",

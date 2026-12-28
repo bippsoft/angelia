@@ -13,18 +13,20 @@ use angelia_protocol::approval::{
 };
 use angelia_protocol::ask::{Answer, AskParams, AskResponse, Choice, Question};
 use angelia_protocol::environment::{
-    Environment, EnvironmentResolveParams, EnvironmentSource, EnvironmentState, EnvironmentStatus,
-    EnvrcApprovalRequest, EnvrcApproveParams, FlakeShell,
+    Environment, EnvironmentListParams, EnvironmentListResult, EnvironmentPhase,
+    EnvironmentResolveParams, EnvironmentSource, EnvironmentState, EnvironmentStatus,
+    EnvrcApprovalRequest, EnvrcApproveParams, FlakeShell, TaskEnvironment,
 };
 use angelia_protocol::method::{
     AccountSession, AccountSessionParams, AccountSessionRead, AgentStatusNotice, ApprovalRequest,
-    AskRequest, Direction, EnvironmentResolve, EnvironmentStatusNotice, EnvrcApprove, ItemDelta,
-    ItemDeltaParams, ItemNotification, ItemStarted, ItemUpdated, LandingStart, NotificationMethod,
-    RepositoryList, RepositoryRegister, RequestMethod, ReviewRead, ReviewSave, ReviewSubmit,
-    SigningReportNotice, SigningRequest, TaskArchivedNotice, TaskChangedNotice, TaskCreate,
-    TaskList, TaskReportNotice, TaskUpdate, ThreadRead, ThreadReadParams, TurnCompleted,
-    TurnInterrupt, TurnInterruptParams, TurnNotification, TurnStart, TurnStartParams,
-    TurnStartResult, TurnStarted, WorkspaceCreate, WorkspaceDiffRead, WorkspaceRemove,
+    AskRequest, Direction, EnvironmentChanged, EnvironmentList, EnvironmentResolve,
+    EnvironmentStatusNotice, EnvrcApprove, ItemDelta, ItemDeltaParams, ItemNotification,
+    ItemStarted, ItemUpdated, LandingStart, NotificationMethod, RepositoryList, RepositoryRegister,
+    RequestMethod, ReviewRead, ReviewSave, ReviewSubmit, SigningReportNotice, SigningRequest,
+    TaskArchivedNotice, TaskChangedNotice, TaskCreate, TaskList, TaskReportNotice, TaskUpdate,
+    ThreadRead, ThreadReadParams, TurnCompleted, TurnInterrupt, TurnInterruptParams,
+    TurnNotification, TurnStart, TurnStartParams, TurnStartResult, TurnStarted, WorkspaceCreate,
+    WorkspaceDiffRead, WorkspaceRemove,
 };
 use angelia_protocol::repository::{
     Repository, RepositoryId, RepositoryListParams, RepositoryListResult, RepositoryRefusedData,
@@ -185,6 +187,8 @@ fn methods(generator: &mut SchemaGenerator) -> Vec<Method> {
         request::<EnvironmentResolve>(generator),
         request::<EnvrcApprove>(generator),
         notification::<EnvironmentStatusNotice>(generator),
+        request::<EnvironmentList>(generator),
+        notification::<EnvironmentChanged>(generator),
         notification::<AgentStatusNotice>(generator),
         notification::<TaskReportNotice>(generator),
         notification::<TaskArchivedNotice>(generator),
@@ -239,7 +243,8 @@ fn definitions(generator: &mut SchemaGenerator) -> Result<(), String> {
         WorkspaceDiffParams, Whitespace, WorkspaceDiff, WorkspaceFileChange,
         // Task environments on a daemon.
         Environment, EnvironmentSource, EnvironmentResolveParams, EnvrcApprovalRequest,
-        EnvrcApproveParams, EnvironmentState, EnvironmentStatus, FlakeShell,
+        EnvrcApproveParams, EnvironmentState, EnvironmentStatus, FlakeShell, EnvironmentPhase,
+        TaskEnvironment, EnvironmentListParams, EnvironmentListResult,
         // Agent processes on a daemon and the task reports of a daemon.
         AgentState, AgentStop, AgentStatus, TaskReport, TaskArchived,
         // The signing requests of a landing.

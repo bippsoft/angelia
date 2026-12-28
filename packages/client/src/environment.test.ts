@@ -7,6 +7,8 @@ import {
   ENVIRONMENT_TIMEOUT_MS,
   environmentLabel,
   type EnvironmentRecord,
+  listEnvironments,
+  recordFromDaemon,
   recordOutcome,
   recordStatus,
   resolveEnvironment,
@@ -221,5 +223,61 @@ describe("resolveEnvironment", () => {
       });
     });
     await assert.rejects(resolveEnvironment(client, task), RpcError);
+  });
+});
+
+describe("the daemon's records", () => {
+  test("a listing names the daemon and becomes records", async () => {
+    const calls: unknown[][] = [];
+    const client = {
+      request: (...args: unknown[]) => {
+        calls.push(args);
+        return Promise.resolve({
+          environments: [
+            {
+              task: "ta-1",
+              phase: "approval",
+              source: "envrc",
+              approval: request,
+            },
+            {
+              task: "ta-2",
+              phase: "ready",
+              source: "flake",
+              shell: SHELL,
+              environment: { ...flake, task: "ta-2" },
+            },
+          ],
+        });
+      },
+    } as unknown as Parameters<typeof listEnvironments>[0];
+    const [waiting, ready] = await listEnvironments(client, "d-1");
+    assert.deepEqual(calls, [["environment/list", {}, { daemon: "d-1" }]]);
+    assert.deepEqual(waiting, {
+      task: "ta-1",
+      phase: "approval",
+      source: "envrc",
+      shell: undefined,
+      log: [],
+      error: undefined,
+      approval: request,
+      environment: undefined,
+    });
+    assert.equal(ready && environmentLabel(ready), "flake · ready");
+    assert.equal(ready?.environment?.flake?.build_ms, 41_000);
+  });
+
+  test("a failed record keeps its error and its last lines", () => {
+    const failed = recordFromDaemon({
+      task: "ta-1",
+      phase: "failed",
+      source: "flake",
+      shell: SHELL,
+      log: ["error: attribute missing"],
+      error: "nix exited with status 1",
+    });
+    assert.equal(failed.error, "nix exited with status 1");
+    assert.deepEqual(failed.log, ["error: attribute missing"]);
+    assert.equal(failed.approval, undefined);
   });
 });

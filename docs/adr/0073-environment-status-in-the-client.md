@@ -2,6 +2,7 @@
 
 - Status: Accepted
 - Date: 2026-12-28
+- Amended: 2026-12-28, the page also reads the records the daemon keeps under ADR 0078
 
 ## Context
 
@@ -39,7 +40,7 @@ The daemon keeps no record of a task's environment that a client can read. [ADR 
 
 ## Consequences
 
-The page knows only the environments it saw since it loaded. After a reload, or for a task another client resolved earlier, the segment reads `not resolved here` until a build reports or the user resolves. An `.envrc` that waits for approval reaches only the client that asked, since the refusal is an answer and not a notification. A daemon method that reports the last environment of each task would close both gaps, and a later issue can add it beside the records ADR 0061 leaves out.
+The page knows only the environments it saw since it loaded. After a reload, or for a task another client resolved earlier, the segment reads `not resolved here` until a build reports or the user resolves. An `.envrc` that waits for approval reaches only the client that asked, since the refusal is an answer and not a notification. A daemon method that reports the last environment of each task would close both gaps, and a later issue can add it beside the records ADR 0061 leaves out. [ADR 0078](0078-environment-records-on-the-daemon.md) closes them with `environment/list` and `environment/changed`, which the page reads after each listing of the tasks and on each change, so the page's records now start from the daemon's.
 
 Resolving to look is not free. An approved `.envrc` runs again through direnv, and a flake without a tracked `flake.lock` builds again, while a cached shell runs no `nix`. The view therefore resolves only when the user asks.
 

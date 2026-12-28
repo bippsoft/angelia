@@ -35,6 +35,7 @@ use crate::repository::Tools;
 pub mod envrc;
 pub mod fallback;
 pub mod flake;
+pub mod record;
 
 /// The variables direnv keeps its own state in. The daemon's environment
 /// may hold them from a shell it was started in, and direnv would then

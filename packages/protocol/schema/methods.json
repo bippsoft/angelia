@@ -235,6 +235,25 @@
       }
     },
     {
+      "direction": "client_to_daemon",
+      "frame": "request",
+      "method": "environment/list",
+      "params": {
+        "$ref": "protocol.schema.json#/$defs/EnvironmentListParams"
+      },
+      "result": {
+        "$ref": "protocol.schema.json#/$defs/EnvironmentListResult"
+      }
+    },
+    {
+      "direction": "daemon_to_client",
+      "frame": "notification",
+      "method": "environment/changed",
+      "params": {
+        "$ref": "protocol.schema.json#/$defs/TaskEnvironment"
+      }
+    },
+    {
       "direction": "daemon_to_client",
       "frame": "notification",
       "method": "agent/status",

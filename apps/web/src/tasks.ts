@@ -7,6 +7,7 @@ import type { IconName } from "@angelia/ui";
 import { useSyncExternalStore } from "react";
 
 import { client } from "./connection.ts";
+import { listTaskEnvironments } from "./environments.ts";
 
 export interface TaskView {
   tasks: ReadonlyMap<TaskId, Task>;
@@ -64,6 +65,7 @@ function seeOpen(
 }
 
 function receive(incoming: readonly Task[], listing: boolean): void {
+  listTaskEnvironments(incoming, listing);
   const tasks = mergeTasks(view.tasks, incoming);
   // The first listing is the baseline, so only later changes count as unread.
   let seen = view.seen;

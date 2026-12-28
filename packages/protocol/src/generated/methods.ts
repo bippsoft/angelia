@@ -9,6 +9,8 @@ import type {
   AskParams,
   AskResponse,
   Environment,
+  EnvironmentListParams,
+  EnvironmentListResult,
   EnvironmentResolveParams,
   EnvironmentStatus,
   EnvrcApproveParams,
@@ -32,6 +34,7 @@ import type {
   TaskArchived,
   TaskChanged,
   TaskCreateParams,
+  TaskEnvironment,
   TaskListParams,
   TaskListResult,
   TaskReport,
@@ -132,6 +135,11 @@ export interface RequestMethods {
     params: EnvrcApproveParams;
     result: null;
   };
+  "environment/list": {
+    direction: "client_to_daemon";
+    params: EnvironmentListParams;
+    result: EnvironmentListResult;
+  };
   "landing/start": {
     direction: "client_to_daemon";
     params: LandingStartParams;
@@ -189,6 +197,10 @@ export interface NotificationMethods {
     direction: "daemon_to_client";
     params: EnvironmentStatus;
   };
+  "environment/changed": {
+    direction: "daemon_to_client";
+    params: TaskEnvironment;
+  };
   "agent/status": {
     direction: "daemon_to_client";
     params: AgentStatus;
@@ -234,6 +246,7 @@ export const requestMethods = [
   "workspace/diff",
   "environment/resolve",
   "envrc/approve",
+  "environment/list",
   "landing/start",
   "signing/request",
   "review/read",
@@ -250,6 +263,7 @@ export const notificationMethods = [
   "item/delta",
   "task/changed",
   "environment/status",
+  "environment/changed",
   "agent/status",
   "task/report",
   "task/archived",
@@ -268,6 +282,7 @@ export const clientToDaemonMethods = [
   "workspace/diff",
   "environment/resolve",
   "envrc/approve",
+  "environment/list",
   "landing/start",
   "review/read",
   "review/save",
@@ -284,6 +299,7 @@ export const daemonToClientMethods = [
   "approval/request",
   "ask/request",
   "environment/status",
+  "environment/changed",
   "agent/status",
   "signing/request",
 ] as const satisfies readonly Method[];

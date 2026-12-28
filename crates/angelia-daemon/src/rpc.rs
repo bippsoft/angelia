@@ -33,22 +33,25 @@
 //! `environment/status` under the routing of the request without `client`
 //! and `request`, so the coordinator passes it to every client of the
 //! tenant. Those notifications go out through [`Host::notices`], and a
-//! connection that is down misses them.
+//! connection that is down misses them. Each outcome of a resolution
+//! replaces the task's record in [`Records`] under ADR 0078 and goes to the
+//! same clients as `environment/changed`, and `environment/list` returns
+//! every record.
 
 use std::path::Path;
 use std::sync::Arc;
 
 use angelia_protocol::agent::TaskArchived;
-use angelia_protocol::environment::FlakeShell;
 use angelia_protocol::environment::{
-    EnvironmentResolveParams, EnvironmentStatus, EnvrcApproveParams,
+    Environment, EnvironmentListParams, EnvironmentListResult, EnvironmentResolveParams,
+    EnvironmentStatus, EnvrcApproveParams,
 };
 use angelia_protocol::method::{
-    EnvironmentResolve, EnvironmentStatusNotice, EnvrcApprove, LandingStart, NotificationMethod,
-    RepositoryList, RepositoryRegister, RequestMethod, ReviewRead, ReviewSave, ReviewSubmit,
-    SigningRequest, TaskArchivedNotice, ThreadRead, ThreadReadParams, TurnInterrupt,
-    TurnInterruptParams, TurnStart, TurnStartParams, TurnStartResult, WorkspaceCreate,
-    WorkspaceDiffRead, WorkspaceRemove,
+    EnvironmentChanged, EnvironmentList, EnvironmentResolve, EnvironmentStatusNotice, EnvrcApprove,
+    LandingStart, NotificationMethod, RepositoryList, RepositoryRegister, RequestMethod,
+    ReviewRead, ReviewSave, ReviewSubmit, SigningRequest, TaskArchivedNotice, ThreadRead,
+    ThreadReadParams, TurnInterrupt, TurnInterruptParams, TurnStart, TurnStartParams,
+    TurnStartResult, WorkspaceCreate, WorkspaceDiffRead, WorkspaceRemove,
 };
 use angelia_protocol::repository::{
     RepositoryListParams, RepositoryListResult, RepositoryRegisterParams, Vcs,
@@ -70,6 +73,7 @@ use crate::enroll::EnrollError;
 use crate::environment::envrc::Approvals;
 use crate::environment::fallback::Fallback;
 use crate::environment::flake::DevShells;
+use crate::environment::record::Records;
 use crate::environment::{self, EnvironmentError, Project, ResolvedEnvironment, Sources};
 use crate::landing;
 use crate::repository::{Registry, Tools};
@@ -90,6 +94,7 @@ pub struct Host {
     pub fallback: Fallback,
     pub signings: Signings,
     pub reviews: Reviews,
+    pub environments: Records,
     /// The text of each notification the daemon sends on its own, which
     /// the open connection passes to the coordinator.
     pub notices: tokio::sync::broadcast::Sender<String>,
@@ -119,19 +124,29 @@ impl Host {
             fallback: Fallback::from_env(state),
             signings: Signings::new(notices.clone(), state.to_owned(), landing),
             reviews: Reviews::load(state)?,
+            environments: Records::load(state)?,
             notices,
         })
     }
 
-    /// Sends `environment/status` for `status` under `routing`.
+    /// Sends `environment/status` for `status` under `routing`, and keeps
+    /// it as the record of a build that has not ended.
     fn environment_status(&self, routing: &Routing, status: &EnvironmentStatus) {
+        self.environments.status(status);
+        self.to_tenant::<EnvironmentStatusNotice>(routing, status);
+    }
+
+    /// Sends the notification `N` under `routing` without `client` and
+    /// `request`, so the coordinator passes it to every client of the
+    /// tenant.
+    fn to_tenant<N: NotificationMethod>(&self, routing: &Routing, params: &N::Params) {
         let routing = Routing {
-            kind: EnvironmentStatusNotice::NAME.to_owned(),
+            kind: N::NAME.to_owned(),
             client: None,
             request: None,
             ..routing.clone()
         };
-        let Ok(notification) = EnvironmentStatusNotice::notification(status) else {
+        let Ok(notification) = N::notification(params) else {
             return;
         };
         let text = Envelope::new(routing, &Message::Notification(notification))
@@ -255,6 +270,12 @@ async fn call(host: &Host, routing: &Routing, request: Request) -> Result<Value,
                 })?;
             if removed {
                 println!("Removed the workspace of task {}.", params.task);
+                if let Err(error) = host.environments.forget(&params.task).await {
+                    eprintln!(
+                        "Kept the environment record of task {}: {error}.",
+                        params.task
+                    );
+                }
             }
             result::<WorkspaceRemove>(&WorkspaceRemoveResult { removed })
         }
@@ -272,10 +293,13 @@ async fn call(host: &Host, routing: &Routing, request: Request) -> Result<Value,
         }
         EnvironmentResolve::NAME => {
             let params: EnvironmentResolveParams = params(request.params)?;
-            let (resolved, flake) = resolve(host, routing, &params.task, params.rebuild).await?;
-            let mut environment = resolved.describe(params.task);
-            environment.flake = flake;
+            let (_, environment) = resolve(host, routing, &params.task, params.rebuild).await?;
             result::<EnvironmentResolve>(&environment)
+        }
+        EnvironmentList::NAME => {
+            let _: EnvironmentListParams = params(request.params)?;
+            let environments = host.environments.list();
+            result::<EnvironmentList>(&EnvironmentListResult { environments })
         }
         ThreadRead::NAME => {
             let _: ThreadReadParams = params(request.params)?;
@@ -390,13 +414,14 @@ async fn turn(
 }
 
 /// Resolves the environment of `task` in its workspace, and keeps it for
-/// the task's next turn.
+/// the task's next turn. The outcome replaces the task's record and goes
+/// to every client of the tenant.
 async fn resolve(
     host: &Host,
     routing: &Routing,
     task: &TaskId,
     rebuild: bool,
-) -> Result<(ResolvedEnvironment, Option<FlakeShell>), ErrorObject> {
+) -> Result<(ResolvedEnvironment, Environment), ErrorObject> {
     let registry = &host.registry;
     let workspace = workspace_of(host, task).await?;
     if host.agents.is_running(task) {
@@ -421,12 +446,24 @@ async fn resolve(
             .map_or(&[], |repository| repository.packages.as_slice()),
     };
     let status = |status: &EnvironmentStatus| host.environment_status(routing, status);
-    let (resolved, flake) = environment::resolve(&sources, &workspace, project, rebuild, &status)
+    let outcome = environment::resolve(&sources, &workspace, project, rebuild, &status)
         .await
-        .map_err(|error| {
-            eprintln!("Refused the environment of task {task}: {error}.");
-            error.to_error_object()
-        })?;
+        .map(|(resolved, flake)| {
+            let mut environment = resolved.describe(task.clone());
+            environment.flake = flake;
+            (resolved, environment)
+        });
+    let record = host
+        .environments
+        .settle(task, outcome.as_ref().map(|(_, environment)| environment))
+        .await;
+    if let Some(record) = record {
+        host.to_tenant::<EnvironmentChanged>(routing, &record);
+    }
+    let (resolved, environment) = outcome.map_err(|error| {
+        eprintln!("Refused the environment of task {task}: {error}.");
+        error.to_error_object()
+    })?;
     println!(
         "Resolved the environment of task {task} from its {:?} with {} variables set and {} removed.",
         resolved.source,
@@ -434,7 +471,7 @@ async fn resolve(
         resolved.unset.len()
     );
     host.sessions.resolved(task, resolved.clone());
-    Ok((resolved, flake))
+    Ok((resolved, environment))
 }
 
 /// The task the thread of a session method is named by, under ADR 0068.
@@ -735,6 +772,9 @@ mod tests {
             answer["payload"]["error"]["code"],
             error_code::INVALID_PARAMS
         );
+        // A refusal before any source records nothing.
+        let answer = parse(answer_in(&temp, request("environment/list", json!({}))));
+        assert_eq!(answer["payload"]["result"], json!({"environments": []}));
     }
 
     #[test]
@@ -771,6 +811,118 @@ mod tests {
             notice["payload"]["params"]["log"],
             json!(["evaluating flake"])
         );
+        // The build stands as the task's record until its outcome.
+        let host = Arc::new(host);
+        let list = routed(
+            "environment/list",
+            json!({"jsonrpc": "2.0", "id": 7, "method": "environment/list"}),
+        );
+        let answer = parse(
+            tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap()
+                .block_on(answer(host, list)),
+        );
+        assert_eq!(
+            answer["payload"]["result"]["environments"],
+            json!([{
+                "task": "ta-1",
+                "phase": "building",
+                "source": "flake",
+                "shell": "devShells.x86_64-linux.default",
+                "log": ["evaluating flake"],
+            }])
+        );
+    }
+
+    #[test]
+    fn a_pending_approval_reaches_the_tenant_and_outlives_a_restart() {
+        let temp = TempDir::new();
+        let git = temp.repository("lib", "git", &["init", "-q"]);
+        std::fs::write(git.join(".envrc"), "export GREETING=hello\n").unwrap();
+        for args in [
+            &["add", ".envrc"][..],
+            &[
+                "-c",
+                "user.name=Test",
+                "-c",
+                "user.email=test@example.com",
+                "commit",
+                "-q",
+                "-m",
+                "envrc",
+            ],
+        ] {
+            let output = std::process::Command::new("git")
+                .args(args)
+                .current_dir(&git)
+                .env("HOME", &temp.0)
+                .output()
+                .unwrap();
+            assert!(output.status.success(), "{output:?}");
+        }
+        let state = temp.0.join("state");
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let call = |host: &Arc<Host>, method: &str, params: Value| {
+            let text = routed(
+                method,
+                json!({"jsonrpc": "2.0", "id": 7, "method": method, "params": params}),
+            );
+            parse(runtime.block_on(answer(host.clone(), text)))
+        };
+
+        let host =
+            Arc::new(Host::load(&state, Tools::default(), landing::Config::default()).unwrap());
+        let mut notices = host.notices.subscribe();
+        let path = git.to_str().unwrap();
+        let repository = call(&host, "repository/register", json!({"path": path}));
+        let repository = repository["payload"]["result"]["id"].clone();
+        let created = call(
+            &host,
+            "workspace/create",
+            json!({"task": "ta-1", "repository": repository}),
+        );
+        assert!(
+            created["payload"]["result"]["path"].is_string(),
+            "{created}"
+        );
+        let refused = call(&host, "environment/resolve", json!({"task": "ta-1"}));
+        let error = &refused["payload"]["error"];
+        assert_eq!(error["code"], error_code::ENVRC_UNAPPROVED, "{refused}");
+
+        let changed: Value = serde_json::from_str(&notices.try_recv().unwrap()).unwrap();
+        assert_eq!(
+            changed["routing"],
+            json!({"tenant": "default", "daemon": "d-1", "kind": "environment/changed"})
+        );
+        let record = &changed["payload"]["params"];
+        assert_eq!(record["phase"], "approval", "{changed}");
+        assert_eq!(record["approval"]["sha256"], error["data"]["sha256"]);
+        let listed = call(&host, "environment/list", json!({}));
+        assert_eq!(
+            listed["payload"]["result"]["environments"],
+            json!([record.clone()])
+        );
+
+        let restarted =
+            Arc::new(Host::load(&state, Tools::default(), landing::Config::default()).unwrap());
+        let listed = call(&restarted, "environment/list", json!({}));
+        assert_eq!(
+            listed["payload"]["result"]["environments"],
+            json!([record.clone()])
+        );
+        let removed = call(
+            &restarted,
+            "workspace/remove",
+            json!({"task": "ta-1", "force": true}),
+        );
+        assert_eq!(removed["payload"]["result"], json!({"removed": true}));
+        let listed = call(&restarted, "environment/list", json!({}));
+        assert_eq!(listed["payload"]["result"], json!({"environments": []}));
     }
 
     #[test]

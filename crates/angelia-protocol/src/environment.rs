@@ -31,6 +31,12 @@
 //! [`error_code::ENVIRONMENT_REFUSED`](crate::error_code), whose `data` is an
 //! [`EnvironmentStatus`] with the source `devenv`, until M2. These methods
 //! concern no thread, so their envelopes leave `routing.thread` out.
+//!
+//! The daemon keeps the last resolution of each task as a
+//! [`TaskEnvironment`] under ADR 0078. `environment/list` returns every
+//! one it holds, and `environment/changed` carries each new one to every
+//! client of the tenant, so an `.envrc` that waits for approval reaches
+//! every client and not only the one whose request it answered.
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -121,6 +127,60 @@ pub struct Environment {
     /// The devShell, when the source is `flake` or `fallback`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub flake: Option<FlakeShell>,
+}
+
+/// How far the last resolution of a task came.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum EnvironmentPhase {
+    /// A devShell builds, and the build has not ended yet.
+    Building,
+    /// The environment resolved, and the agent can start in it.
+    Ready,
+    /// The `.envrc` waits for the user's approval of its content.
+    Approval,
+    /// The daemon refused the environment.
+    Failed,
+}
+
+/// The last resolution of the environment of a task, as the daemon keeps
+/// it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct TaskEnvironment {
+    /// The task whose workspace the environment was resolved in.
+    pub task: TaskId,
+    pub phase: EnvironmentPhase,
+    /// Where the environment came from. It is absent after a refusal that
+    /// names no source, such as an `.envrc` that is not UTF-8.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<EnvironmentSource>,
+    /// The flake output, or `devenv.nix` for the source `devenv`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shell: Option<String>,
+    /// The last lines of the build, oldest first, at most 40 of them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub log: Vec<String>,
+    /// Why the daemon refused the environment, in the `failed` phase.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+    /// The `.envrc` that waits for approval, in the `approval` phase.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub approval: Option<EnvrcApprovalRequest>,
+    /// What `environment/resolve` answered, in the `ready` phase.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub environment: Option<Environment>,
+}
+
+/// The params of `environment/list`.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct EnvironmentListParams {}
+
+/// The result of `environment/list`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct EnvironmentListResult {
+    /// The last resolution of each task that has a workspace on the daemon
+    /// and was resolved, ordered by task id.
+    pub environments: Vec<TaskEnvironment>,
 }
 
 /// The params of `environment/resolve`.
@@ -217,6 +277,44 @@ mod tests {
             environment
         );
         assert!(serde_json::from_value::<EnvironmentState>(json!("queued")).is_err());
+    }
+
+    #[test]
+    fn a_task_environment_waiting_for_approval_carries_the_request() {
+        let record = TaskEnvironment {
+            task: "ta-1".into(),
+            phase: EnvironmentPhase::Approval,
+            source: Some(EnvironmentSource::Envrc),
+            shell: None,
+            log: Vec::new(),
+            error: None,
+            approval: Some(EnvrcApprovalRequest {
+                task: "ta-1".into(),
+                repository: "re-1".into(),
+                path: "/state/workspaces/ta-1/.envrc".into(),
+                sha256: "a".repeat(64),
+                content: "use flake\n".into(),
+            }),
+            environment: None,
+        };
+        let wire = json!({
+            "task": "ta-1",
+            "phase": "approval",
+            "source": "envrc",
+            "approval": {
+                "task": "ta-1",
+                "repository": "re-1",
+                "path": "/state/workspaces/ta-1/.envrc",
+                "sha256": "a".repeat(64),
+                "content": "use flake\n",
+            },
+        });
+        assert_eq!(serde_json::to_value(&record).unwrap(), wire);
+        assert_eq!(
+            serde_json::from_value::<TaskEnvironment>(wire).unwrap(),
+            record
+        );
+        assert!(serde_json::from_value::<EnvironmentPhase>(json!("queued")).is_err());
     }
 
     #[test]

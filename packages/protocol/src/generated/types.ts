@@ -328,6 +328,29 @@ export interface Environment {
   unset: string[];
 }
 
+/** The params of `environment/list`. */
+export type EnvironmentListParams = Record<string, unknown>;
+
+/** The result of `environment/list`. */
+export interface EnvironmentListResult {
+  /**
+   * The last resolution of each task that has a workspace on the daemon
+   * and was resolved, ordered by task id.
+   */
+  environments: TaskEnvironment[];
+}
+
+/** How far the last resolution of a task came. */
+export type EnvironmentPhase =
+  /** A devShell builds, and the build has not ended yet. */
+  | "building"
+  /** The environment resolved, and the agent can start in it. */
+  | "ready"
+  /** The `.envrc` waits for the user's approval of its content. */
+  | "approval"
+  /** The daemon refused the environment. */
+  | "failed";
+
 /** The params of `environment/resolve`. */
 export interface EnvironmentResolveParams {
   /** Build the devShell again even when the cache holds it. */
@@ -1036,6 +1059,31 @@ export interface TaskCreateParams {
   daemon: DaemonId;
   /** The repository on that daemon. It must not be empty. */
   repository: string;
+}
+
+/**
+ * The last resolution of the environment of a task, as the daemon keeps
+ * it.
+ */
+export interface TaskEnvironment {
+  /** The `.envrc` that waits for approval, in the `approval` phase. */
+  approval?: EnvrcApprovalRequest | null;
+  /** What `environment/resolve` answered, in the `ready` phase. */
+  environment?: Environment | null;
+  /** Why the daemon refused the environment, in the `failed` phase. */
+  error?: string | null;
+  /** The last lines of the build, oldest first, at most 40 of them. */
+  log?: string[];
+  phase: EnvironmentPhase;
+  /** The flake output, or `devenv.nix` for the source `devenv`. */
+  shell?: string | null;
+  /**
+   * Where the environment came from. It is absent after a refusal that
+   * names no source, such as an `.envrc` that is not UTF-8.
+   */
+  source?: EnvironmentSource | null;
+  /** The task whose workspace the environment was resolved in. */
+  task: TaskId;
 }
 
 /** A task, which the coordinator names when it creates it. */

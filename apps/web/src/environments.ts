@@ -1,19 +1,24 @@
-// The environment of each task as this page learned it, under ADR 0073.
-// `environment/status` reaches every client of the tenant, so a build that
-// another client started shows here too. The answers to `environment/resolve`
+// The environment of each task as this page learned it, under ADR 0073 and
+// ADR 0078. `environment/status` and `environment/changed` reach every
+// client of the tenant, so a build or an `.envrc` approval that another
+// client asked for shows here too. The answers to `environment/resolve`
 // reach only the page that asked, which is the preparation of ADR 0068 or
-// the environment view. The records live in the page's memory, so a reload
-// knows no environment until a build reports or the user resolves it.
+// the environment view. After each listing of the tasks, which follows
+// every connect and so every reload, the page reads the records of each
+// daemon with `environment/list`. A record in a listing never replaces an
+// event the page received after it asked.
 import {
   describeError,
   type EnvironmentOutcome,
   type EnvironmentRecord,
+  listEnvironments,
   needsUser,
+  recordFromDaemon,
   recordOutcome,
   recordStatus,
   resolveEnvironment,
 } from "@angelia/client";
-import type { Task, TaskId } from "@angelia/protocol";
+import type { DaemonId, Task, TaskId } from "@angelia/protocol";
 import { useSyncExternalStore } from "react";
 
 import { client } from "./connection.ts";
@@ -37,8 +42,14 @@ const NONE: EnvironmentView = {
 
 let views: ReadonlyMap<TaskId, EnvironmentView> = new Map();
 const listeners = new Set<() => void>();
+/** How many records changed since the page loaded, and when each task's last did. */
+let changes = 0;
+const changedAt = new Map<TaskId, number>();
+/** The daemons listed since the last listing of the tasks. */
+const listed = new Set<DaemonId>();
 
 function update(id: TaskId, change: Partial<EnvironmentView>): void {
+  if (change.record !== undefined) changedAt.set(id, ++changes);
   views = new Map(views).set(id, { ...(views.get(id) ?? NONE), ...change });
   listeners.forEach((listener) => listener());
 }
@@ -134,8 +145,41 @@ client.on("environment/status", (status) =>
   }),
 );
 
+client.on("environment/changed", (entry) =>
+  update(entry.task, { record: recordFromDaemon(entry) }),
+);
+
+/**
+ * Reads the records of each daemon of `tasks` that is not listed yet.
+ * `relist` lists every daemon again, which a listing of the tasks does
+ * after each connect. A daemon that does not answer is tried again with
+ * the next task of it the page learns.
+ */
+export function listTaskEnvironments(
+  tasks: readonly Task[],
+  relist: boolean,
+): void {
+  if (relist) listed.clear();
+  for (const daemon of new Set(tasks.map((task) => task.daemon))) {
+    if (listed.has(daemon)) continue;
+    listed.add(daemon);
+    const asked = changes;
+    listEnvironments(client, daemon).then(
+      (records) => {
+        for (const record of records)
+          if ((changedAt.get(record.task) ?? 0) <= asked)
+            update(record.task, { record });
+      },
+      () => listed.delete(daemon),
+    );
+  }
+}
+
 /** Forgets every environment, for the next user to log in. */
 export function resetEnvironments(): void {
   views = new Map();
+  changes = 0;
+  changedAt.clear();
+  listed.clear();
   listeners.forEach((listener) => listener());
 }

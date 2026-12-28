@@ -19,7 +19,10 @@
 # creates and removes task workspaces under ADR 0057. Under ADR 0061 an
 # `.envrc` in a workspace is refused until the client approves its hash, the
 # environment it loads names the variables the user's own direnv sets, and
-# an edited `.envrc` needs a new approval. A
+# an edited `.envrc` needs a new approval. Under ADR 0078 `environment/list`
+# returns the last resolution of each task, a devShell's outcome reaches the
+# clients as `environment/changed`, and a pending `.envrc` request outlives
+# a restart of the daemon until its workspace is removed. A
 # second use of the join token is refused, a restart of the daemon rotates
 # its token, and
 # once the owner revokes the daemon the coordinator closes its connection,
@@ -576,43 +579,6 @@ pkgs.testers.runNixOSTest {
           answer = daemon_call(27, "workspace/remove", {"task": app_task})
           assert answer["payload"]["result"] == {"removed": False}, answer
 
-      with subtest("an .envrc runs only once the user approves its content"):
-          as_daemon(f"{repos}/lib", "sh -c 'echo export GREETING=hello > .envrc && git add .envrc'")
-          as_daemon(f"{repos}/lib", "git -c user.name=Test -c user.email=test@example.com commit -q -m envrc")
-          env_task = new_task(30, lib["id"])
-          answer = daemon_call(31, "workspace/create", {"task": env_task, "repository": lib["id"]})
-          env_workspace = answer["payload"]["result"]["path"]
-
-          answer = daemon_call(32, "environment/resolve", {"task": env_task})
-          error = answer["payload"]["error"]
-          assert error["code"] == -32006, answer
-          approval = error["data"]
-          assert approval["repository"] == lib["id"] and approval["path"] == f"{env_workspace}/.envrc", answer
-          assert approval["content"] == "export GREETING=hello\n", answer
-          assert approval["sha256"] == as_daemon(env_workspace, "sha256sum .envrc").split()[0], answer
-
-          answer = daemon_call(33, "envrc/approve", {"task": env_task, "sha256": approval["sha256"]})
-          assert answer["payload"]["result"] is None, answer
-          machine.succeed("test \"$(stat -c '%U %a' ${daemonState}/envrc-approvals.json)\" = 'angelia-daemon 600'")
-          answer = daemon_call(34, "environment/resolve", {"task": env_task})
-          environment = answer["payload"]["result"]
-          assert environment["source"] == "envrc" and "GREETING" in environment["set"], answer
-          # The daemon allowed the file for its user, so that user's own
-          # direnv in the same worktree loads it and sets the same variables.
-          shell = json.loads(as_daemon(env_workspace, "direnv export json"))
-          assert sorted(name for name, value in shell.items() if value is not None) == environment["set"], shell
-          assert shell["GREETING"] == "hello", shell
-
-          # An edit, as an agent could make, needs a new approval and does not run.
-          as_daemon(env_workspace, "sh -c 'echo touch ran >> .envrc'")
-          answer = daemon_call(35, "environment/resolve", {"task": env_task})
-          error = answer["payload"]["error"]
-          assert error["code"] == -32006, answer
-          assert error["data"]["sha256"] != approval["sha256"], answer
-          machine.fail(f"test -e {env_workspace}/ran")
-          answer = daemon_call(36, "workspace/remove", {"task": env_task, "force": True})
-          assert answer["payload"]["result"] == {"removed": True}, answer
-
       def daemon_call_answered(request_id, method, params):
           """Sends one request and returns every message up to its answer, which comes last."""
           message = json.dumps({
@@ -632,6 +598,54 @@ pkgs.testers.runNixOSTest {
           answered = [m for m in messages if m["payload"].get("id") == request_id]
           assert answered, messages
           return messages[:messages.index(answered[0]) + 1]
+
+      with subtest("an .envrc runs only once the user approves its content"):
+          as_daemon(f"{repos}/lib", "sh -c 'echo export GREETING=hello > .envrc && git add .envrc'")
+          as_daemon(f"{repos}/lib", "git -c user.name=Test -c user.email=test@example.com commit -q -m envrc")
+          env_task = new_task(30, lib["id"])
+          answer = daemon_call(31, "workspace/create", {"task": env_task, "repository": lib["id"]})
+          env_workspace = answer["payload"]["result"]["path"]
+
+          answer = daemon_call_answered(32, "environment/resolve", {"task": env_task})[-1]
+          error = answer["payload"]["error"]
+          assert error["code"] == -32006, answer
+          approval = error["data"]
+          assert approval["repository"] == lib["id"] and approval["path"] == f"{env_workspace}/.envrc", answer
+          assert approval["content"] == "export GREETING=hello\n", answer
+          assert approval["sha256"] == as_daemon(env_workspace, "sha256sum .envrc").split()[0], answer
+
+          # Under ADR 0078 the daemon keeps the request as the task's record.
+          def record_of(request_id, task):
+              answer = daemon_call(request_id, "environment/list", {})
+              records = [r for r in answer["payload"]["result"]["environments"] if r["task"] == task]
+              return records[0] if records else None
+          record = record_of(37, env_task)
+          assert record["phase"] == "approval" and record["approval"] == approval, record
+          machine.succeed("test \"$(stat -c '%U %a' ${daemonState}/environment-records.json)\" = 'angelia-daemon 600'")
+
+          answer = daemon_call(33, "envrc/approve", {"task": env_task, "sha256": approval["sha256"]})
+          assert answer["payload"]["result"] is None, answer
+          machine.succeed("test \"$(stat -c '%U %a' ${daemonState}/envrc-approvals.json)\" = 'angelia-daemon 600'")
+          answer = daemon_call_answered(34, "environment/resolve", {"task": env_task})[-1]
+          environment = answer["payload"]["result"]
+          assert environment["source"] == "envrc" and "GREETING" in environment["set"], answer
+          # The daemon allowed the file for its user, so that user's own
+          # direnv in the same worktree loads it and sets the same variables.
+          shell = json.loads(as_daemon(env_workspace, "direnv export json"))
+          assert sorted(name for name, value in shell.items() if value is not None) == environment["set"], shell
+          assert shell["GREETING"] == "hello", shell
+          record = record_of(38, env_task)
+          assert record["phase"] == "ready" and record["environment"] == environment, record
+
+          # An edit, as an agent could make, needs a new approval and does not run.
+          as_daemon(env_workspace, "sh -c 'echo touch ran >> .envrc'")
+          answer = daemon_call_answered(35, "environment/resolve", {"task": env_task})[-1]
+          error = answer["payload"]["error"]
+          assert error["code"] == -32006, answer
+          assert error["data"]["sha256"] != approval["sha256"], answer
+          machine.fail(f"test -e {env_workspace}/ran")
+          # The workspace stays until the restart, which the pending request outlives.
+          pending = error["data"]
 
       with subtest("a client prepares a task environment from a flake devShell"):
           shell_repo = f"{repos}/shell"
@@ -657,6 +671,11 @@ pkgs.testers.runNixOSTest {
           assert statuses and statuses[0]["payload"]["params"]["state"] == "building", messages
           assert statuses[-1]["payload"]["params"]["state"] == "ready", messages
           assert "client" not in statuses[0]["routing"], statuses
+          # The outcome reaches every client of the tenant before the answer.
+          changed = [m for m in messages if m["routing"]["kind"] == "environment/changed"]
+          assert len(changed) == 1 and "client" not in changed[0]["routing"], messages
+          assert changed[0]["payload"]["params"]["phase"] == "ready", changed
+          assert changed[0]["payload"]["params"]["environment"] == built, changed
           entries = machine.succeed("ls ${daemonState}/environments/*.json").split()
           assert len(entries) == 1, entries
           machine.succeed(f"test \"$(stat -c '%U %a' {entries[0]})\" = 'angelia-daemon 600'")
@@ -682,6 +701,8 @@ pkgs.testers.runNixOSTest {
           failed = error["data"]
           assert failed["state"] == "failed" and failed["error"], error
           assert any("missing" in line for line in failed["log"]), error
+          record = record_of(49, shell_task)
+          assert record["phase"] == "failed" and record["log"] == failed["log"], record
 
           answer = daemon_call(48, "workspace/remove", {"task": shell_task, "force": True})
           assert answer["payload"]["result"] == {"removed": True}, answer
@@ -990,6 +1011,13 @@ pkgs.testers.runNixOSTest {
           # The new process read the registry from the state directory.
           answer = daemon_call(9, "repository/list", {})
           assert answer["payload"]["result"] == {"repositories": [app, lib, shell_app, plain, land]}, answer
+          # The pending .envrc request outlived the restart, and removing
+          # the workspace forgets it.
+          record = record_of(68, env_task)
+          assert record["phase"] == "approval" and record["approval"] == pending, record
+          answer = daemon_call(36, "workspace/remove", {"task": env_task, "force": True})
+          assert answer["payload"]["result"] == {"removed": True}, answer
+          assert record_of(69, env_task) is None
 
       with subtest("revoking the daemon closes its connection and stops the unit"):
           status, _ = request("POST", f"/api/v1/daemons/{daemon_id}/revoke", session)

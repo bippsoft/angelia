@@ -2,9 +2,11 @@
 // ADR 0050. The HTTP calls log in and out with a password or a passkey, and
 // `ProtocolClient` speaks JSON-RPC over the WebSocket. `mergeTasks` keeps
 // the newest copy of each task under ADR 0054. The web app and, later, the
-// desktop app share all of it, with the task creation flow of ADR 0068.
+// desktop app share all of it, with the task creation flow of ADR 0068 and
+// the environment records of ADR 0073.
 export * from "./backoff.ts";
 export * from "./client.ts";
+export * from "./environment.ts";
 export * from "./errors.ts";
 export * from "./http.ts";
 export * from "./new-task.ts";

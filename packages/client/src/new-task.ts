@@ -4,7 +4,6 @@
 // ADR 0057.
 import type {
   DaemonId,
-  EnvironmentSource,
   EnvrcApprovalRequest,
   Repository,
   Task,
@@ -12,6 +11,11 @@ import type {
 } from "@angelia/protocol";
 
 import type { ProtocolClient } from "./client.ts";
+import {
+  type EnvironmentOutcome,
+  resolveEnvironment,
+  SOURCE_DESCRIPTIONS,
+} from "./environment.ts";
 import { errorCode, RpcError } from "./errors.ts";
 import type { DaemonInfo } from "./http.ts";
 
@@ -28,9 +32,6 @@ export const AGENTS: readonly string[] = ["claude", "codex"];
 
 /** A checkout lasts up to 10 minutes under ADR 0057. */
 export const WORKSPACE_TIMEOUT_MS = 11 * 60_000;
-
-/** An `.envrc` export has 30 minutes and a devShell build 60 minutes on the daemon. */
-export const ENVIRONMENT_TIMEOUT_MS = 61 * 60_000;
 
 /** One enrolled daemon and what it answered to `repository/list`. */
 export type DaemonOffer =
@@ -91,13 +92,9 @@ export interface Preparation {
   task: Task;
   prompt: string;
   steps: Readonly<Record<Step, StepState>>;
+  /** What the last `environment/resolve` of the environment step answered. */
+  environment: EnvironmentOutcome | undefined;
 }
-
-const SOURCES: Record<EnvironmentSource, string> = {
-  envrc: "Loaded from .envrc",
-  flake: "Built from the flake devShell",
-  fallback: "Built from a generated fallback flake",
-};
 
 /** A sentence for the user from a failed request. */
 export function describeError(error: unknown): string {
@@ -145,6 +142,7 @@ export function newPreparation(task: Task, prompt: string): Preparation {
     task,
     prompt,
     steps: { workspace: pending, environment: pending, agent: pending },
+    environment: undefined,
   };
 }
 
@@ -206,16 +204,22 @@ export async function prepare(
           });
         set(step, { status: "done", detail: workspace.path }, task);
       } else if (step === "environment") {
-        const environment = await client.request(
-          "environment/resolve",
-          { task: preparation.task.id },
-          { daemon, timeoutMs: ENVIRONMENT_TIMEOUT_MS },
-        );
+        const outcome = await resolveEnvironment(client, preparation.task);
+        preparation = { ...preparation, environment: outcome };
+        if (outcome.kind === "approval") {
+          set(step, { status: "approval", request: outcome.request });
+          return preparation;
+        }
+        if (outcome.kind === "refused") {
+          set(step, { status: "failed", message: outcome.message });
+          return preparation;
+        }
+        const { environment } = outcome;
         const cached =
           environment.flake?.cache_hit === true ? ", from the cache" : "";
         set(step, {
           status: "done",
-          detail: `${SOURCES[environment.source]}${cached}`,
+          detail: `${SOURCE_DESCRIPTIONS[environment.source]}${cached}`,
         });
       } else {
         // The thread of a task is named by the task id under ADR 0068.
@@ -229,14 +233,7 @@ export async function prepare(
         set(step, { status: "done", detail: `Started ${task.agent}` }, task);
       }
     } catch (error) {
-      if (
-        step === "environment" &&
-        error instanceof RpcError &&
-        error.code === errorCode.envrcUnapproved &&
-        isApprovalRequest(error.data)
-      )
-        set(step, { status: "approval", request: error.data });
-      else set(step, { status: "failed", message: describeError(error) });
+      set(step, { status: "failed", message: describeError(error) });
       return preparation;
     }
   }
@@ -255,15 +252,5 @@ export async function approveEnvrc(
     "envrc/approve",
     { task: preparation.task.id, sha256: state.request.sha256 },
     { daemon: preparation.task.daemon },
-  );
-}
-
-function isApprovalRequest(data: unknown): data is EnvrcApprovalRequest {
-  if (typeof data !== "object" || data === null) return false;
-  const { sha256, content, path } = data as Record<string, unknown>;
-  return (
-    typeof sha256 === "string" &&
-    typeof content === "string" &&
-    typeof path === "string"
   );
 }

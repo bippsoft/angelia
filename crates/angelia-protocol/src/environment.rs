@@ -26,7 +26,10 @@
 //! the devShell of a flake the daemon generates from the repository's
 //! `packages` under ADR 0066. The flake lives in the daemon's state
 //! directory and never in the workspace. The answer names the source
-//! `fallback` and carries a [`FlakeShell`] as for a flake. These methods
+//! `fallback` and carries a [`FlakeShell`] as for a flake. A workspace whose
+//! first source is `devenv.nix` is refused with
+//! [`error_code::ENVIRONMENT_REFUSED`](crate::error_code), whose `data` is an
+//! [`EnvironmentStatus`] with the source `devenv`, until M2. These methods
 //! concern no thread, so their envelopes leave `routing.thread` out.
 
 use schemars::JsonSchema;
@@ -47,6 +50,9 @@ pub enum EnvironmentSource {
     /// The devShell of a flake the daemon generated from the repository's
     /// `packages`, for a workspace without Nix.
     Fallback,
+    /// The `devenv.nix` at the root of the workspace. Until devenv arrives
+    /// in M2, the daemon refuses it with a status in the `failed` state.
+    Devenv,
 }
 
 /// How far the daemon has come with the devShell of a task.
@@ -83,14 +89,15 @@ pub struct FlakeShell {
 }
 
 /// The params of `environment/status`, and the `data` of the error a failed
-/// build is refused with.
+/// build or a `devenv.nix` is refused with.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct EnvironmentStatus {
     /// The task whose environment builds.
     pub task: TaskId,
     pub source: EnvironmentSource,
     pub state: EnvironmentState,
-    /// The flake output the daemon builds.
+    /// The flake output the daemon builds, or `devenv.nix` for the source
+    /// `devenv`.
     pub shell: String,
     /// The last lines the build printed, oldest first, at most 40 of them.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

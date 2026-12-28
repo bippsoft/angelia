@@ -45,9 +45,17 @@ fn the_sources_come_in_the_order_of_adr_0018() {
     write(&fixture, "devenv.nix", "{ }\n");
     let error = resolve(&fixture).unwrap_err();
     assert!(
-        matches!(&error, EnvironmentError::Refused(message) if message.contains("devenv")),
+        matches!(&error, EnvironmentError::Unsupported(status)
+            if status.source == EnvironmentSource::Devenv
+                && status.task == fixture.workspace.task
+                && status.error.as_deref().is_some_and(|message| message.contains("devenv"))),
         "{error:?}"
     );
+    let object = error.to_error_object();
+    assert_eq!(object.code, error_code::ENVIRONMENT_REFUSED);
+    let data = object.data.expect("the refusal carries the status");
+    assert_eq!(data["source"], "devenv");
+    assert_eq!(data["state"], "failed");
 
     write(&fixture, "flake.nix", "{ outputs = _: { }; }\n");
     let (flake, _) = resolve(&fixture).unwrap();

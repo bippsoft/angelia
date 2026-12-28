@@ -1,8 +1,10 @@
 import { type Step, STEPS, type StepState } from "@angelia/client";
 import type { TaskId } from "@angelia/protocol";
 import { Icon, type IconName } from "@angelia/ui";
+import { Link } from "@tanstack/react-router";
 import { useEffect, useRef } from "react";
 
+import { BUILD_LOG } from "../environments.ts";
 import {
   approveAndContinue,
   type PreparationView,
@@ -132,6 +134,16 @@ export function Preparation({ taskId }: { taskId: TaskId }) {
           </button>
         </div>
       )}
+      {environment.status === "failed" &&
+        view.environment?.kind === "refused" && (
+          <Link
+            to="/tasks/$taskId/environment"
+            params={{ taskId }}
+            hash={BUILD_LOG}
+          >
+            Open the environment and its build log
+          </Link>
+        )}
       {stopped !== undefined && view.steps[stopped].status === "failed" && (
         <button
           ref={action}

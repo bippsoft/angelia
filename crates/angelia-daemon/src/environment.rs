@@ -7,7 +7,8 @@
 //! it, so the next one is tried. This build knows an approved `.envrc` in
 //! [`envrc`], the flake devShell in [`flake`] and the generated fallback
 //! flake in [`fallback`]. A workspace with `devenv.nix` and neither of the
-//! first two is refused, since devenv arrives in M2. Before any source, the
+//! first two is refused with a status naming the source `devenv`, since
+//! devenv arrives in M2. Before any source, the
 //! daemon clears the write bits of `flake.nix` and `flake.lock` in the
 //! workspace, which ADR 0018 forbids an agent to edit.
 //!
@@ -21,7 +22,8 @@ use std::os::unix::fs::PermissionsExt as _;
 use std::path::Path;
 
 use angelia_protocol::environment::{
-    Environment, EnvironmentSource, EnvironmentStatus, EnvrcApprovalRequest, FlakeShell,
+    Environment, EnvironmentSource, EnvironmentState, EnvironmentStatus, EnvrcApprovalRequest,
+    FlakeShell,
 };
 use angelia_protocol::task::TaskId;
 use angelia_protocol::workspace::Workspace;
@@ -96,6 +98,11 @@ pub enum EnvironmentError {
     )]
     Build(Box<EnvironmentStatus>),
 
+    /// A source this daemon does not build yet, with the status a client
+    /// shows for it.
+    #[error("{}", .0.error.as_deref().unwrap_or("this daemon does not build the environment"))]
+    Unsupported(Box<EnvironmentStatus>),
+
     #[error(transparent)]
     State(#[from] EnrollError),
 }
@@ -105,9 +112,9 @@ impl EnvironmentError {
     pub fn to_error_object(&self) -> ErrorObject {
         let code = match self {
             EnvironmentError::Unapproved(_) => error_code::ENVRC_UNAPPROVED,
-            EnvironmentError::Refused(_) | EnvironmentError::Build(_) => {
-                error_code::ENVIRONMENT_REFUSED
-            }
+            EnvironmentError::Refused(_)
+            | EnvironmentError::Build(_)
+            | EnvironmentError::Unsupported(_) => error_code::ENVIRONMENT_REFUSED,
             EnvironmentError::State(_) => error_code::INTERNAL_ERROR,
         };
         let mut error = ErrorObject::new(code, self.to_string());
@@ -115,7 +122,9 @@ impl EnvironmentError {
             EnvironmentError::Unapproved(request) => {
                 error.data = serde_json::to_value(request).ok()
             }
-            EnvironmentError::Build(status) => error.data = serde_json::to_value(status).ok(),
+            EnvironmentError::Build(status) | EnvironmentError::Unsupported(status) => {
+                error.data = serde_json::to_value(status).ok()
+            }
             _ => {}
         }
         error
@@ -169,10 +178,17 @@ pub async fn resolve(
         return Ok((environment, Some(flake)));
     }
     if root.join("devenv.nix").exists() {
-        return Err(EnvironmentError::Refused(format!(
-            "the workspace at {} has devenv.nix and no .envrc or flake.nix, and devenv environments arrive in M2",
-            workspace.path
-        )));
+        return Err(EnvironmentError::Unsupported(Box::new(EnvironmentStatus {
+            task: workspace.task.clone(),
+            source: EnvironmentSource::Devenv,
+            state: EnvironmentState::Failed,
+            shell: "devenv.nix".to_owned(),
+            log: Vec::new(),
+            error: Some(format!(
+                "the workspace at {} has devenv.nix and no .envrc or flake.nix, and devenv environments arrive in M2",
+                workspace.path
+            )),
+        })));
     }
     let (environment, flake) = sources
         .fallback

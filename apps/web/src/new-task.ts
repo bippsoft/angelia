@@ -22,6 +22,7 @@ import type {
 import { useSyncExternalStore } from "react";
 
 import { api, client } from "./connection.ts";
+import { recordEnvironment } from "./environments.ts";
 
 export interface Offers {
   daemons: readonly DaemonOffer[];
@@ -130,11 +131,21 @@ async function run(id: TaskId): Promise<void> {
   // Only the task and the steps come from the flow, so `busy` and the
   // build lines that arrive meanwhile stay as the page holds them. The lines
   // of an earlier attempt go when the environment step starts again.
-  await prepare(client, held, ({ task, steps }) => {
-    const before = state.preparations.get(id)?.steps.environment.status;
+  await prepare(client, held, ({ task, steps, environment }) => {
+    const before = state.preparations.get(id);
     const starts =
-      steps.environment.status === "running" && before !== "running";
-    update(id, { task, steps, ...(starts ? { build: undefined } : {}) });
+      steps.environment.status === "running" &&
+      before?.steps.environment.status !== "running";
+    // Each answer of the environment step also feeds the environment
+    // record that the sidebar, the status line and the view show.
+    if (environment !== undefined && environment !== before?.environment)
+      recordEnvironment(id, environment);
+    update(id, {
+      task,
+      steps,
+      environment,
+      ...(starts ? { build: undefined } : {}),
+    });
   });
   update(id, { busy: false });
 }

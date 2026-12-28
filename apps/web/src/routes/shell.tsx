@@ -2,6 +2,7 @@ import {
   ConnectionClosedError,
   describeClose,
   describeUnsupportedVersion,
+  environmentLabel,
   needsUser,
   UnsupportedVersionError,
 } from "@angelia/client";
@@ -29,6 +30,11 @@ import {
   useProblems,
   useSession,
 } from "../connection.ts";
+import {
+  BUILD_LOG,
+  resetEnvironments,
+  useEnvironment,
+} from "../environments.ts";
 import { toggleDetails, toggleInspector, useLayout } from "../layout.ts";
 import { describeApiError } from "../messages.ts";
 import {
@@ -70,6 +76,7 @@ export function Shell() {
       queryClient.removeQueries({ queryKey: sessionKey });
       resetTasks();
       resetNewTasks();
+      resetEnvironments();
       await navigate({ to: "/login" });
     },
     onError: () => {
@@ -211,6 +218,10 @@ function CenterHeader({ inSettings }: { inSettings: boolean }) {
   const onNew = useLocation({
     select: (location) => location.pathname === "/new",
   });
+  // The environment view of ADR 0073 is no tab, so Chat is not current there.
+  const onEnvironment = useLocation({
+    select: (location) => location.pathname.endsWith("/environment"),
+  });
   const state = task === undefined ? undefined : TASK_STATES[task.state];
 
   let title = "angelia";
@@ -250,7 +261,8 @@ function CenterHeader({ inSettings }: { inSettings: boolean }) {
             to="/tasks/$taskId"
             params={{ taskId }}
             className="tab"
-            aria-current={!inSettings ? "page" : undefined}
+            activeOptions={{ exact: true }}
+            aria-current={!inSettings && !onEnvironment ? "page" : undefined}
           >
             <Icon name="chat" />
             Chat
@@ -281,6 +293,34 @@ function CenterHeader({ inSettings }: { inSettings: boolean }) {
   );
 }
 
+/**
+ * The environment segment of the status line under ADR 0073. It opens the
+ * environment view, and a failed environment opens it at the build log.
+ */
+function EnvironmentSegment({ taskId }: { taskId: string }) {
+  const { record } = useEnvironment(taskId);
+  const label =
+    record === undefined ? "not resolved here" : environmentLabel(record);
+  return (
+    <Link
+      to="/tasks/$taskId/environment"
+      params={{ taskId }}
+      hash={record?.phase === "failed" ? BUILD_LOG : undefined}
+      className="segment environment-segment"
+      data-phase={record?.phase}
+      aria-label={`Environment, ${label}`}
+      title={
+        record?.phase === "failed"
+          ? "Open the build log"
+          : "Open the environment"
+      }
+    >
+      <Icon name="env" />
+      {label}
+    </Link>
+  );
+}
+
 /** The status line below the open view. */
 function StatusLine() {
   const { taskId } = useParams({ strict: false });
@@ -295,6 +335,7 @@ function StatusLine() {
           {task.agent}
         </span>
       )}
+      {task !== undefined && <EnvironmentSegment taskId={task.id} />}
       {details && (
         <span className="segment">
           {registry.keys("palette.open")} commands ·{" "}

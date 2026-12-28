@@ -1,10 +1,12 @@
-// The commands of the session sidebar under ADR 0058.
-import { needsUser } from "@angelia/client";
+// The commands of the session sidebar under ADR 0058. A session needs the
+// user while its task waits on them or its .envrc waits for approval, as
+// ADR 0073 adds.
 import type { Task } from "@angelia/protocol";
 import { useRouter } from "@tanstack/react-router";
 import { useEffect } from "react";
 
 import { registry } from "./commands.ts";
+import { currentEnvironments, taskNeedsUser } from "./environments.ts";
 import { currentTasks, openTaskId, sidebarTasks } from "./tasks.ts";
 
 /**
@@ -59,13 +61,14 @@ export function useSidebarCommands(): void {
         title: "Next session that needs you",
         group: "Sidebar",
         shortcut: "Alt+A",
-        enabled: () => listed().some((task) => needsUser(task.state)),
+        enabled: () =>
+          listed().some((task) => taskNeedsUser(task, currentEnvironments())),
         run: () => {
           const list = listed();
           const index = at(list);
           for (let step = 1; step <= list.length; step++) {
             const task = list[(index + step) % list.length];
-            if (needsUser(task.state)) return go(task);
+            if (taskNeedsUser(task, currentEnvironments())) return go(task);
           }
         },
       },

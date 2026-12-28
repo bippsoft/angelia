@@ -2,6 +2,7 @@
 
 - Status: Accepted
 - Date: 2026-12-27
+- Amended: 2026-12-28, the `devenv` refusal carries its status under ADR 0073
 
 ## Context
 
@@ -17,7 +18,7 @@ No other tool's source was studied, so ADR 0003 calls for no specification step.
 
 **Project configuration.** Project configuration gains `packages`, a list of nixpkgs attribute paths such as `python3` or `python3Packages.requests`. `repository/register` takes it, `Repository` carries it, and a registration replaces it, so registering without it empties the list. A path joins one or more names with `.`, and a name holds only ASCII letters, digits, `_`, `-`, `+` and `'`. Any other path is invalid params, -32602.
 
-**Source order.** The daemon tries the fallback when the workspace has no `.envrc` and no `flake.nix`. A workspace that has `devenv.nix` and neither of those is refused with `error_code::ENVIRONMENT_REFUSED`, -32007, until devenv arrives in M2, so the fallback never stands in for a source that comes before it. A workspace with none of the three uses the fallback, with an empty `packages` list as well, which gives the shell of `mkShell` alone.
+**Source order.** The daemon tries the fallback when the workspace has no `.envrc` and no `flake.nix`. A workspace that has `devenv.nix` and neither of those is refused with `error_code::ENVIRONMENT_REFUSED`, -32007, until devenv arrives in M2, so the fallback never stands in for a source that comes before it. Under [ADR 0073](0073-environment-status-in-the-client.md), the `data` of that refusal is an `EnvironmentStatus` with the source `devenv`, the state `failed` and `devenv.nix` as `shell`. A workspace with none of the three uses the fallback, with an empty `packages` list as well, which gives the shell of `mkShell` alone.
 
 **Generated flake.** The daemon writes a flake whose one input is `nixpkgs`, given as `path:` and the nixpkgs store path, and whose `devShells.<system>.default` is `pkgs.mkShell` with `packages` taken from `nixpkgs.legacyPackages.<system>`. Each name of a path is quoted in the generated Nix, which the allowed characters keep free of escapes. The flake lives in `fallback/<key>/flake.nix` in the state directory, mode 0600. It is never written into the repository or the workspace. The daemon writes it again before every build, so an edit to it lasts only until the next build.
 

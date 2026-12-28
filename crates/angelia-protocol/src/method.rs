@@ -1003,7 +1003,7 @@ mod tests {
             "Diff = {changes, output?}",
             "Environment = {flake?, set, source, task, unset}",
             "EnvironmentResolveParams = {rebuild?, task}",
-            "EnvironmentSource = envrc | flake | fallback",
+            "EnvironmentSource = envrc | flake | fallback | devenv",
             "EnvironmentState = building | ready | failed",
             "EnvironmentStatus = {error?, log?, shell, source, state, task}",
             "EnvrcApprovalRequest = {content, path, repository, sha256, task}",

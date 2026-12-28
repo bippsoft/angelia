@@ -349,7 +349,12 @@ export type EnvironmentSource =
    * The devShell of a flake the daemon generated from the repository's
    * `packages`, for a workspace without Nix.
    */
-  | "fallback";
+  | "fallback"
+  /**
+   * The `devenv.nix` at the root of the workspace. Until devenv arrives
+   * in M2, the daemon refuses it with a status in the `failed` state.
+   */
+  | "devenv";
 
 /** How far the daemon has come with the devShell of a task. */
 export type EnvironmentState =
@@ -362,14 +367,17 @@ export type EnvironmentState =
 
 /**
  * The params of `environment/status`, and the `data` of the error a failed
- * build is refused with.
+ * build or a `devenv.nix` is refused with.
  */
 export interface EnvironmentStatus {
   /** Why the build failed, in the `failed` state. */
   error?: string | null;
   /** The last lines the build printed, oldest first, at most 40 of them. */
   log?: string[];
-  /** The flake output the daemon builds. */
+  /**
+   * The flake output the daemon builds, or `devenv.nix` for the source
+   * `devenv`.
+   */
   shell: string;
   source: EnvironmentSource;
   state: EnvironmentState;

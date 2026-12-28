@@ -699,6 +699,11 @@
           "const": "fallback",
           "description": "The devShell of a flake the daemon generated from the repository's\n`packages`, for a workspace without Nix.",
           "type": "string"
+        },
+        {
+          "const": "devenv",
+          "description": "The `devenv.nix` at the root of the workspace. Until devenv arrives\nin M2, the daemon refuses it with a status in the `failed` state.",
+          "type": "string"
         }
       ]
     },
@@ -723,7 +728,7 @@
       ]
     },
     "EnvironmentStatus": {
-      "description": "The params of `environment/status`, and the `data` of the error a failed\nbuild is refused with.",
+      "description": "The params of `environment/status`, and the `data` of the error a failed\nbuild or a `devenv.nix` is refused with.",
       "properties": {
         "error": {
           "description": "Why the build failed, in the `failed` state.",
@@ -740,7 +745,7 @@
           "type": "array"
         },
         "shell": {
-          "description": "The flake output the daemon builds.",
+          "description": "The flake output the daemon builds, or `devenv.nix` for the source\n`devenv`.",
           "type": "string"
         },
         "source": {

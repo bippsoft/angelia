@@ -7,6 +7,7 @@
 // | `/` | The shell, which needs a session |
 // | `/new` | The new task form |
 // | `/tasks/$taskId` | One task, opened from the session sidebar |
+// | `/tasks/$taskId/environment` | The task environment of ADR 0073 |
 // | `/settings` | Settings, Appearance |
 import { PROTOCOL_VERSION } from "@angelia/client";
 import type { QueryClient } from "@tanstack/react-query";
@@ -24,6 +25,7 @@ import {
   statusQuery,
   type LoginReason,
 } from "./connection.ts";
+import { EnvironmentPage } from "./routes/environment.tsx";
 import { Home } from "./routes/home.tsx";
 import { LoginPage } from "./routes/login.tsx";
 import { NewTaskPage } from "./routes/new-task.tsx";
@@ -142,6 +144,12 @@ const taskRoute = createRoute({
   component: TaskPage,
 });
 
+const environmentRoute = createRoute({
+  getParentRoute: () => shellRoute,
+  path: "tasks/$taskId/environment",
+  component: EnvironmentPage,
+});
+
 const settingsRoute = createRoute({
   getParentRoute: () => shellRoute,
   path: "settings",
@@ -151,7 +159,13 @@ const settingsRoute = createRoute({
 const routeTree = rootRoute.addChildren([
   setupRoute,
   loginRoute,
-  shellRoute.addChildren([homeRoute, newTaskRoute, taskRoute, settingsRoute]),
+  shellRoute.addChildren([
+    homeRoute,
+    newTaskRoute,
+    taskRoute,
+    environmentRoute,
+    settingsRoute,
+  ]),
 ]);
 
 export const router = createRouter({

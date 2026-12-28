@@ -88,12 +88,22 @@ export class TaskDriver {
     return new TaskDriver(client, enrolled.daemon_id);
   }
 
-  create(repository: string, agent = "claude"): Promise<Task> {
+  /** Creates a task, on the driver's own daemon unless `daemon` names another. */
+  create(
+    repository: string,
+    agent = "claude",
+    daemon: DaemonId = this.daemon,
+  ): Promise<Task> {
     return this.#client.request("task/create", {
-      daemon: this.daemon,
+      daemon,
       repository,
       agent,
     });
+  }
+
+  /** Records the workspace of a task, as the preparation of ADR 0068 does. */
+  setWorkspace(task: Task, workspace: string): Promise<Task> {
+    return this.#client.request("task/update", { task: task.id, workspace });
   }
 
   /** Moves a task through each state in turn and returns it after the last. */

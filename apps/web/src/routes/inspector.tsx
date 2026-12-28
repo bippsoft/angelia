@@ -1,27 +1,73 @@
+import type { EnvironmentPhase } from "@angelia/client";
 import type { Task } from "@angelia/protocol";
 import { Icon } from "@angelia/ui";
 import { Link, useParams } from "@tanstack/react-router";
 
 import { registry } from "../commands.ts";
+import { BUILD_LOG, useEnvironment } from "../environments.ts";
 import { useLayout } from "../layout.ts";
 import { useTasks } from "../tasks.ts";
 
-/** What the open task waits on the user for, from its state alone. */
-function waitingItems(task: Task | undefined): number {
-  return task?.state === "waiting" || task?.state === "review" ? 1 : 0;
+/**
+ * What the open task waits on the user for, from its state and from an
+ * `.envrc` that waits for approval or an environment that failed.
+ */
+function waitingItems(
+  task: Task | undefined,
+  environment: EnvironmentPhase | undefined,
+): number {
+  const state = task?.state === "waiting" || task?.state === "review" ? 1 : 0;
+  const alert = environment === "approval" || environment === "failed" ? 1 : 0;
+  return task === undefined ? 0 : state + alert;
+}
+
+/** The environment alert of ADR 0059, which opens the environment view. */
+function EnvironmentAlert({
+  taskId,
+  phase,
+}: {
+  taskId: string;
+  phase: EnvironmentPhase | undefined;
+}) {
+  if (phase === "approval")
+    return (
+      <Link
+        to="/tasks/$taskId/environment"
+        params={{ taskId }}
+        className="item attention"
+      >
+        <Icon name="env" />
+        Approve the .envrc
+      </Link>
+    );
+  if (phase === "failed")
+    return (
+      <Link
+        to="/tasks/$taskId/environment"
+        params={{ taskId }}
+        hash={BUILD_LOG}
+        className="item danger"
+      >
+        <Icon name="env" />
+        See why the environment failed
+      </Link>
+    );
+  return null;
 }
 
 /**
  * The inspector of ADR 0059 beside the open view, or its 56 px rail. It holds
  * Waiting on you, which becomes Before landing for a task in review, then the
- * Plan, then context use and cost. The task state is all it has to show
- * until the chat surface supplies approvals, questions and the plan.
+ * Plan, then context use and cost. It shows the task state and the
+ * environment alert of ADR 0073 until the chat surface supplies approvals,
+ * questions and the plan.
  */
 export function Inspector() {
   const { inspector, details } = useLayout();
   const { taskId } = useParams({ strict: false });
   const task = useTasks().tasks.get(taskId ?? "");
-  const count = waitingItems(task);
+  const phase = useEnvironment(task?.id).record?.phase;
+  const count = waitingItems(task, phase);
   const badge = count > 0 && (
     <span className="count">
       {count}
@@ -70,11 +116,12 @@ export function Inspector() {
               <Icon name="eye" />
               Review the change
             </p>
+            <EnvironmentAlert taskId={task.id} phase={phase} />
           </section>
         ) : (
           <section className="inspector-section" aria-label="Waiting on you">
             <h3>Waiting on you</h3>
-            {task?.state === "waiting" ? (
+            {task?.state === "waiting" && (
               <Link
                 to="/tasks/$taskId"
                 params={{ taskId: task.id }}
@@ -83,7 +130,11 @@ export function Inspector() {
                 <Icon name="alert" />
                 Answer the agent
               </Link>
-            ) : (
+            )}
+            {task !== undefined && (
+              <EnvironmentAlert taskId={task.id} phase={phase} />
+            )}
+            {count === 0 && (
               <p className="hint">
                 {task === undefined
                   ? "Open a session to see what waits on you."

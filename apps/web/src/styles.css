@@ -519,6 +519,194 @@ button.segment {
   color: var(--color-warning);
 }
 
+.item.danger {
+  color: var(--color-danger);
+}
+
+/*
+ * The environment of ADR 0073 beside a session, in the status line and in
+ * its own view. The phase sets the color, and a ready environment stays
+ * muted.
+ */
+.task-environment {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--color-muted);
+}
+
+.task-row > .task-environment {
+  flex: none;
+  align-self: center;
+}
+
+.task-row .task-environment .icon {
+  margin-top: 0;
+  color: inherit;
+}
+
+.task-environment[data-phase="building"],
+.environment-segment[data-phase="building"],
+.phase[data-phase="building"] {
+  color: var(--color-accent_text);
+}
+
+.task-environment[data-phase="approval"],
+.environment-segment[data-phase="approval"],
+.phase[data-phase="approval"] {
+  color: var(--color-warning);
+}
+
+.task-environment[data-phase="failed"],
+.environment-segment[data-phase="failed"],
+.phase[data-phase="failed"] {
+  color: var(--color-danger);
+}
+
+.phase[data-phase="ready"] {
+  color: var(--color-success);
+}
+
+a.segment {
+  color: var(--color-muted);
+  text-decoration: none;
+}
+
+a.segment:hover {
+  color: var(--color-foreground);
+}
+
+.phase {
+  font-weight: normal;
+}
+
+.environment {
+  margin: -18px -20px;
+}
+
+.toolbar-actions {
+  display: flex;
+  gap: 8px;
+}
+
+button.secondary {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: normal;
+  color: var(--color-foreground);
+  background: var(--color-layer_2);
+  border-color: var(--color-border_2);
+}
+
+.environment-body {
+  display: grid;
+  gap: 12px;
+  padding: 14px 16px;
+}
+
+.environment-body > p {
+  margin: 0;
+}
+
+.environment .panel {
+  display: grid;
+  gap: 8px;
+}
+
+.environment .panel h3 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.environment .panel.alert {
+  background: var(--color-warning_tint);
+  border-color: var(--color-warning);
+}
+
+.environment .panel.alert h3 {
+  color: var(--color-warning);
+}
+
+.environment .panel.failure {
+  border-color: var(--color-danger);
+}
+
+.environment .panel.failure h3 {
+  color: var(--color-danger);
+}
+
+.environment pre {
+  margin: 0;
+  max-height: 24rem;
+  overflow: auto;
+  padding: 8px 10px;
+  background: var(--color-layer_2);
+  border: 1px solid var(--color-border_2);
+  white-space: pre-wrap;
+}
+
+.environment .actions button {
+  min-height: 44px;
+}
+
+.facts {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 0.25rem 1rem;
+  margin: 0;
+}
+
+.facts dt {
+  color: var(--color-muted);
+}
+
+.facts dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.facts dd[data-drift] {
+  color: var(--color-warning);
+}
+
+.sources {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.sources li {
+  display: grid;
+  grid-template-columns: 15px 10rem 1fr;
+  align-items: baseline;
+  gap: 8px;
+  color: var(--color-muted);
+}
+
+.sources li[aria-current] {
+  color: var(--color-foreground);
+}
+
+.sources li[aria-current] .icon {
+  color: var(--color-success);
+}
+
+.environment[data-phase="approval"] .sources li[aria-current] .icon {
+  color: var(--color-warning);
+}
+
+.environment[data-phase="failed"] .sources li[aria-current] .icon {
+  color: var(--color-danger);
+}
+
+.environment[data-phase="building"] .sources li[aria-current] .icon {
+  color: var(--color-accent_text);
+}
+
 /* The views. */
 .home dl,
 .task-page dl {

@@ -3,6 +3,7 @@
 - Status: Accepted
 - Date: 2026-12-24
 - Amended: 2026-12-26, task state icons and the unread mark under ADR 0059
+- Amended: 2026-12-28, environment status and the attention of a pending `.envrc` approval under ADR 0073
 
 ## Context
 
@@ -18,7 +19,7 @@ The desktop app of [ADR 0053](0053-desktop-app.md) embeds the same build and rea
 
 **Data.** `apps/web/src/tasks.ts` registers `task/list` with `subscribe: true` as a subscription of the protocol client, after the `account/session` subscription, and reads `task/changed` with `client.on`. Both feed `mergeTasks` in `@angelia/client`, which replaces a held task only with a higher revision. A listing removes no task, since the coordinator deletes none. The client replays the subscription after every reconnect, so a change made while the page was disconnected arrives with the next listing. Logging out forgets every task.
 
-**Attention.** `needsUser` in `@angelia/client` holds for `waiting` and `review`. A waiting task shows the alert icon and the label `Waiting on you`, which covers an approval and an agent question alike, since the task state does not tell them apart. A task in review shows `Ready for review`. Both rows carry `data-attention` and the warning color, and the sidebar heading counts them. A failed task shows the danger color and is not counted, since M1 offers the user nothing to do with it except archive it.
+**Attention.** `needsUser` in `@angelia/client` holds for `waiting` and `review`. A waiting task shows the alert icon and the label `Waiting on you`, which covers an approval and an agent question alike, since the task state does not tell them apart. A task in review shows `Ready for review`. Both rows carry `data-attention` and the warning color, and the sidebar heading counts them. A failed task shows the danger color and is not counted, since M1 offers the user nothing to do with it except archive it. Under [ADR 0073](0073-environment-status-in-the-client.md), a task whose `.envrc` waits for approval also needs the user, so its row carries `data-attention`, the heading counts it and `sidebar.attention` stops at it.
 
 **Unread.** The page decides what is unread. The first listing after a page load or a login is the baseline. A task whose revision is higher than the revision the user last had open is unread, which includes a task created after the baseline. Opening a task marks it read, and a change to the open task is read as it arrives. The state lives in the page's memory, so a reload starts a new baseline. Keeping it across reloads and devices would need a coordinator method that records what each user has read.
 
@@ -36,7 +37,7 @@ Next and previous stop at the ends. The commands read the tasks when they run, s
 
 **Icons.** Each state shows the icon [ADR 0059](0059-interface-design.md) assigns it, which is the dot for created and preparing, run, alert, eye, up, check and x. That record gives archived no icon, so an archived task opened by its address shows the dot. The unread mark is an 8 px square in the accent color, with the text `unread` for assistive technology. This record first drew the rows with glyphs from the sets of ADR 0048, and issue #120 moved them to the icons.
 
-**Later fields.** Branch and pull request state arrive with the issues that produce them, as ADR 0054 records. Environment status arrives with #61 and task creation with #55, both inside this sidebar.
+**Later fields.** Branch and pull request state arrive with the issues that produce them, as ADR 0054 records. Task creation arrived with #55 inside this sidebar. Environment status arrived with #61, and each row shows the environment icon in the color of its phase under ADR 0073.
 
 **Tests.** `apps/web/e2e/tasks.ts` logs in as the owner over HTTP, enrolls a daemon with a join token and opens a second protocol client from Node with the session token as a bearer. It creates and moves tasks with `task/create` and `task/update`. The coordinator accepts `task/create` for an enrolled daemon that is not connected, so no daemon process runs. `apps/web/e2e/sidebar.spec.ts` covers live rows, attention, a coordinator restart, archiving, the three commands, unread marks and a reload of an open task in the `web-e2e` check. The unit tests of `mergeTasks` and `needsUser` run in the `web-test` check.
 

@@ -1,12 +1,40 @@
-import { needsUser } from "@angelia/client";
+import { type EnvironmentRecord, environmentLabel } from "@angelia/client";
 import { Icon } from "@angelia/ui";
 import { Link, useParams } from "@tanstack/react-router";
 import { type ReactNode, useMemo } from "react";
 
 import { registry } from "../commands.ts";
+import { taskNeedsUser, useEnvironments } from "../environments.ts";
 import { useLayout } from "../layout.ts";
 import { repositoryName, useOffers } from "../new-task.ts";
 import { isUnread, sidebarTasks, TASK_STATES, useTasks } from "../tasks.ts";
+
+/**
+ * The environment beside a session under ADR 0073, the environment icon in
+ * the color of its phase with the source and phase as text. Without details
+ * the text is for assistive technology only.
+ */
+function EnvironmentMark({
+  record,
+  details,
+}: {
+  record: EnvironmentRecord;
+  details: boolean;
+}) {
+  const label = environmentLabel(record);
+  return (
+    <span
+      className="task-environment"
+      data-phase={record.phase}
+      title={`Environment, ${label}`}
+    >
+      <Icon name="env" />
+      <span className={details ? undefined : "visually-hidden"}>
+        {details ? label : `Environment ${label}`}
+      </span>
+    </span>
+  );
+}
 
 function newTaskTitle(): string {
   const keys = registry.keys("task.new");
@@ -18,9 +46,12 @@ export function Sidebar({ footer }: { footer: ReactNode }) {
   const view = useTasks();
   const { details } = useLayout();
   const offers = useOffers();
+  const environments = useEnvironments();
   const tasks = useMemo(() => sidebarTasks(view.tasks), [view.tasks]);
   const { taskId } = useParams({ strict: false });
-  const waiting = tasks.filter((task) => needsUser(task.state)).length;
+  const waiting = tasks.filter((task) =>
+    taskNeedsUser(task, environments),
+  ).length;
 
   return (
     <nav className="column sessions" aria-label="Sessions">
@@ -58,6 +89,7 @@ export function Sidebar({ footer }: { footer: ReactNode }) {
           <ul>
             {tasks.map((task) => {
               const state = TASK_STATES[task.state];
+              const environment = environments.get(task.id)?.record;
               return (
                 <li key={task.id}>
                   <Link
@@ -65,7 +97,9 @@ export function Sidebar({ footer }: { footer: ReactNode }) {
                     params={{ taskId: task.id }}
                     className="task-row"
                     data-state={task.state}
-                    data-attention={needsUser(task.state) ? "" : undefined}
+                    data-attention={
+                      taskNeedsUser(task, environments) ? "" : undefined
+                    }
                     aria-current={task.id === taskId ? "page" : undefined}
                   >
                     <Icon name={state.icon} />
@@ -81,7 +115,13 @@ export function Sidebar({ footer }: { footer: ReactNode }) {
                       ) : (
                         <span className="visually-hidden">{state.label}</span>
                       )}
+                      {details && environment !== undefined && (
+                        <EnvironmentMark record={environment} details />
+                      )}
                     </span>
+                    {!details && environment !== undefined && (
+                      <EnvironmentMark record={environment} details={false} />
+                    )}
                     {isUnread(view, task) && (
                       <span className="unread" title="Changed since opened">
                         <span className="visually-hidden">unread</span>

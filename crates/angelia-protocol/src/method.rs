@@ -347,6 +347,11 @@ pub struct ThreadReadParams {}
 pub struct TurnStartParams {
     /// The prompt as Markdown.
     pub text: String,
+    /// The agent of the task, such as `claude` or `codex`, which the first
+    /// turn of a task must name. A later turn continues the session of the
+    /// first, whatever it names.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent: Option<String>,
 }
 
 /// The result of `turn/start`.
@@ -634,8 +639,12 @@ mod tests {
         );
         let start = TurnStartParams {
             text: "fix the build".into(),
+            agent: Some("claude".into()),
         };
         assert_eq!(request_round_trip::<TurnStart>(&start), start);
+        let later: TurnStartParams =
+            serde_json::from_value(serde_json::json!({"text": "and the tests"})).unwrap();
+        assert_eq!(later.agent, None);
         let interrupt = TurnInterruptParams { turn: turn.clone() };
         assert_eq!(request_round_trip::<TurnInterrupt>(&interrupt), interrupt);
         let approval = ApprovalParams {
@@ -956,7 +965,7 @@ mod tests {
             "TurnId = string",
             "TurnInterruptParams = {turn}",
             "TurnNotification = {turn}",
-            "TurnStartParams = {text}",
+            "TurnStartParams = {agent?, text}",
             "TurnStartResult = {turn}",
             "TurnStatus = in_progress | completed | interrupted | failed",
             "Usage = {cached_input_tokens?, context_tokens?, context_window?, cost_usd?, input_tokens, output_tokens}",

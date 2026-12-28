@@ -113,6 +113,32 @@ export function describeError(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
+/**
+ * Moves a task whose agent started to `running`. A daemon that hosts
+ * sessions reports `running` itself under ADR 0065, so the coordinator
+ * refuses the move from the state the daemon already reported, and the
+ * task keeps that state.
+ */
+async function markRunning(client: Requester, task: Task): Promise<Task> {
+  try {
+    return await client.request("task/update", {
+      task: task.id,
+      state: "running",
+    });
+  } catch (error) {
+    const from = (error as RpcError).data as { from?: unknown } | undefined;
+    if (
+      error instanceof RpcError &&
+      error.code === errorCode.taskTransitionRefused &&
+      (from?.from === "running" ||
+        from?.from === "waiting" ||
+        from?.from === "review")
+    )
+      return { ...task, state: from.from };
+    throw error;
+  }
+}
+
 export function newPreparation(task: Task, prompt: string): Preparation {
   const pending: StepState = { status: "pending" };
   return {
@@ -196,13 +222,10 @@ export async function prepare(
         const thread: ThreadId = preparation.task.id;
         await client.request(
           "turn/start",
-          { text: preparation.prompt },
+          { text: preparation.prompt, agent: preparation.task.agent },
           { daemon, thread },
         );
-        const task = await client.request("task/update", {
-          task: preparation.task.id,
-          state: "running",
-        });
+        const task = await markRunning(client, preparation.task);
         set(step, { status: "done", detail: `Started ${task.agent}` }, task);
       }
     } catch (error) {

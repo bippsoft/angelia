@@ -2140,6 +2140,13 @@
     "TurnStartParams": {
       "description": "The params of `turn/start`.",
       "properties": {
+        "agent": {
+          "description": "The agent of the task, such as `claude` or `codex`, which the first\nturn of a task must name. A later turn continues the session of the\nfirst, whatever it names.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "text": {
           "description": "The prompt as Markdown.",
           "type": "string"

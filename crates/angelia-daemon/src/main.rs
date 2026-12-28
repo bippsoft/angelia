@@ -6,10 +6,6 @@ use std::process::ExitCode;
 use clap::{Args, Parser, Subcommand};
 use url::Url;
 
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the adapters of issues #36 and #39 start agents")
-)]
 mod agent;
 mod client;
 mod dial;
@@ -20,6 +16,7 @@ mod forge;
 mod repository;
 mod rpc;
 mod secret;
+mod session;
 mod workspace;
 
 /// State directory used when neither `--state-dir` nor `STATE_DIRECTORY` names one.
@@ -48,6 +45,14 @@ enum Command {
     /// Enroll with a join token, or rotate the stored daemon token, then
     /// connect to the coordinator once.
     Enroll(CoordinatorArgs),
+
+    /// Relays MCP between `claude` and the permission server of the daemon
+    /// listening on SOCKET, which `claude` starts under ADR 0070.
+    #[command(name = "mcp-relay", hide = true)]
+    McpRelay {
+        /// The Unix socket of the permission server.
+        socket: PathBuf,
+    },
 }
 
 #[derive(Debug, Args)]
@@ -88,6 +93,7 @@ fn main() -> ExitCode {
                 .map(|()| "Stopped.".to_owned())
         }),
         Some(Command::Enroll(args)) => with_options(args, enroll::enroll),
+        Some(Command::McpRelay { socket }) => agent::claude::relay(&socket),
     }
 }
 

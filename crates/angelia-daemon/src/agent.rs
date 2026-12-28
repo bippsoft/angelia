@@ -72,6 +72,10 @@ pub enum Agent {
     /// Claude Code, as `claude` in stream-json mode under ADR 0015.
     Claude,
     /// Codex, as `codex app-server` under ADR 0016.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "the Codex adapter of issue #39 starts `codex`")
+    )]
     Codex,
 }
 
@@ -224,7 +228,9 @@ pub struct AgentIo {
 }
 
 impl AgentIo {
-    /// Waits until the process has exited.
+    /// Waits until the process has exited. Only tests wait this way, since
+    /// each adapter reads `exit` directly.
+    #[cfg(test)]
     pub async fn exited(&mut self) -> Option<Exit> {
         exited(&mut self.exit).await
     }
@@ -282,6 +288,8 @@ impl AgentError {
 }
 
 /// Starts, signals and stops the agent of each task, and reports each one.
+/// A clone shares the processes and reports of the original.
+#[derive(Clone)]
 pub struct Supervisor {
     dir: Option<PathBuf>,
     grace: Duration,
@@ -673,6 +681,8 @@ fn signal_group(pid: i32, signal: libc::c_int) -> io::Result<()> {
         Err(io::Error::last_os_error())
     }
 }
+
+pub mod claude;
 
 #[cfg(test)]
 mod tests;

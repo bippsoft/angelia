@@ -69,6 +69,9 @@ let
   tokenFile = "/run/angelia-test/bootstrap-token";
   joinTokenFile = "/run/angelia-test/join-token";
   daemonState = "/var/lib/angelia-daemon";
+  # The wrapper of `claude` binds the store but not the host `/etc`, so the
+  # transcript the fake agent replays is named by its store path.
+  claudeSession = "${./claude-session.toml}";
   # At least the 32 bytes the coordinator requires of a configured token.
   token = "angelia-test-bootstrap-token-0123456789";
   password = "correct horse battery staple";
@@ -122,6 +125,9 @@ pkgs.testers.runNixOSTest {
         coordinatorUrl = base;
         inherit joinTokenFile;
       };
+      # `testTools` holds the fake agent as `claude` in the wrapper of the
+      # real one, and every agent the daemon starts replays this session.
+      systemd.services.angelia-daemon.environment.ANGELIA_FAKE_AGENT_TRANSCRIPT = claudeSession;
       # The join token exists only once the owner mints it, so the test
       # starts the daemon itself.
       systemd.services.angelia-daemon.wantedBy = lib.mkForce [ ];
@@ -445,9 +451,8 @@ pkgs.testers.runNixOSTest {
           assert routing["daemon"] == daemon_id, answer
           assert routing["request"] == 3 and routing["client"], answer
           assert answer["payload"]["id"] == 3, answer
-          # The daemon hosts no sessions yet, so it is the one that refuses the method.
-          assert answer["payload"]["error"]["code"] == -32601, answer
-          assert "on this daemon" in answer["payload"]["error"]["message"], answer
+          # A thread without a turn reads empty.
+          assert answer["payload"]["result"] == {"id": "th-1", "turns": []}, answer
 
       def daemon_call(request_id, method, params):
           return call(json.dumps({
@@ -717,6 +722,103 @@ pkgs.testers.runNixOSTest {
           assert machine.succeed(f"cat {generated[0]}") == text
 
           answer = daemon_call(56, "workspace/remove", {"task": plain_task, "force": True})
+          assert answer["payload"]["result"] == {"removed": True}, answer
+
+      with subtest("a claude session runs through bubblewrap, asks for approval and stops on an interrupt"):
+          session_task = new_task(60, plain["id"])
+          answer = call(json.dumps({
+              "version": 1,
+              "routing": {"tenant": "default", "kind": "task/update"},
+              "payload": {"jsonrpc": "2.0", "id": 61, "method": "task/update", "params": {"task": session_task, "state": "preparing"}},
+          }))
+          assert answer["payload"]["result"]["state"] == "preparing", answer
+          answer = daemon_call(62, "workspace/create", {"task": session_task, "repository": plain["id"]})
+          assert answer["payload"]["result"]["task"] == session_task, answer
+
+          # One connection stays open, since the daemon's request and the
+          # turn's notifications arrive on it.
+          machine.succeed(
+              "mkfifo /tmp/session.in && : > /tmp/session.out"
+              " && (sleep infinity > /tmp/session.in &)"
+              " && (websocat ws://127.0.0.1:${toString port}/api/v1/ws --no-close"
+              f" -H 'Authorization: Bearer {token}' < /tmp/session.in > /tmp/session.out 2>&1 &)"
+          )
+
+          def send(message):
+              machine.succeed(f"printf '%s\n' '{json.dumps(message)}' > /tmp/session.in")
+
+          def received(predicate, what):
+              messages = []
+              for _ in range(300):
+                  lines = machine.succeed("cat /tmp/session.out").splitlines()
+                  messages = [json.loads(line) for line in lines if line.strip()]
+                  found = [m for m in messages if predicate(m)]
+                  if found:
+                      return found[0], messages
+                  machine.sleep(1)
+              raise AssertionError(f"no {what} in {messages}")
+
+          def session_routing(kind, request_id=None):
+              routing = {"tenant": "default", "daemon": daemon_id, "thread": session_task, "kind": kind}
+              if request_id is not None:
+                  routing["request"] = request_id
+              return routing
+
+          send({
+              "version": 1,
+              "routing": session_routing("turn/start", 63),
+              "payload": {"jsonrpc": "2.0", "id": 63, "method": "turn/start",
+                          "params": {"text": "List the files.", "agent": "claude"}},
+          })
+          started, _ = received(lambda m: m["payload"].get("id") == 63, "answer to turn/start")
+          turn = started["payload"]["result"]["turn"]
+
+          approval, _ = received(lambda m: m["routing"]["kind"] == "approval/request", "approval/request")
+          assert approval["routing"]["thread"] == session_task and "client" not in approval["routing"], approval
+          prompt = approval["payload"]["params"]["prompt"]
+          assert prompt["tool"] == "Bash" and prompt["title"] == "ls", approval
+          send({
+              "version": 1,
+              "routing": session_routing("approval/request"),
+              "payload": {"jsonrpc": "2.0", "id": approval["payload"]["id"],
+                          "result": {"option": "allow", "scope": {"type": "once"}}},
+          })
+
+          received(lambda m: m["routing"]["kind"] == "item/delta", "item/delta")
+          send({
+              "version": 1,
+              "routing": session_routing("turn/interrupt", 64),
+              "payload": {"jsonrpc": "2.0", "id": 64, "method": "turn/interrupt", "params": {"turn": turn}},
+          })
+          completed, _ = received(lambda m: m["routing"]["kind"] == "turn/completed", "turn/completed")
+          assert completed["payload"]["params"]["turn"]["status"] == "interrupted", completed
+          # SIGINT to the process group reached the fake agent inside
+          # bubblewrap, which exited 0 as `claude` does.
+          exited, messages = received(
+              lambda m: m["routing"]["kind"] == "agent/status" and m["payload"]["params"]["state"] == "exited",
+              "the exit of the agent",
+          )
+          assert exited["payload"]["params"]["code"] == 0, exited
+          assert "stopped" not in exited["payload"]["params"], exited
+          # Neither the agent, its bubblewrap nor its MCP relay outlives it.
+          machine.fail("pgrep -u angelia-daemon -f 'mcp__angelia__approve|mcp-relay'")
+          machine.fail("ls ${daemonState}/mcp/*.sock")
+
+          answer = call(json.dumps({
+              "version": 1,
+              "routing": session_routing("thread/read", 65),
+              "payload": {"jsonrpc": "2.0", "id": 65, "method": "thread/read"},
+          }))
+          turns = answer["payload"]["result"]["turns"]
+          assert [t["status"] for t in turns] == ["interrupted"], answer
+          kinds = [item["content"]["type"] for item in turns[0]["items"]]
+          assert kinds == ["user_message", "tool_call", "approval", "agent_message"], answer
+
+          answer = call(coordinator("task/list", 66, {}))
+          states = {t["id"]: t["state"] for t in answer["payload"]["result"]["tasks"]}
+          assert states[session_task] == "review", answer
+          machine.succeed("pkill -x -f 'sleep infinity' || true ; pkill -x websocat || true ; rm -f /tmp/session.in")
+          answer = daemon_call(67, "workspace/remove", {"task": session_task, "force": True})
           assert answer["payload"]["result"] == {"removed": True}, answer
 
       with subtest("a restart rotates the daemon token and the old one is refused"):

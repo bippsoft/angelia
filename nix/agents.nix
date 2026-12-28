@@ -4,7 +4,9 @@
 # `flake.lock` change to one of those two inputs.
 #
 # `packages.daemon-tools` joins the five into one `bin/` for the daemon package
-# and the NixOS module, and its `testTools` holds the three that are not agents. Its `tools` and `versions` attributes give each package
+# and the NixOS module, and its `testTools` holds the three that are not
+# agents and, on Linux, the fake agent as `claude` inside the same
+# `buildFHSEnv` wrapper as the real one. Its `tools` and `versions` attributes give each package
 # and its version by name, and `devShell` gives the jj and full git the
 # devShell uses under the same floors. `checks.daemon-tools` runs each binary's
 # `--version` in the sandbox, and on Linux it also hashes the `claude` binary.
@@ -60,24 +62,57 @@
       # compiler flags, which would leak into the task environment of ADR
       # 0018. The caller's environment is saved before bubblewrap starts and
       # restored in full before the launcher runs.
-      claudeFHS = pkgs.buildFHSEnv {
+      #
+      # The `bwrap` parent shares the agent's process group, so the SIGINT of
+      # an interrupt and the SIGTERM of a stop would kill it, and
+      # `--die-with-parent` would then kill the agent with SIGKILL before it
+      # ends the turn. The parent ignores both, and the agent gets them back
+      # at their defaults, under ADR 0070.
+      wrapClaude =
+        {
+          pname,
+          version,
+          launcher,
+          ...
+        }@args:
+        pkgs.buildFHSEnv (
+          removeAttrs args [ "launcher" ]
+          // {
+            executableName = "claude";
+            extraPreBwrapCmds = ''
+              trap "" INT TERM
+              ANGELIA_CALLER_ENV=$(${pkgs.coreutils}/bin/env -0 | ${pkgs.coreutils}/bin/base64 -w 0)
+              export ANGELIA_CALLER_ENV
+            '';
+            runScript = pkgs.writeShellScript "${pname}-fhs-run" ''
+              mapfile -d "" -t caller_env < <(${pkgs.coreutils}/bin/base64 -d <<< "$ANGELIA_CALLER_ENV")
+              exec ${pkgs.coreutils}/bin/env --default-signal=INT,TERM -i "''${caller_env[@]}" ${launcher} "$@"
+            '';
+          }
+        );
+
+      claudeFHS = wrapClaude {
         pname = "claude-code";
         inherit (upstreamClaude) version;
-        executableName = "claude";
-        extraPreBwrapCmds = ''
-          ANGELIA_CALLER_ENV=$(${pkgs.coreutils}/bin/env -0 | ${pkgs.coreutils}/bin/base64 -w 0)
-          export ANGELIA_CALLER_ENV
-        '';
-        runScript = pkgs.writeShellScript "claude-fhs-run" ''
-          mapfile -d "" -t caller_env < <(${pkgs.coreutils}/bin/base64 -d <<< "$ANGELIA_CALLER_ENV")
-          exec ${pkgs.coreutils}/bin/env -i "''${caller_env[@]}" ${claudeLauncher} "$@"
-        '';
+        launcher = claudeLauncher;
         passthru = {
           release = claudeRelease;
           inherit (upstreamClaude) src;
           inherit (upstreamClaude.src) outputHash;
         };
         inherit (upstreamClaude) meta;
+      };
+
+      # The fake agent of ADR 0040 in the wrapper of the real `claude`, so the
+      # NixOS VM test runs a session through bubblewrap without the unfree
+      # binary, under ADR 0070.
+      fakeClaudeFHS = wrapClaude {
+        pname = "angelia-fake-claude";
+        inherit (config.packages.fake-agent) version;
+        launcher = pkgs.writeShellScript "fake-claude-launcher" ''
+          export ANGELIA_FAKE_AGENT_PROTOCOL=claude
+          exec -a claude ${config.packages.fake-agent}/bin/angelia-fake-agent "$@"
+        '';
       };
 
       # ADR 0017 sets the jj and git floors. The claude, codex and direnv
@@ -128,12 +163,14 @@
           # here keeps that `PATH` in step with what the module ships.
           testTools = pkgs.buildEnv {
             name = "angelia-test-tools";
-            paths = lib.attrValues (
-              removeAttrs tools [
-                "claude"
-                "codex"
-              ]
-            );
+            paths =
+              lib.attrValues (
+                removeAttrs tools [
+                  "claude"
+                  "codex"
+                ]
+              )
+              ++ lib.optional isLinux fakeClaudeFHS;
             pathsToLink = [ "/bin" ];
           };
           devShell = {

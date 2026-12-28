@@ -1065,6 +1065,12 @@ export interface TurnNotification {
 
 /** The params of `turn/start`. */
 export interface TurnStartParams {
+  /**
+   * The agent of the task, such as `claude` or `codex`, which the first
+   * turn of a task must name. A later turn continues the session of the
+   * first, whatever it names.
+   */
+  agent?: string | null;
   /** The prompt as Markdown. */
   text: string;
 }

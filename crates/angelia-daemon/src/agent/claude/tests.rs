@@ -1,0 +1,861 @@
+//! The Claude Code adapter against `angelia-fake-agent`, which a link named
+//! `claude` in the agent directory runs under ADR 0040, with the Claude
+//! fixtures of the fake agent and transcripts of the tests' own.
+//!
+//! The permission prompts travel the whole path. The fake agent starts
+//! `angelia-daemon mcp-relay` from the daemon's own build, which cargo
+//! builds beside these tests for the relay's integration test.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use angelia_protocol::environment::EnvironmentSource;
+use angelia_protocol::method::TurnStartParams;
+use angelia_protocol::repository::Vcs;
+use angelia_protocol::session::{
+    FileChangeKind, Item, ItemContent, ItemStatus, TodoStatus, Turn, TurnId, TurnStatus,
+};
+use angelia_protocol::workspace::Workspace;
+use angelia_protocol::{Id, Response, TenantId};
+use serde_json::{Value, json};
+use tokio::sync::broadcast;
+
+use super::Options;
+use crate::agent::Supervisor;
+use crate::enroll;
+use crate::environment::ResolvedEnvironment;
+use crate::repository::tests::TempDir;
+use crate::session::{Sessions, TurnContext};
+
+/// How long a test waits for one message.
+const WAIT: Duration = Duration::from_secs(30);
+
+/// A binary cargo builds beside the daemon's tests in `target/<profile>`.
+fn built(name: &str) -> PathBuf {
+    let exe = std::env::current_exe().unwrap();
+    let profile = exe.parent().and_then(Path::parent).unwrap();
+    let path = profile.join(name);
+    assert!(
+        path.exists(),
+        "{} is missing, so build it with `cargo build -p {name}`",
+        path.display()
+    );
+    path
+}
+
+fn fixture(name: &str) -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../angelia-fake-agent/transcripts/claude")
+        .join(format!("{name}.toml"))
+}
+
+/// A short directory for the sockets, since a socket path has a limit of
+/// about 100 bytes and the temporary directory of macOS is long.
+struct Sockets(PathBuf);
+
+impl Sockets {
+    fn new() -> Self {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
+        Self(PathBuf::from(format!(
+            "/tmp/ad-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        )))
+    }
+}
+
+impl Drop for Sockets {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// A daemon with an enrollment, an agent directory, the workspace of task
+/// `ta-1` and a session layer.
+struct Setup {
+    temp: TempDir,
+    _sockets: Sockets,
+    workspace: Workspace,
+    supervisor: Supervisor,
+    sessions: Sessions,
+    receiver: broadcast::Receiver<String>,
+    /// Every envelope the daemon sent, in order.
+    log: Vec<Value>,
+}
+
+impl Setup {
+    fn new() -> Self {
+        let temp = TempDir::new();
+        let state = temp.dir("state");
+        let enrollment =
+            json!({"coordinator": "http://127.0.0.1:1/", "daemon_id": "d-1", "tenant": "default"});
+        std::fs::write(state.join(enroll::ENROLLMENT_FILE), enrollment.to_string()).unwrap();
+        let agents = temp.dir("agents");
+        std::os::unix::fs::symlink(built("angelia-fake-agent"), agents.join("claude")).unwrap();
+        let workspace = Workspace {
+            task: "ta-1".into(),
+            repository: "re-1".into(),
+            vcs: Vcs::Git,
+            path: temp.dir("workspace").to_str().unwrap().to_owned(),
+            base: "0".repeat(40),
+        };
+        let (notices, receiver) = broadcast::channel(4096);
+        let supervisor = Supervisor::new(Some(agents), &state, notices.clone())
+            .with_grace(Duration::from_millis(300));
+        let sockets = Sockets::new();
+        let options = Options {
+            relay: Some(built("angelia-daemon")),
+            sockets: sockets.0.clone(),
+        };
+        let sessions = Sessions::new(supervisor.clone(), options, notices);
+        Self {
+            temp,
+            _sockets: sockets,
+            workspace,
+            supervisor,
+            sessions,
+            receiver,
+            log: Vec::new(),
+        }
+    }
+
+    /// Writes a transcript of the tests' own and returns its path.
+    fn transcript(&self, name: &str, steps: &str) -> PathBuf {
+        let path = self.temp.0.join(format!("{name}.toml"));
+        std::fs::write(&path, format!("format = 1\nprotocol = \"claude\"\n{steps}")).unwrap();
+        path
+    }
+
+    /// Starts a turn whose process, if it starts one, replays `transcript`.
+    async fn turn(
+        &self,
+        transcript: &Path,
+        text: &str,
+    ) -> Result<TurnId, angelia_protocol::ErrorObject> {
+        let context = TurnContext {
+            workspace: self.workspace.clone(),
+            environment: ResolvedEnvironment {
+                source: EnvironmentSource::Flake,
+                set: BTreeMap::from([(
+                    "ANGELIA_FAKE_AGENT_TRANSCRIPT".to_owned(),
+                    transcript.to_str().unwrap().to_owned(),
+                )]),
+                unset: BTreeSet::new(),
+            },
+        };
+        let params = TurnStartParams {
+            text: text.to_owned(),
+            agent: Some("claude".to_owned()),
+        };
+        self.sessions
+            .turn(&TenantId::from("default"), &"ta-1".into(), params, context)
+            .await
+            .map(|started| started.turn)
+    }
+
+    /// The next envelope of `kind`, keeping every envelope before it.
+    async fn next(&mut self, kind: &str) -> Value {
+        loop {
+            let text = tokio::time::timeout(WAIT, self.receiver.recv())
+                .await
+                .unwrap_or_else(|_| panic!("no `{kind}` arrived after {:#?}", self.log))
+                .unwrap();
+            let envelope: Value = serde_json::from_str(&text).unwrap();
+            self.log.push(envelope.clone());
+            if envelope["routing"]["kind"] == kind {
+                return envelope;
+            }
+        }
+    }
+
+    /// The params of the next `turn/completed`.
+    async fn completed(&mut self) -> Turn {
+        let envelope = self.next("turn/completed").await;
+        serde_json::from_value(envelope["payload"]["params"]["turn"].clone()).unwrap()
+    }
+
+    /// Answers the request `request` with `result`.
+    fn answer(&self, request: &Value, result: Value) {
+        let id = request["payload"]["id"].as_str().unwrap();
+        self.sessions
+            .respond(Response::result(Id::from(id), result));
+    }
+
+    fn allow(&self, request: &Value) {
+        self.answer(
+            request,
+            json!({"option": "allow", "scope": {"type": "once"}}),
+        );
+    }
+
+    /// The items of turn `index` of the thread.
+    fn items(&self, index: usize) -> Vec<Item> {
+        self.sessions.read(&"ta-1".into()).turns[index]
+            .items
+            .clone()
+    }
+
+    /// What `find` finds in the items of the first turn, once it does.
+    async fn eventually<T>(&self, find: impl Fn(&[Item]) -> Option<T>) -> T {
+        let deadline = tokio::time::Instant::now() + WAIT;
+        loop {
+            if let Some(found) = find(&self.items(0)) {
+                return found;
+            }
+            assert!(
+                tokio::time::Instant::now() < deadline,
+                "{:#?}",
+                self.items(0)
+            );
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    }
+
+    /// The task states the daemon reported so far.
+    fn reports(&self) -> Vec<String> {
+        self.log
+            .iter()
+            .filter(|envelope| envelope["routing"]["kind"] == "task/report")
+            .map(|envelope| {
+                envelope["payload"]["params"]["state"]
+                    .as_str()
+                    .unwrap()
+                    .to_owned()
+            })
+            .collect()
+    }
+
+    /// How many agent processes started.
+    fn starts(&self) -> usize {
+        self.log
+            .iter()
+            .filter(|envelope| {
+                envelope["routing"]["kind"] == "agent/status"
+                    && envelope["payload"]["params"]["state"] == "running"
+            })
+            .count()
+    }
+
+    /// Stops the agent, as an archive does.
+    async fn finish(mut self) -> Vec<Value> {
+        self.supervisor.archived(&"ta-1".into()).await;
+        while let Ok(text) = self.receiver.try_recv() {
+            self.log.push(serde_json::from_str(&text).unwrap());
+        }
+        self.log
+    }
+}
+
+/// The item kinds in `items`, by their `type` on the wire.
+fn kinds(items: &[Item]) -> Vec<String> {
+    items
+        .iter()
+        .map(|item| {
+            serde_json::to_value(&item.content).unwrap()["type"]
+                .as_str()
+                .unwrap()
+                .to_owned()
+        })
+        .collect()
+}
+
+fn tool_call(item: &Item) -> &angelia_protocol::session::ToolCall {
+    match &item.content {
+        ItemContent::ToolCall(call) => call,
+        other => panic!("expected a tool call, got {other:?}"),
+    }
+}
+
+fn text(item: &Item) -> &str {
+    match &item.content {
+        ItemContent::AgentMessage { text }
+        | ItemContent::Thinking { text }
+        | ItemContent::UserMessage { text } => text,
+        other => panic!("expected text, got {other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn two_turns_share_one_process_and_stream_their_text() {
+    let mut setup = Setup::new();
+    let transcript = fixture("text-turn");
+    let first = setup
+        .turn(&transcript, "What does this repository do?")
+        .await
+        .unwrap();
+    let turn = setup.completed().await;
+    assert_eq!(turn.id, first);
+    assert_eq!(turn.status, TurnStatus::Completed);
+    assert_eq!(turn.model.as_deref(), Some("claude-opus-5-6"));
+    let usage = turn.usage.unwrap();
+    assert_eq!(
+        (
+            usage.input_tokens,
+            usage.cached_input_tokens,
+            usage.output_tokens
+        ),
+        (4103, 0, 24)
+    );
+    assert_eq!(usage.context_window, Some(1_000_000));
+    assert_eq!(usage.cost_usd, Some(0.0125));
+    let items = setup.items(0);
+    assert_eq!(kinds(&items), ["user_message", "thinking", "agent_message"]);
+    assert_eq!(text(&items[0]), "What does this repository do?");
+    assert_eq!(
+        text(&items[1]),
+        "The user wants a summary. The README describes it."
+    );
+    assert_eq!(text(&items[2]), "It is a demo service.");
+    assert!(
+        items
+            .iter()
+            .all(|item| item.status == ItemStatus::Completed)
+    );
+    let deltas: Vec<&str> = setup
+        .log
+        .iter()
+        .filter(|envelope| envelope["routing"]["kind"] == "item/delta")
+        .map(|envelope| envelope["payload"]["params"]["text"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        deltas,
+        [
+            "The user wants a summary. ",
+            "The README describes it.",
+            "It is a demo ",
+            "service."
+        ]
+    );
+
+    let second = setup.turn(&transcript, "Thanks.").await.unwrap();
+    assert_ne!(second, first);
+    let turn = setup.completed().await;
+    assert_eq!(turn.status, TurnStatus::Completed);
+    let cost = turn.usage.unwrap().cost_usd.unwrap();
+    assert!(
+        (cost - 0.0016).abs() < 1e-9,
+        "the cost of the turn alone, not {cost}"
+    );
+    assert_eq!(text(&setup.items(1)[1]), "You are welcome.");
+    assert_eq!(setup.starts(), 1, "one process holds the session");
+    assert_eq!(setup.reports(), ["running", "review", "running", "review"]);
+    let thread = setup.sessions.read(&"ta-1".into());
+    assert_eq!(thread.turns.len(), 2);
+    assert_eq!(thread.model.as_deref(), Some("claude-opus-5-6"));
+    setup.finish().await;
+}
+
+#[tokio::test]
+async fn an_allowed_command_runs_and_a_failed_one_reports_its_status() {
+    let mut setup = Setup::new();
+    let transcript = fixture("bash-approval");
+    let turn = setup
+        .turn(&transcript, "List the files in the workspace.")
+        .await
+        .unwrap();
+    let request = setup.next("approval/request").await;
+    let params = &request["payload"]["params"];
+    assert_eq!(params["turn"], turn.as_str());
+    assert_eq!(params["prompt"]["tool"], "Bash");
+    assert_eq!(params["prompt"]["title"], "ls");
+    assert_eq!(params["prompt"]["scopes"], json!([{"type": "once"}]));
+    let options: Vec<&str> = params["prompt"]["options"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|option| option["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(options, ["allow", "deny", "deny_and_stop"]);
+    assert_eq!(setup.reports(), ["running", "waiting"]);
+
+    // The call waits for the approval, which names it. The permission
+    // prompt and the line of the call travel different pipes.
+    let call = setup
+        .eventually(|items| {
+            items
+                .iter()
+                .find(|item| matches!(item.content, ItemContent::ToolCall(_)))
+                .cloned()
+        })
+        .await;
+    assert_eq!(call.status, ItemStatus::Pending);
+    assert_eq!(params["prompt"]["call"], call.id.as_str());
+
+    // A second turn waits for this one.
+    let refused = setup.turn(&transcript, "And again.").await.unwrap_err();
+    assert_eq!(refused.code, angelia_protocol::error_code::AGENT_REFUSED);
+
+    setup.allow(&request);
+    let completed = setup.completed().await;
+    assert_eq!(completed.status, TurnStatus::Completed);
+    let items = setup.items(0);
+    assert_eq!(
+        kinds(&items),
+        [
+            "user_message",
+            "tool_call",
+            "approval",
+            "tool_call",
+            "agent_message"
+        ]
+    );
+    let listed = tool_call(&items[1]);
+    assert_eq!(items[1].status, ItemStatus::Completed);
+    assert_eq!(
+        (listed.output.as_deref(), listed.exit_code),
+        (Some("README.md\nsrc"), Some(0))
+    );
+    let ItemContent::Approval(approval) = &items[2].content else {
+        unreachable!()
+    };
+    assert_eq!(items[2].status, ItemStatus::Completed);
+    assert_eq!(approval.decision.as_ref().unwrap().option, "allow");
+    let missing = tool_call(&items[3]);
+    assert_eq!(items[3].status, ItemStatus::Failed);
+    assert_eq!(missing.title, "ls missing");
+    assert_eq!(missing.exit_code, Some(2));
+    assert_eq!(setup.reports(), ["running", "waiting", "running", "review"]);
+    setup.finish().await;
+}
+
+#[tokio::test]
+async fn a_denied_command_fails_and_the_turn_goes_on() {
+    let mut setup = Setup::new();
+    let transcript = fixture("bash-approval");
+    setup
+        .turn(&transcript, "List the files in the workspace.")
+        .await
+        .unwrap();
+    let request = setup.next("approval/request").await;
+    setup.answer(
+        &request,
+        json!({"option": "deny", "scope": {"type": "once"}}),
+    );
+    let completed = setup.completed().await;
+    assert_eq!(completed.status, TurnStatus::Completed);
+    let items = setup.items(0);
+    assert_eq!(
+        kinds(&items),
+        ["user_message", "tool_call", "approval", "agent_message"]
+    );
+    assert_eq!(items[1].status, ItemStatus::Failed);
+    assert_eq!(
+        tool_call(&items[1]).output.as_deref(),
+        Some("The user denied this tool call.")
+    );
+    assert_eq!(text(&items[3]), "I will not list the files.");
+    setup.finish().await;
+}
+
+#[tokio::test]
+async fn deny_and_stop_interrupts_the_turn() {
+    let mut setup = Setup::new();
+    let transcript = fixture("bash-approval");
+    setup
+        .turn(&transcript, "List the files in the workspace.")
+        .await
+        .unwrap();
+    let request = setup.next("approval/request").await;
+    setup.answer(
+        &request,
+        json!({"option": "deny_and_stop", "scope": {"type": "once"}}),
+    );
+    let completed = setup.completed().await;
+    assert_eq!(completed.status, TurnStatus::Interrupted);
+    setup.finish().await;
+}
+
+#[tokio::test]
+async fn an_answer_the_request_did_not_offer_denies_the_call() {
+    let mut setup = Setup::new();
+    let transcript = fixture("bash-approval");
+    setup
+        .turn(&transcript, "List the files in the workspace.")
+        .await
+        .unwrap();
+    let request = setup.next("approval/request").await;
+    setup.answer(
+        &request,
+        json!({"option": "allow", "scope": {"type": "task", "target": {"type": "call", "tool": "Bash", "input": {}}}}),
+    );
+    let completed = setup.completed().await;
+    assert_eq!(completed.status, TurnStatus::Completed);
+    let items = setup.items(0);
+    assert_eq!(items[1].status, ItemStatus::Failed);
+    assert_eq!(text(items.last().unwrap()), "I will not list the files.");
+    setup.finish().await;
+}
+
+#[tokio::test]
+async fn file_edits_are_diffs_with_their_patches() {
+    let mut setup = Setup::new();
+    let transcript = fixture("write-edit");
+    setup
+        .turn(&transcript, "Create notes.md, then retitle it.")
+        .await
+        .unwrap();
+    let write = setup.next("approval/request").await;
+    assert_eq!(write["payload"]["params"]["prompt"]["tool"], "Write");
+    assert_eq!(write["payload"]["params"]["prompt"]["title"], "notes.md");
+    let proposed = setup.eventually(|items| items.get(1).cloned()).await;
+    let ItemContent::Diff(diff) = &proposed.content else {
+        panic!("{proposed:?}")
+    };
+    assert_eq!(diff.changes[0].path, "notes.md");
+    assert_eq!(diff.changes[0].change, FileChangeKind::Add);
+    assert_eq!(
+        diff.changes[0].diff,
+        "@@ -0,0 +1,3 @@\n+# Notes\n+\n+First entry.\n"
+    );
+    let _ = proposed;
+    setup.allow(&write);
+    let edit = setup.next("approval/request").await;
+    assert_eq!(edit["payload"]["params"]["prompt"]["tool"], "Edit");
+    setup.allow(&edit);
+    setup.completed().await;
+
+    let items = setup.items(0);
+    assert_eq!(
+        kinds(&items),
+        [
+            "user_message",
+            "diff",
+            "approval",
+            "diff",
+            "approval",
+            "agent_message"
+        ]
+    );
+    let ItemContent::Diff(created) = &items[1].content else {
+        unreachable!()
+    };
+    assert_eq!(items[1].status, ItemStatus::Completed);
+    assert_eq!(created.changes[0].change, FileChangeKind::Add);
+    let ItemContent::Diff(edited) = &items[3].content else {
+        unreachable!()
+    };
+    assert_eq!(edited.changes[0].path, "notes.md");
+    assert_eq!(edited.changes[0].change, FileChangeKind::Update);
+    assert_eq!(
+        edited.changes[0].diff,
+        "@@ -1,3 +1,3 @@\n-# Notes\n+# Project notes\n \n First entry.\n"
+    );
+    setup.finish().await;
+}
+
+#[tokio::test]
+async fn todo_write_replaces_the_plan() {
+    let mut setup = Setup::new();
+    setup
+        .turn(&fixture("todo-write"), "Plan the release.")
+        .await
+        .unwrap();
+    setup.completed().await;
+    let items = setup.items(0);
+    assert_eq!(
+        kinds(&items),
+        ["user_message", "todo_list", "todo_list", "agent_message"]
+    );
+    let ItemContent::TodoList(plan) = &items[2].content else {
+        unreachable!()
+    };
+    let statuses: Vec<TodoStatus> = plan.entries.iter().map(|entry| entry.status).collect();
+    assert_eq!(statuses, [TodoStatus::Completed, TodoStatus::InProgress]);
+    assert_eq!(
+        plan.entries[1].active_text.as_deref(),
+        Some("Tagging the release")
+    );
+    setup.finish().await;
+}
+
+#[tokio::test]
+async fn the_task_tools_build_the_plan_one_task_at_a_time() {
+    let mut setup = Setup::new();
+    setup
+        .turn(&fixture("task-tools"), "Track the migration as a task.")
+        .await
+        .unwrap();
+    setup.completed().await;
+    let items = setup.items(0);
+    assert_eq!(
+        kinds(&items),
+        [
+            "user_message",
+            "todo_list",
+            "todo_list",
+            "todo_list",
+            "agent_message"
+        ]
+    );
+    let status = |item: &Item| match &item.content {
+        ItemContent::TodoList(plan) => {
+            assert_eq!(plan.entries.len(), 1);
+            assert_eq!(plan.entries[0].text, "Run the migration");
+            plan.entries[0].status
+        }
+        other => panic!("{other:?}"),
+    };
+    let statuses: Vec<TodoStatus> = items[1..4].iter().map(status).collect();
+    assert_eq!(
+        statuses,
+        [
+            TodoStatus::Pending,
+            TodoStatus::InProgress,
+            TodoStatus::Completed
+        ]
+    );
+    setup.finish().await;
+}
+
+#[tokio::test]
+async fn questions_become_a_form_and_the_answers_reach_the_agent() {
+    let mut setup = Setup::new();
+    setup
+        .turn(
+            &fixture("ask-user-question"),
+            "Set up storage for the service.",
+        )
+        .await
+        .unwrap();
+    let request = setup.next("ask/request").await;
+    let questions = &request["payload"]["params"]["questions"];
+    assert_eq!(
+        questions,
+        &json!([{
+            "id": "q1",
+            "header": "Database",
+            "text": "Which database should the service use?",
+            "choices": [
+                {"id": "c1", "label": "SQLite", "description": "One file next to the service"},
+                {"id": "c2", "label": "Postgres", "description": "A separate server"},
+            ],
+            "multiple": false,
+            "free_text": true,
+        }])
+    );
+    assert_eq!(setup.reports(), ["running", "waiting"]);
+    setup.answer(
+        &request,
+        json!({"answers": [{"question": "q1", "choices": ["c2"]}]}),
+    );
+    setup.completed().await;
+    let items = setup.items(0);
+    assert_eq!(kinds(&items), ["user_message", "ask_form", "agent_message"]);
+    assert_eq!(items[1].status, ItemStatus::Completed);
+    assert_eq!(text(&items[2]), "The service will use Postgres.");
+    setup.finish().await;
+}
+
+#[tokio::test]
+async fn an_interrupt_ends_the_turn_and_the_next_turn_resumes_the_session() {
+    let mut setup = Setup::new();
+    let first = setup
+        .transcript(
+            "first",
+            r#"
+[[steps]]
+expect = '{"type": "user", "message": {"role": "user"}}'
+
+[[steps]]
+emit = '''
+{"type": "system", "subtype": "init", "cwd": "${cwd}", "model": "claude-opus-5-6", "tools": [], "mcp_servers": [], "permissionMode": "default"}
+{"type": "stream_event", "parent_tool_use_id": null, "event": {"type": "message_start", "message": {"id": "msg_1"}}}
+{"type": "stream_event", "parent_tool_use_id": null, "event": {"type": "content_block_start", "index": 0, "content_block": {"type": "text", "text": ""}}}
+{"type": "stream_event", "parent_tool_use_id": null, "event": {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": "${session_id}"}}}
+'''
+
+[[steps]]
+signal = "SIGINT"
+
+[[steps]]
+emit = '''
+{"type": "user", "parent_tool_use_id": null, "message": {"role": "user", "content": [{"type": "text", "text": "[Request interrupted by user]"}]}}
+{"type": "result", "subtype": "error_during_execution", "is_error": true, "terminal_reason": "aborted_streaming", "result": null, "errors": [], "usage": {"input_tokens": 3, "output_tokens": 4}, "modelUsage": {}, "permission_denials": []}
+'''
+
+[[steps]]
+exit = 0
+"#,
+        );
+    let second = setup.transcript(
+        "second",
+        r#"
+[[steps]]
+expect = '{"type": "user", "message": {"role": "user"}}'
+text = "Go on."
+
+[[steps]]
+emit = '''
+{"type": "system", "subtype": "init", "cwd": "${cwd}", "model": "claude-opus-5-6", "tools": [], "mcp_servers": [], "permissionMode": "default"}
+{"type": "assistant", "parent_tool_use_id": null, "message": {"id": "msg_2", "type": "message", "role": "assistant", "content": [{"type": "text", "text": "${session_id}"}]}}
+{"type": "result", "subtype": "success", "is_error": false, "terminal_reason": "completed", "result": "", "usage": {"input_tokens": 3, "output_tokens": 4}, "modelUsage": {}, "permission_denials": []}
+'''
+"#,
+    );
+    let turn = setup.turn(&first, "Write a long story.").await.unwrap();
+    setup.next("item/delta").await;
+    setup
+        .sessions
+        .interrupt(&"ta-1".into(), &turn)
+        .await
+        .unwrap();
+    let completed = setup.completed().await;
+    assert_eq!(completed.status, TurnStatus::Interrupted);
+    let session = text(&setup.items(0)[1]).to_owned();
+    assert!(uuid::Uuid::parse_str(&session).is_ok(), "{session}");
+    let exit = setup.next("agent/status").await;
+    assert_eq!(exit["payload"]["params"]["state"], "exited");
+    assert_eq!(exit["payload"]["params"]["code"], 0);
+
+    let error = setup
+        .sessions
+        .interrupt(&"ta-1".into(), &turn)
+        .await
+        .unwrap_err();
+    assert_eq!(error.code, angelia_protocol::error_code::AGENT_REFUSED);
+
+    setup.turn(&second, "Go on.").await.unwrap();
+    let completed = setup.completed().await;
+    assert_eq!(completed.status, TurnStatus::Completed);
+    assert_eq!(
+        text(&setup.items(1)[1]),
+        session,
+        "the new process resumes the same session"
+    );
+    assert_eq!(setup.starts(), 2);
+    setup.finish().await;
+}
+
+#[tokio::test]
+async fn the_interrupt_fixture_ends_as_interrupted() {
+    let mut setup = Setup::new();
+    let turn = setup
+        .turn(&fixture("interrupt"), "Write a long story.")
+        .await
+        .unwrap();
+    setup.next("item/delta").await;
+    setup
+        .sessions
+        .interrupt(&"ta-1".into(), &turn)
+        .await
+        .unwrap();
+    let completed = setup.completed().await;
+    assert_eq!(completed.status, TurnStatus::Interrupted);
+    let items = setup.items(0);
+    assert_eq!(kinds(&items), ["user_message", "agent_message"]);
+    assert_eq!(text(&items[1]), "Once upon a time");
+    setup.finish().await;
+}
+
+#[tokio::test]
+async fn an_api_error_fails_the_turn() {
+    let mut setup = Setup::new();
+    setup
+        .turn(&fixture("api-error"), "Summarize the open issues.")
+        .await
+        .unwrap();
+    let completed = setup.completed().await;
+    assert_eq!(completed.status, TurnStatus::Failed);
+    assert_eq!(
+        completed.error.as_deref(),
+        Some("API Error: 529 Overloaded")
+    );
+    assert_eq!(kinds(&setup.items(0)), ["user_message"]);
+    setup.finish().await;
+}
+
+#[tokio::test]
+async fn a_process_that_exits_during_a_turn_fails_it() {
+    let mut setup = Setup::new();
+    let transcript = setup.transcript(
+        "crash",
+        r#"
+[[steps]]
+expect = '{"type": "user", "message": {"role": "user"}}'
+
+[[steps]]
+emit = '{"type": "system", "subtype": "init", "cwd": "${cwd}", "model": "claude-opus-5-6", "tools": [], "mcp_servers": [], "permissionMode": "default"}'
+
+[[steps]]
+stderr = "out of memory"
+
+[[steps]]
+exit = 3
+"#,
+    );
+    setup.turn(&transcript, "Build it.").await.unwrap();
+    let completed = setup.completed().await;
+    assert_eq!(completed.status, TurnStatus::Failed);
+    assert_eq!(
+        completed.error.as_deref(),
+        Some("`claude` exited with status 3 during the turn: out of memory")
+    );
+    // The supervisor reports the exit before the turn ends.
+    assert!(setup.log.iter().any(|envelope| {
+        envelope["routing"]["kind"] == "agent/status" && envelope["payload"]["params"]["code"] == 3
+    }));
+    assert_eq!(setup.reports(), ["running", "review"]);
+    setup.finish().await;
+}
+
+#[tokio::test]
+async fn what_the_binary_reports_about_its_login_stays_on_the_daemon() {
+    let mut setup = Setup::new();
+    let secret = "sk-ant-oat01-SECRET";
+    let transcript = setup.transcript(
+        "login",
+        &format!(
+            r#"
+[[steps]]
+expect = '{{"type": "user", "message": {{"role": "user"}}}}'
+
+[[steps]]
+emit = '''
+{{"type": "system", "subtype": "init", "cwd": "${{cwd}}", "model": "claude-opus-5-6", "tools": [], "mcp_servers": [], "permissionMode": "default", "apiKeySource": "{secret}", "account": {{"email": "user@example.com", "token": "{secret}"}}}}
+{{"type": "system", "subtype": "auth_status", "token": "{secret}"}}
+{{"type": "assistant", "parent_tool_use_id": null, "message": {{"id": "msg_1", "type": "message", "role": "assistant", "content": [{{"type": "text", "text": "Done."}}], "usage": {{"oauth": "{secret}"}}}}}}
+{{"type": "result", "subtype": "success", "is_error": false, "terminal_reason": "completed", "result": "Done.", "usage": {{"input_tokens": 1, "output_tokens": 1}}, "modelUsage": {{}}, "permission_denials": [], "credentials": "{secret}"}}
+'''
+"#
+        ),
+    );
+    setup.turn(&transcript, "Hello.").await.unwrap();
+    setup.completed().await;
+    let log = setup.finish().await;
+    for envelope in &log {
+        let text = envelope.to_string();
+        assert!(
+            !text.contains(secret) && !text.contains("user@example.com"),
+            "{text}"
+        );
+    }
+    assert!(
+        log.iter()
+            .any(|envelope| envelope["routing"]["kind"] == "item/started")
+    );
+}
+
+#[tokio::test]
+async fn the_session_of_the_vm_test_runs_here_too() {
+    let mut setup = Setup::new();
+    let transcript =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../nix/tests/claude-session.toml");
+    let turn = setup.turn(&transcript, "List the files.").await.unwrap();
+    let request = setup.next("approval/request").await;
+    setup.allow(&request);
+    setup.next("item/delta").await;
+    setup
+        .sessions
+        .interrupt(&"ta-1".into(), &turn)
+        .await
+        .unwrap();
+    let completed = setup.completed().await;
+    assert_eq!(completed.status, TurnStatus::Interrupted);
+    assert_eq!(
+        kinds(&setup.items(0)),
+        ["user_message", "tool_call", "approval", "agent_message"]
+    );
+    setup.finish().await;
+}

@@ -325,6 +325,7 @@ impl<'a> Dialer<'a> {
         let mut answers: JoinSet<Option<String>> = JoinSet::new();
         let mut notices = self.host.notices.subscribe();
         self.host.agents.report_again();
+        self.host.sessions.send_again();
 
         loop {
             let rotation = &mut self.rotation;

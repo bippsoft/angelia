@@ -17,6 +17,8 @@
         # The fake agent installs its fixture transcripts, and its tests read them.
         ../crates/angelia-fake-agent/transcripts
         ../crates/angelia-fake-agent/tests/transcripts
+        # The daemon's tests replay the session of the NixOS VM test.
+        ../nix/tests/claude-session.toml
       ];
 
       src = lib.fileset.toSource {

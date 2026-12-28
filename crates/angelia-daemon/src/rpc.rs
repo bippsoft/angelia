@@ -12,6 +12,12 @@
 //! is an invalid request, as ADR 0008 requires of a receiver. Notifications
 //! and responses get no answer.
 //!
+//! `thread/read`, `turn/start` and `turn/interrupt` of ADR 0008 go to the
+//! [`Sessions`] of ADR 0070, under the task the thread is named by, and a
+//! client's response to `approval/request` or `ask/request` goes to the
+//! request it answers. A turn runs in the environment `environment/resolve`
+//! resolved last for its task, or resolves it first.
+//!
 //! A `task/archived` notification from the coordinator stops the agent of
 //! the task under ADR 0065, and `environment/resolve` is refused while the
 //! agent of its task runs, since ADR 0061 relies on no agent running in a
@@ -27,13 +33,15 @@ use std::path::Path;
 use std::sync::Arc;
 
 use angelia_protocol::agent::TaskArchived;
+use angelia_protocol::environment::FlakeShell;
 use angelia_protocol::environment::{
     EnvironmentResolveParams, EnvironmentStatus, EnvrcApproveParams,
 };
 use angelia_protocol::method::{
     EnvironmentResolve, EnvironmentStatusNotice, EnvrcApprove, NotificationMethod, RepositoryList,
-    RepositoryRegister, RequestMethod, TaskArchivedNotice, WorkspaceCreate, WorkspaceDiffRead,
-    WorkspaceRemove,
+    RepositoryRegister, RequestMethod, TaskArchivedNotice, ThreadRead, ThreadReadParams,
+    TurnInterrupt, TurnInterruptParams, TurnStart, TurnStartParams, WorkspaceCreate,
+    WorkspaceDiffRead, WorkspaceRemove,
 };
 use angelia_protocol::repository::{
     RepositoryListParams, RepositoryListResult, RepositoryRegisterParams, Vcs,
@@ -47,13 +55,14 @@ use angelia_protocol::{
 };
 use serde_json::Value;
 
-use crate::agent::Supervisor;
+use crate::agent::{Supervisor, claude};
 use crate::enroll::EnrollError;
 use crate::environment::envrc::Approvals;
 use crate::environment::fallback::Fallback;
 use crate::environment::flake::DevShells;
-use crate::environment::{self, EnvironmentError, Project, Sources};
+use crate::environment::{self, EnvironmentError, Project, ResolvedEnvironment, Sources};
 use crate::repository::{Registry, Tools};
+use crate::session::{Sessions, TurnContext};
 use crate::workspace::Workspaces;
 
 /// The state the daemon answers requests from, read from the state
@@ -64,6 +73,7 @@ pub struct Host {
     pub approvals: Approvals,
     pub devshells: DevShells,
     pub agents: Supervisor,
+    pub sessions: Sessions,
     pub fallback: Fallback,
     /// The text of each notification the daemon sends on its own, which
     /// the open connection passes to the coordinator.
@@ -71,13 +81,21 @@ pub struct Host {
 }
 
 /// How many notifications wait for a slow connection before it misses some.
-const NOTICES: usize = 64;
+/// A turn streams one `item/delta` per chunk of text, and the
+/// `item/updated` that ends each item carries its whole text again.
+const NOTICES: usize = 1024;
 
 impl Host {
     pub fn load(state: &Path, tools: Tools) -> Result<Self, EnrollError> {
         let notices = tokio::sync::broadcast::channel(NOTICES).0;
+        let agents = Supervisor::new(tools.agents.clone(), state, notices.clone());
+        let claude = claude::Options {
+            relay: std::env::current_exe().ok(),
+            sockets: state.join("mcp"),
+        };
         Ok(Self {
-            agents: Supervisor::new(tools.agents.clone(), state, notices.clone()),
+            sessions: Sessions::new(agents.clone(), claude, notices.clone()),
+            agents,
             registry: Registry::load(state, tools)?,
             workspaces: Workspaces::load(state)?,
             approvals: Approvals::load(state)?,
@@ -128,13 +146,19 @@ pub async fn answer(host: Arc<Host>, text: String) -> Option<String> {
         Ok(Message::Notification(notification)) => {
             if notification.method == TaskArchivedNotice::NAME {
                 match params::<TaskArchived>(notification.params) {
-                    Ok(archived) => host.agents.archived(&archived.task).await,
+                    Ok(archived) => {
+                        host.agents.archived(&archived.task).await;
+                        host.sessions.archived(&archived.task);
+                    }
                     Err(error) => eprintln!("Ignored a `task/archived`: {}.", error.message),
                 }
             }
             return None;
         }
-        Ok(Message::Response(_)) => return None,
+        Ok(Message::Response(response)) => {
+            host.sessions.respond(response);
+            return None;
+        }
         // A frame that did not decode has no id to read.
         Err(error) => Response::error(
             envelope.routing.request.clone(),
@@ -218,47 +242,44 @@ async fn call(host: &Host, routing: &Routing, request: Request) -> Result<Value,
         }
         EnvironmentResolve::NAME => {
             let params: EnvironmentResolveParams = params(request.params)?;
-            let workspace = workspace_of(host, &params.task).await?;
-            if host.agents.is_running(&params.task) {
-                return Err(EnvironmentError::Refused(format!(
-                    "the agent of task {} runs, so stop it before its environment resolves again",
-                    params.task
-                ))
-                .to_error_object());
-            }
-            let sources = Sources {
-                approvals: &host.approvals,
-                devshells: &host.devshells,
-                fallback: &host.fallback,
-                tools: registry.tools(),
-            };
-            let repository = registry.get(&workspace.repository);
-            let project = Project {
-                shell: repository
-                    .as_ref()
-                    .and_then(|repository| repository.shell.as_deref()),
-                packages: repository
-                    .as_ref()
-                    .map_or(&[], |repository| repository.packages.as_slice()),
-            };
-            let status = |status: &EnvironmentStatus| host.environment_status(routing, status);
-            let (resolved, flake) =
-                environment::resolve(&sources, &workspace, project, params.rebuild, &status)
-                    .await
-                    .map_err(|error| {
-                        eprintln!("Refused the environment of task {}: {error}.", params.task);
-                        error.to_error_object()
-                    })?;
-            println!(
-                "Resolved the environment of task {} from its {:?} with {} variables set and {} removed.",
-                params.task,
-                resolved.source,
-                resolved.set.len(),
-                resolved.unset.len()
-            );
+            let (resolved, flake) = resolve(host, routing, &params.task, params.rebuild).await?;
             let mut environment = resolved.describe(params.task);
             environment.flake = flake;
             result::<EnvironmentResolve>(&environment)
+        }
+        ThreadRead::NAME => {
+            let _: ThreadReadParams = params(request.params)?;
+            let task = thread_of(routing)?;
+            result::<ThreadRead>(&host.sessions.read(&task))
+        }
+        TurnStart::NAME => {
+            let params: TurnStartParams = params(request.params)?;
+            let task = thread_of(routing)?;
+            let workspace = workspace_of(host, &task).await?;
+            let environment = match host.sessions.environment(&task) {
+                Some(environment) => environment,
+                None => resolve(host, routing, &task, false).await?.0,
+            };
+            let context = TurnContext {
+                workspace,
+                environment,
+            };
+            let started = host
+                .sessions
+                .turn(&routing.tenant, &task, params, context)
+                .await
+                .inspect_err(|error| {
+                    eprintln!("Refused a turn of task {task}: {}.", error.message);
+                })?;
+            println!("Started turn {} of task {task}.", started.turn);
+            result::<TurnStart>(&started)
+        }
+        TurnInterrupt::NAME => {
+            let params: TurnInterruptParams = params(request.params)?;
+            let task = thread_of(routing)?;
+            host.sessions.interrupt(&task, &params.turn).await?;
+            println!("Interrupted turn {} of task {task}.", params.turn);
+            result::<TurnInterrupt>(&())
         }
         EnvrcApprove::NAME => {
             let params: EnvrcApproveParams = params(request.params)?;
@@ -284,6 +305,68 @@ async fn call(host: &Host, routing: &Routing, request: Request) -> Result<Value,
             format!("the method `{method}` is not available on this daemon"),
         )),
     }
+}
+
+/// Resolves the environment of `task` in its workspace, and keeps it for
+/// the task's next turn.
+async fn resolve(
+    host: &Host,
+    routing: &Routing,
+    task: &TaskId,
+    rebuild: bool,
+) -> Result<(ResolvedEnvironment, Option<FlakeShell>), ErrorObject> {
+    let registry = &host.registry;
+    let workspace = workspace_of(host, task).await?;
+    if host.agents.is_running(task) {
+        return Err(EnvironmentError::Refused(format!(
+            "the agent of task {task} runs, so stop it before its environment resolves again"
+        ))
+        .to_error_object());
+    }
+    let sources = Sources {
+        approvals: &host.approvals,
+        devshells: &host.devshells,
+        fallback: &host.fallback,
+        tools: registry.tools(),
+    };
+    let repository = registry.get(&workspace.repository);
+    let project = Project {
+        shell: repository
+            .as_ref()
+            .and_then(|repository| repository.shell.as_deref()),
+        packages: repository
+            .as_ref()
+            .map_or(&[], |repository| repository.packages.as_slice()),
+    };
+    let status = |status: &EnvironmentStatus| host.environment_status(routing, status);
+    let (resolved, flake) = environment::resolve(&sources, &workspace, project, rebuild, &status)
+        .await
+        .map_err(|error| {
+            eprintln!("Refused the environment of task {task}: {error}.");
+            error.to_error_object()
+        })?;
+    println!(
+        "Resolved the environment of task {task} from its {:?} with {} variables set and {} removed.",
+        resolved.source,
+        resolved.set.len(),
+        resolved.unset.len()
+    );
+    host.sessions.resolved(task, resolved.clone());
+    Ok((resolved, flake))
+}
+
+/// The task the thread of a session method is named by, under ADR 0068.
+fn thread_of(routing: &Routing) -> Result<TaskId, ErrorObject> {
+    routing
+        .thread
+        .as_ref()
+        .map(|thread| TaskId::from(thread.as_str()))
+        .ok_or_else(|| {
+            ErrorObject::new(
+                error_code::INVALID_REQUEST,
+                format!("`{}` needs the task in `routing.thread`", routing.kind),
+            )
+        })
 }
 
 /// The workspace of `task`, whose environment the environment methods
@@ -355,13 +438,13 @@ mod tests {
         let answer = parse(answer_in(
             &temp,
             routed(
-                "thread/read",
-                json!({"jsonrpc": "2.0", "id": 7, "method": "thread/read"}),
+                "model/list",
+                json!({"jsonrpc": "2.0", "id": 7, "method": "model/list"}),
             ),
         ));
         assert_eq!(
             answer["routing"],
-            json!({"tenant": "default", "daemon": "d-1", "kind": "thread/read", "client": "cl-1", "request": 7})
+            json!({"tenant": "default", "daemon": "d-1", "kind": "model/list", "client": "cl-1", "request": 7})
         );
         assert_eq!(answer["payload"]["id"], 7);
         assert_eq!(

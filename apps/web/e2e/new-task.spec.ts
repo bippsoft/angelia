@@ -197,7 +197,7 @@ test("creates a task from the keyboard and shows its preparation", async ({
   const turn = daemon.received.find((call) => call.method === "turn/start");
   expect(turn).toEqual({
     method: "turn/start",
-    params: { text: "Fix the search\non the docs site" },
+    params: { text: "Fix the search\non the docs site", agent: "claude" },
     thread: taskId,
   });
 });

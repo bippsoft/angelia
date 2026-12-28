@@ -28,6 +28,17 @@ export const test = base.extend<{
   baseURL: async ({ coordinator, passkeys }, use) => {
     await use(passkeys ? coordinator.localUrl : coordinator.url);
   },
+  // Chromium on macOS holds a tab's main thread the first time a password
+  // field in that tab takes focus, for 1.5 to 28 s on a loaded host and for
+  // every tab running at once. The login and setup screens focus their
+  // password field as they render, which froze the redirect to `/login` past
+  // the 5 s wait of `toHaveURL`. Focusing one here spends the stall before
+  // any assertion waits, and a later focus in the tab takes no time.
+  page: async ({ page }, use) => {
+    await page.setContent('<input type="password" aria-label="Warm-up">');
+    await page.getByLabel("Warm-up").focus();
+    await use(page);
+  },
 });
 
 /** The connection status in the shell header. */

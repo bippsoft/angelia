@@ -14,7 +14,7 @@ use angelia_protocol::environment::EnvironmentSource;
 use angelia_protocol::method::TurnStartParams;
 use angelia_protocol::repository::Vcs;
 use angelia_protocol::session::{
-    FileChangeKind, Item, ItemContent, ItemStatus, TodoStatus, Turn, TurnId, TurnStatus,
+    FileChangeKind, Item, ItemContent, ItemStatus, Mode, TodoStatus, Turn, TurnId, TurnStatus,
 };
 use angelia_protocol::workspace::Workspace;
 use angelia_protocol::{Id, Response, TenantId};
@@ -145,6 +145,21 @@ impl Setup {
         transcript: &Path,
         text: &str,
     ) -> Result<TurnId, angelia_protocol::ErrorObject> {
+        let params = TurnStartParams {
+            text: text.to_owned(),
+            agent: Some("claude".to_owned()),
+            ..TurnStartParams::default()
+        };
+        self.turn_with(transcript, params).await
+    }
+
+    /// Starts a turn with `params`, whose process, if it starts one,
+    /// replays `transcript`.
+    async fn turn_with(
+        &self,
+        transcript: &Path,
+        params: TurnStartParams,
+    ) -> Result<TurnId, angelia_protocol::ErrorObject> {
         let context = TurnContext {
             workspace: self.workspace.clone(),
             environment: ResolvedEnvironment {
@@ -155,11 +170,6 @@ impl Setup {
                 )]),
                 unset: BTreeSet::new(),
             },
-        };
-        let params = TurnStartParams {
-            text: text.to_owned(),
-            agent: Some("claude".to_owned()),
-            ..TurnStartParams::default()
         };
         self.sessions
             .turn(&TenantId::from("default"), &"ta-1".into(), params, context)
@@ -1185,23 +1195,308 @@ async fn the_browser_tests_serve_the_threads_of_the_fixtures() {
     setup.finish().await;
 }
 
-#[test]
-fn a_turn_with_controls_harness_list_does_not_report_is_refused() {
-    let plain = TurnStartParams {
-        text: "Hello.".into(),
-        mode: Some(angelia_protocol::session::Mode::Build),
+/// The params of a turn that names `model` and `mode`.
+fn controls(text: &str, model: Option<&str>, mode: Option<Mode>) -> TurnStartParams {
+    TurnStartParams {
+        text: text.to_owned(),
+        agent: Some("claude".to_owned()),
+        model: model.map(str::to_owned),
+        mode,
         ..TurnStartParams::default()
+    }
+}
+
+/// `turns` turns that each report the model and permission mode of the
+/// flags and the session id as their text.
+fn flag_turns(turns: usize) -> String {
+    let turn = r#"
+[[steps]]
+expect = '{"type": "user", "message": {"role": "user"}}'
+
+[[steps]]
+emit = '''
+{"type": "system", "subtype": "init", "cwd": "${cwd}", "model": "${model}", "tools": [], "mcp_servers": [], "permissionMode": "${permission_mode}"}
+{"type": "assistant", "parent_tool_use_id": null, "message": {"id": "msg_1", "type": "message", "role": "assistant", "content": [{"type": "text", "text": "${session_id}"}]}}
+{"type": "assistant", "parent_tool_use_id": null, "message": {"id": "msg_2", "type": "message", "role": "assistant", "content": [{"type": "text", "text": "${effort}"}]}}
+{"type": "result", "subtype": "success", "is_error": false, "terminal_reason": "completed", "result": "", "usage": {"input_tokens": 3, "output_tokens": 4}, "modelUsage": {}, "permission_denials": []}
+'''
+"#;
+    format!(
+        "[vars]\nmodel = \"{OPUS}\"\neffort = \"unset\"\n{}",
+        turn.repeat(turns)
+    )
+}
+
+const OPUS: &str = "claude-opus-5-6";
+const SONNET: &str = "claude-sonnet-5-6";
+
+#[tokio::test]
+async fn a_change_of_model_level_or_mode_restarts_claude_with_resume() {
+    let mut setup = Setup::new();
+    let one = setup.transcript("one", &flag_turns(1));
+    let two = setup.transcript("two", &flag_turns(2));
+
+    setup.turn(&one, "Look around.").await.unwrap();
+    let first = setup.completed().await;
+    assert_eq!(first.status, TurnStatus::Completed);
+    assert_eq!((first.model.as_deref(), first.mode), (Some(OPUS), None));
+    let session = text(&setup.items(0)[1]).to_owned();
+    assert_eq!(text(&setup.items(0)[2]), "unset");
+
+    // Each change starts a process that resumes the session with new flags,
+    // and each turn keeps what the turns before it chose.
+    let changes = [
+        (
+            controls("Plan.", None, Some(Mode::Plan)),
+            OPUS,
+            "unset",
+            Mode::Plan,
+        ),
+        (
+            controls("Switch.", Some(SONNET), None),
+            SONNET,
+            "unset",
+            Mode::Plan,
+        ),
+        (
+            TurnStartParams {
+                thinking: Some("high".into()),
+                ..controls("Think.", None, None)
+            },
+            SONNET,
+            "high",
+            Mode::Plan,
+        ),
+        (
+            controls("Build.", None, Some(Mode::Build)),
+            SONNET,
+            "high",
+            Mode::Build,
+        ),
+    ];
+    let count = changes.len();
+    for (index, (params, ran_on, effort, ran_in)) in changes.into_iter().enumerate() {
+        let transcript = if index + 1 == count { &two } else { &one };
+        setup.turn_with(transcript, params).await.unwrap();
+        let turn = setup.completed().await;
+        assert_eq!(turn.status, TurnStatus::Completed, "{turn:?}");
+        assert_eq!(turn.model.as_deref(), Some(ran_on));
+        assert_eq!(turn.mode, Some(ran_in));
+        let items = setup.items(index + 1);
+        assert_eq!(text(&items[1]), session);
+        assert_eq!(text(&items[2]), effort);
+        assert_eq!(setup.starts(), index + 2);
+    }
+
+    // The same choice again keeps the process.
+    setup
+        .turn_with(&two, controls("Again.", None, Some(Mode::Build)))
+        .await
+        .unwrap();
+    let last = setup.completed().await;
+    assert_eq!(last.status, TurnStatus::Completed);
+    assert_eq!(last.model.as_deref(), Some(SONNET));
+    assert_eq!(last.thinking.as_deref(), Some("high"));
+    assert_eq!(setup.starts(), count + 1);
+
+    let thread = setup.sessions.read(&"ta-1".into());
+    assert_eq!(
+        (
+            thread.model.as_deref(),
+            thread.thinking.as_deref(),
+            thread.mode
+        ),
+        (Some(SONNET), Some("high"), Some(Mode::Build))
+    );
+    // A stop for a restart reports no state, so each turn reports its own
+    // `running` and `review` and nothing else.
+    assert_eq!(setup.reports(), ["running", "review"].repeat(count + 2));
+    let restarts = setup
+        .log
+        .iter()
+        .filter(|envelope| {
+            envelope["routing"]["kind"] == "agent/status"
+                && envelope["payload"]["params"]["stopped"] == "restart"
+        })
+        .count();
+    assert_eq!(restarts, count);
+    setup.finish().await;
+}
+
+#[tokio::test]
+async fn plan_only_declines_a_file_change_without_asking() {
+    let mut setup = Setup::new();
+    setup
+        .turn_with(
+            &fixture("plan-only"),
+            controls("Plan a notes file.", Some(SONNET), Some(Mode::Plan)),
+        )
+        .await
+        .unwrap();
+    let declined = setup.next("approval/declined").await;
+    let completed = setup.completed().await;
+    assert_eq!(completed.status, TurnStatus::Completed, "{completed:?}");
+    assert_eq!(completed.model.as_deref(), Some(SONNET));
+    assert_eq!(completed.mode, Some(Mode::Plan));
+
+    let items = setup.items(0);
+    assert_eq!(
+        kinds(&items),
+        ["user_message", "diff", "approval", "agent_message"]
+    );
+    assert_eq!(items[1].status, ItemStatus::Failed);
+    let ItemContent::Approval(approval) = &items[2].content else {
+        panic!("expected an approval, got {:?}", items[2]);
     };
-    assert!(super::unsupported(&plain).is_ok());
-    let plan = TurnStartParams {
-        model: Some("claude-opus-5-6".into()),
-        mode: Some(angelia_protocol::session::Mode::Plan),
-        ..plain
+    assert_eq!(items[2].status, ItemStatus::Completed);
+    let decision = approval.decision.as_ref().unwrap();
+    assert_eq!(decision.option, "deny");
+    assert_eq!(decision.rule, None);
+    assert_eq!(
+        declined["payload"]["params"],
+        json!({"task": "ta-1", "item": items[2].id, "reason": "plan_only"})
+    );
+    // No rule was asked for and no client was asked, and the task never
+    // waited.
+    let log = setup.finish().await;
+    for kind in ["rule/match", "approval/request"] {
+        assert!(
+            !log.iter()
+                .any(|envelope| envelope["routing"]["kind"] == kind),
+            "{kind} was sent"
+        );
+    }
+    assert!(!log.iter().any(|envelope| {
+        envelope["routing"]["kind"] == "task/report"
+            && envelope["payload"]["params"]["state"] == "waiting"
+    }));
+}
+
+#[tokio::test]
+async fn a_plan_only_turn_in_another_mode_is_stopped() {
+    let mut setup = Setup::new();
+    let transcript = setup.transcript(
+        "default-mode",
+        r#"
+[[steps]]
+expect = '{"type": "user", "message": {"role": "user"}}'
+
+[[steps]]
+emit = '{"type": "system", "subtype": "init", "cwd": "${cwd}", "model": "claude-opus-5-6", "tools": [], "mcp_servers": [], "permissionMode": "default"}'
+
+[[steps]]
+signal = "SIGINT"
+
+[[steps]]
+emit = '{"type": "result", "subtype": "error_during_execution", "is_error": true, "terminal_reason": "aborted_streaming", "result": null, "errors": [], "usage": {"input_tokens": 3, "output_tokens": 0}, "modelUsage": {}, "permission_denials": []}'
+
+[[steps]]
+exit = 0
+"#,
+    );
+    setup
+        .turn_with(&transcript, controls("Plan it.", None, Some(Mode::Plan)))
+        .await
+        .unwrap();
+    let completed = setup.completed().await;
+    assert_eq!(completed.status, TurnStatus::Failed);
+    assert_eq!(
+        completed.error.as_deref(),
+        Some(
+            "`claude` reported the permission mode `default` in Plan only, so the daemon stopped the turn"
+        )
+    );
+    setup.finish().await;
+}
+
+#[test]
+fn a_turn_with_an_unknown_model_or_level_is_refused() {
+    let known = TurnStartParams {
+        thinking: Some("xhigh".into()),
+        ..controls("Hello.", Some(OPUS), Some(Mode::Plan))
     };
-    let error = super::unsupported(&plan).unwrap_err();
+    assert!(super::unsupported(&known).is_ok());
+    let level = TurnStartParams {
+        thinking: Some("--dangerously-skip-permissions".into()),
+        ..known.clone()
+    };
+    let error = super::unsupported(&level).unwrap_err();
     assert_eq!(error.code, angelia_protocol::error_code::INVALID_PARAMS);
     assert_eq!(
         error.message,
-        "claude on this daemon takes no `model` or the mode `plan`, since `harness/list` reports none of them"
+        "claude on this daemon offers no thinking level `--dangerously-skip-permissions`"
     );
+    let model = TurnStartParams {
+        model: Some("opus".into()),
+        ..known
+    };
+    let error = super::unsupported(&model).unwrap_err();
+    assert_eq!(error.code, angelia_protocol::error_code::INVALID_PARAMS);
+    assert_eq!(
+        error.message,
+        "claude on this daemon offers no model `opus`"
+    );
+}
+
+#[test]
+fn the_models_carry_the_effort_levels_and_one_default() {
+    let models = super::models();
+    let ids: Vec<&str> = models.iter().map(|model| model.id.as_str()).collect();
+    assert_eq!(
+        ids,
+        [
+            "claude-fable-5-2",
+            "claude-opus-5-6",
+            "claude-sonnet-5-6",
+            "claude-haiku-5-5"
+        ]
+    );
+    let defaults: Vec<&str> = models
+        .iter()
+        .filter(|model| model.default)
+        .map(|model| model.id.as_str())
+        .collect();
+    assert_eq!(defaults, [OPUS]);
+    for model in &models {
+        let levels: Vec<&str> = model.levels.iter().map(|level| level.id.as_str()).collect();
+        assert_eq!(levels, ["low", "medium", "high", "xhigh", "max"]);
+        assert_eq!(model.default_level, None);
+    }
+}
+
+#[test]
+fn the_flags_follow_the_choice() {
+    let build = super::Choice::default();
+    assert_eq!(build.args(), ["--permission-mode", "manual"]);
+    let plan = super::Choice {
+        model: Some(SONNET.into()),
+        thinking: Some("max".into()),
+        mode: Some(Mode::Plan),
+    };
+    assert_eq!(
+        plan.args(),
+        [
+            "--permission-mode",
+            "plan",
+            "--model=claude-sonnet-5-6",
+            "--effort=max",
+            "--disallowedTools=Write,Edit,MultiEdit,NotebookEdit,ExitPlanMode",
+        ]
+    );
+    // A build turn and a turn that names no mode share a process, and a
+    // change of any member does not.
+    let named = super::Choice {
+        mode: Some(Mode::Build),
+        ..build.clone()
+    };
+    assert!(build.serves(&named));
+    assert!(!build.serves(&plan));
+    assert!(!build.serves(&super::Choice {
+        thinking: Some("low".into()),
+        ..build.clone()
+    }));
+    assert!(!plan.serves(&super::Choice {
+        mode: Some(Mode::Plan),
+        ..build
+    }));
 }

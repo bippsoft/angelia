@@ -14,6 +14,14 @@
 //! pinned `claude` 2.1.356 reports as `default` in its `init` line, and the
 //! flag wins over a mode a settings file chooses.
 //!
+//! Under ADR 0083 each turn carries the model, effort and mode the task
+//! chose last. `claude` takes them only on its command line, so a turn that
+//! changes one stops the idle process and starts one that resumes the
+//! session. Plan only runs with `--permission-mode plan` and without the
+//! file change tools, the permission prompt tool declines a file change
+//! without asking, and a turn whose `init` line reports another mode is
+//! stopped.
+//!
 //! The login stays inside the binary on the daemon host. No credential is
 //! passed to the process, and only the members [`stream`] reads leave the
 //! daemon.
@@ -30,6 +38,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
+use angelia_protocol::agent::AgentStop;
+use angelia_protocol::harness::{HarnessModel, ThinkingLevel};
 use angelia_protocol::method::TurnStartParams;
 use angelia_protocol::session::{Item, ItemContent, ItemStatus, Mode, Turn, TurnId, TurnStatus};
 use angelia_protocol::task::TaskState;
@@ -57,6 +67,79 @@ const ENV: [(&str, &str); 2] = [
     ("CLAUDE_CODE_ENABLE_TASKS", "0"),
     ("CLAUDE_CODE_MCP_AUTO_BACKGROUND_MS", "0"),
 ];
+
+/// The tools a Plan only process starts without, under ADR 0083. The first
+/// four change files, and `ExitPlanMode` would leave the planning mode
+/// within the session. The pinned `claude` offers neither `MultiEdit` nor
+/// `ExitPlanMode` in print mode, and the list names them for a later
+/// version. A call of one that still reaches the permission prompt tool is
+/// declined without asking.
+const PLAN_DISALLOWED: [&str; 5] = ["Write", "Edit", "MultiEdit", "NotebookEdit", "ExitPlanMode"];
+
+/// A model `harness/list` reports for Claude Code.
+struct Model {
+    /// The full name, which `--model` takes and the `init` line reports.
+    id: &'static str,
+    name: &'static str,
+    /// Whether the pinned `claude` starts with it when no `--model` names
+    /// one.
+    default: bool,
+}
+
+/// The models of the pinned `claude` 2.1.356, which lists none itself.
+/// Each is the full name the `init` line reports for one alias the help
+/// text names, and ADR 0083 records how they were observed.
+const MODELS: [Model; 4] = [
+    Model {
+        id: "claude-fable-5-2",
+        name: "Fable 5.2",
+        default: false,
+    },
+    Model {
+        id: "claude-opus-5-6",
+        name: "Opus 5.6",
+        default: true,
+    },
+    Model {
+        id: "claude-sonnet-5-6",
+        name: "Sonnet 5.6",
+        default: false,
+    },
+    Model {
+        id: "claude-haiku-5-5",
+        name: "Haiku 5.5",
+        default: false,
+    },
+];
+
+/// The values of `--effort`, which the help text of the pinned `claude`
+/// lists and the binary checks. They are the thinking levels of every
+/// model, and the binary's own default is not reported.
+const LEVELS: [&str; 5] = ["low", "medium", "high", "xhigh", "max"];
+
+/// The models `harness/list` reports for Claude Code, each with the levels
+/// of `--effort`.
+pub fn models() -> Vec<HarnessModel> {
+    MODELS
+        .iter()
+        .map(|model| HarnessModel {
+            id: model.id.to_owned(),
+            name: model.name.to_owned(),
+            description: None,
+            default: model.default,
+            hidden: false,
+            levels: LEVELS
+                .iter()
+                .map(|level| ThinkingLevel {
+                    id: (*level).to_owned(),
+                    name: (*level).to_owned(),
+                    description: None,
+                })
+                .collect(),
+            default_level: None,
+        })
+        .collect()
+}
 
 /// How long a permission prompt waits for a client under ADR 0074.
 pub const PROMPT_TIMEOUT: Duration = Duration::from_secs(24 * 60 * 60);
@@ -97,6 +180,7 @@ pub fn adapter(supervisor: Supervisor, recorder: Recorder, options: Options) -> 
             started: false,
         }),
         process: tokio::sync::Mutex::new(None),
+        choice: Mutex::default(),
     })
 }
 
@@ -106,6 +190,9 @@ struct Claude {
     options: Options,
     mapper: Arc<Mutex<Mapper>>,
     session: Mutex<Session>,
+    /// The model, level and mode the task's turns chose last, which every later
+    /// turn carries again.
+    choice: Mutex<Choice>,
     /// The process that runs, held while a turn starts so two turns cannot
     /// start one process each.
     process: tokio::sync::Mutex<Option<Process>>,
@@ -123,32 +210,84 @@ struct Session {
 struct Process {
     stdin: ChildStdin,
     exit: watch::Receiver<Option<Exit>>,
+    /// The model, level and mode the process was started with.
+    choice: Choice,
+    /// The task that maps standard output, which ends after the process.
+    reader: tokio::task::JoinHandle<()>,
+}
+
+/// What the turns of a task chose. Each member is absent until a turn names
+/// it, and `claude` then starts with its own default.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct Choice {
+    model: Option<String>,
+    thinking: Option<String>,
+    mode: Option<Mode>,
+}
+
+impl Choice {
+    /// This choice with what `params` names in place of it.
+    fn with(&self, params: &TurnStartParams) -> Choice {
+        Choice {
+            model: params.model.clone().or_else(|| self.model.clone()),
+            thinking: params.thinking.clone().or_else(|| self.thinking.clone()),
+            mode: params.mode.or(self.mode),
+        }
+    }
+
+    fn plan(&self) -> bool {
+        self.mode == Some(Mode::Plan)
+    }
+
+    /// The flags of a process in this choice. `--permission-mode` is `plan`
+    /// for Plan only, which also starts without [`PLAN_DISALLOWED`], and
+    /// `manual` for the default approval mode. Each flag with a value is one
+    /// argument, so a value can never be read as a flag of its own.
+    fn args(&self) -> Vec<String> {
+        let mode = if self.plan() { "plan" } else { "manual" };
+        let mut args = vec!["--permission-mode".to_owned(), mode.to_owned()];
+        if let Some(model) = &self.model {
+            args.push(format!("--model={model}"));
+        }
+        if let Some(level) = &self.thinking {
+            args.push(format!("--effort={level}"));
+        }
+        if self.plan() {
+            args.push(format!("--disallowedTools={}", PLAN_DISALLOWED.join(",")));
+        }
+        args
+    }
+
+    /// Whether a process started with `self` serves a turn that chose
+    /// `next`. A build turn and a turn that names no mode both run in the
+    /// default mode.
+    fn serves(&self, next: &Choice) -> bool {
+        self.model == next.model && self.thinking == next.thinking && self.plan() == next.plan()
+    }
 }
 
 fn refused(message: String) -> ErrorObject {
     ErrorObject::new(error_code::AGENT_REFUSED, message)
 }
 
-/// Refuses a turn that names a model, a thinking level or Plan only, which
-/// `harness/list` does not report for Claude Code until issue #142 builds
-/// them. A turn in Plan only must not run in the default mode instead.
+/// Refuses a turn whose model or thinking level `harness/list` does not
+/// report for Claude Code, so no value from a client reaches the command
+/// line unchecked.
 fn unsupported(params: &TurnStartParams) -> Result<(), ErrorObject> {
-    let named = [
-        params.model.as_ref().map(|_| "`model`"),
-        params.thinking.as_ref().map(|_| "`thinking`"),
-        (params.mode == Some(Mode::Plan)).then_some("the mode `plan`"),
-    ];
-    let named: Vec<&str> = named.into_iter().flatten().collect();
-    if named.is_empty() {
-        return Ok(());
+    let invalid = |message: String| Err(ErrorObject::new(error_code::INVALID_PARAMS, message));
+    if let Some(model) = params.model.as_deref()
+        && !MODELS.iter().any(|known| known.id == model)
+    {
+        return invalid(format!("claude on this daemon offers no model `{model}`"));
     }
-    Err(ErrorObject::new(
-        error_code::INVALID_PARAMS,
-        format!(
-            "claude on this daemon takes no {}, since `harness/list` reports none of them",
-            named.join(" or ")
-        ),
-    ))
+    if let Some(level) = params.thinking.as_deref()
+        && !LEVELS.contains(&level)
+    {
+        return invalid(format!(
+            "claude on this daemon offers no thinking level `{level}`"
+        ));
+    }
+    Ok(())
 }
 
 impl Claude {
@@ -160,9 +299,14 @@ impl Claude {
         self.session.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
+    fn choice(&self) -> MutexGuard<'_, Choice> {
+        self.choice.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
     /// The arguments for a process that serves permission prompts on
-    /// `socket`, and that starts or resumes the session.
-    fn args(&self, relay: &Path, socket: &Path) -> Vec<String> {
+    /// `socket`, that starts or resumes the session, and that runs with the
+    /// model, level and mode of `choice`.
+    fn args(&self, relay: &Path, socket: &Path, choice: &Choice) -> Vec<String> {
         let config = mcp_config(relay, socket, self.options.prompt_timeout);
         let session = self.session();
         let session_flag = if session.started {
@@ -170,7 +314,7 @@ impl Claude {
         } else {
             "--session-id"
         };
-        [
+        let mut args: Vec<String> = [
             "-p",
             "--input-format",
             "stream-json",
@@ -178,8 +322,6 @@ impl Claude {
             "stream-json",
             "--verbose",
             "--include-partial-messages",
-            "--permission-mode",
-            "manual",
             "--permission-prompt-tool",
             &format!("mcp__{}__{}", permission::SERVER, permission::TOOL),
             "--mcp-config",
@@ -190,11 +332,14 @@ impl Claude {
             &session.id,
         ]
         .map(str::to_owned)
-        .to_vec()
+        .to_vec();
+        args.extend(choice.args());
+        args
     }
 
-    /// Starts `claude` for `context` with its permission server.
-    fn spawn(&self, context: &TurnContext) -> Result<Process, ErrorObject> {
+    /// Starts `claude` for `context` with its permission server, in the
+    /// model, level and mode of `choice`.
+    fn spawn(&self, context: &TurnContext, choice: &Choice) -> Result<Process, ErrorObject> {
         let relay = self.options.relay.as_deref().ok_or_else(|| {
             refused("the daemon cannot name its own binary, which serves the permission prompts of `claude`".to_owned())
         })?;
@@ -209,7 +354,7 @@ impl Claude {
         }
         let launch = Launch {
             agent: Agent::Claude,
-            args: self.args(relay, &socket),
+            args: self.args(relay, &socket, choice),
             env: ENV
                 .iter()
                 .map(|(name, value)| ((*name).to_owned(), (*value).to_owned()))
@@ -237,7 +382,7 @@ impl Claude {
                 timeout: self.options.prompt_timeout,
             }),
         ));
-        tokio::spawn(read(
+        let reader = tokio::spawn(read(
             io.stdout,
             io.exit.clone(),
             Arc::clone(&self.mapper),
@@ -247,7 +392,27 @@ impl Claude {
         Ok(Process {
             stdin: io.stdin,
             exit: io.exit,
+            choice: choice.clone(),
+            reader,
         })
+    }
+
+    /// Ends the process in `slot` before a new one starts. A process that
+    /// still runs between turns but was started with another model, level or mode
+    /// is stopped for a restart, which reports no task state. Either way the
+    /// old reader finishes first, so its end of the process cannot end the
+    /// turn of the new one.
+    async fn retire(&self, slot: &mut Option<Process>) {
+        let Some(old) = slot.take() else {
+            return;
+        };
+        if old.exit.borrow().is_none() {
+            let _ = self
+                .supervisor
+                .stop(self.recorder.task(), AgentStop::Restart)
+                .await;
+        }
+        let _ = old.reader.await;
     }
 
     /// Binds a new socket in the sockets directory, which only the daemon's
@@ -277,6 +442,7 @@ impl Adapter for Claude {
         params: TurnStartParams,
     ) -> Result<TurnId, ErrorObject> {
         unsupported(&params)?;
+        let choice = self.choice().with(&params);
         let text = params.text;
         let mut process = self.process.lock().await;
         if let Some(turn) = &self.mapper().turn {
@@ -286,11 +452,15 @@ impl Adapter for Claude {
                 self.recorder.task()
             )));
         }
-        let fresh = process
-            .as_ref()
-            .is_none_or(|process| process.exit.borrow().is_some());
+        // The pinned `claude` takes its model, effort and permission mode
+        // only on the command line, so a turn that changes one starts a new
+        // process that resumes the session.
+        let fresh = process.as_ref().is_none_or(|process| {
+            process.exit.borrow().is_some() || !process.choice.serves(&choice)
+        });
         if fresh {
-            *process = Some(self.spawn(&context)?);
+            self.retire(&mut process).await;
+            *process = Some(self.spawn(&context, &choice)?);
         } else {
             self.supervisor
                 .report(self.recorder.task(), TaskState::Running);
@@ -299,12 +469,15 @@ impl Adapter for Claude {
             return Err(refused("no `claude` process runs".to_owned()));
         };
 
+        // The choice holds for later turns once a process runs in it.
+        *self.choice() = choice.clone();
+
         let turn = Turn {
             id: self.recorder.turn_id(),
             status: TurnStatus::InProgress,
-            model: self.mapper().model(),
-            thinking: None,
-            mode: None,
+            model: choice.model.clone().or_else(|| self.mapper().model()),
+            thinking: choice.thinking.clone(),
+            mode: choice.mode,
             usage: None,
             error: None,
             items: Vec::new(),
@@ -316,7 +489,7 @@ impl Adapter for Claude {
             content: ItemContent::UserMessage { text: text.clone() },
         };
         self.recorder.item_started(&turn.id, &prompt);
-        self.mapper().start(turn.clone(), fresh);
+        self.mapper().start(turn.clone(), fresh, choice.plan());
 
         let session = self.session().id.clone();
         let line = json!({

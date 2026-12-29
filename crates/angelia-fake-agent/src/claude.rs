@@ -49,15 +49,17 @@ struct Args {
     partial: bool,
     replay: bool,
     model: Option<String>,
+    permission_mode: Option<String>,
+    effort: Option<String>,
     session_id: Option<String>,
 }
 
 /// Flags that take a value and that the fake agent accepts and ignores.
 const IGNORED_VALUE_FLAGS: &[&str] = &[
-    "--permission-mode",
     "--permission-prompts",
     "--tools",
     "--allowedTools",
+    "--disallowedTools",
 ];
 
 /// Flags without a value that the fake agent accepts and ignores.
@@ -91,6 +93,8 @@ fn parse_args(args: &[OsString]) -> Result<Args, Failure> {
             "--mcp-config" => parsed.mcp_config.push(value()?),
             "--permission-prompt-tool" => parsed.prompt_tool = Some(value()?),
             "--model" => parsed.model = Some(value()?),
+            "--permission-mode" => parsed.permission_mode = Some(value()?),
+            "--effort" => parsed.effort = Some(value()?),
             "--session-id" | "--resume" => parsed.session_id = Some(value()?),
             flag if IGNORED_FLAGS.contains(&flag) => {}
             flag if IGNORED_VALUE_FLAGS.contains(&flag) => {
@@ -120,6 +124,21 @@ impl Claude {
         let args = parse_args(args)?;
         if let Some(model) = &args.model {
             s.vars.set("model", model.clone().into());
+        }
+        // The `init` line of the pinned binary reports `manual` as
+        // `default`, and every other mode by its own name.
+        if let Some(mode) = &args.permission_mode {
+            let reported = if mode == "manual" {
+                "default"
+            } else {
+                mode.as_str()
+            };
+            s.vars.set("permission_mode", reported.into());
+        }
+        // The `init` line reports no effort, so only a transcript that asks
+        // for it shows the flag.
+        if let Some(effort) = &args.effort {
+            s.vars.set("effort", effort.clone().into());
         }
         let session_id = match (&args.session_id, s.vars.get("session_id")) {
             (Some(id), _) => id.clone(),
@@ -552,11 +571,19 @@ mod tests {
             "TodoWrite",
             "--resume",
             "abc",
+            "--permission-mode",
+            "plan",
+            "--model=claude-sonnet-5-6",
+            "--effort=max",
+            "--disallowedTools=Write,Edit",
         ]);
         let parsed = args(&list).unwrap();
         assert!(parsed.partial && !parsed.replay);
         assert_eq!(parsed.mcp_config, ["{}"]);
         assert_eq!(parsed.session_id.as_deref(), Some("abc"));
+        assert_eq!(parsed.permission_mode.as_deref(), Some("plan"));
+        assert_eq!(parsed.model.as_deref(), Some("claude-sonnet-5-6"));
+        assert_eq!(parsed.effort.as_deref(), Some("max"));
         assert!(args(&["-p", "--verbose", "--unknown"]).is_err());
     }
 

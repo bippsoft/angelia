@@ -80,7 +80,11 @@ async fn codex_reports_its_models_and_levels_and_keeps_them() {
             .contains("holds no `claude`"),
         "{claude:?}"
     );
-    assert!(claude.models.is_empty() && claude.modes.is_empty());
+    // Its models and modes are the daemon's own for the pinned `claude`,
+    // so they are listed either way.
+    assert_eq!(claude.models, crate::agent::claude::models());
+    assert_eq!(claude.models.len(), 4);
+    assert_eq!(claude.modes, [Mode::Build, Mode::Plan]);
 
     let codex = &listed[1];
     assert!(codex.ready, "{codex:?}");

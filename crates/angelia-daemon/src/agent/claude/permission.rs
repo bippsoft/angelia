@@ -12,7 +12,9 @@
 //! A call for `AskUserQuestion` becomes an `ask/request`, and its answers
 //! return as an `allow` whose `updatedInput` holds an `answers` object keyed
 //! by question text. Every other call becomes an `approval/request`. While
-//! either waits the task is `waiting`. A call that `claude` cancels, or one
+//! either waits the task is `waiting`. In Plan only a file change, or a call
+//! that would leave the planning mode, is declined without asking and
+//! reported with `approval/declined` under ADR 0083. A call that `claude` cancels, or one
 //! still open when the connection closes, is withdrawn, and its item fails.
 //!
 //! Under ADR 0074 every call is answered before the tool timeout the adapter
@@ -28,10 +30,11 @@ use std::time::Duration;
 
 use angelia_protocol::ErrorObject;
 use angelia_protocol::approval::{
-    ApprovalOption, ApprovalOptionKind, ApprovalParams, ApprovalPrompt,
+    ApprovalDecision, ApprovalDeclined, ApprovalOption, ApprovalOptionKind, ApprovalParams,
+    ApprovalPrompt, ApprovalScope, DeclineReason,
 };
 use angelia_protocol::ask::{AskParams, Choice, Question};
-use angelia_protocol::method::{AskRequest, RequestMethod};
+use angelia_protocol::method::{ApprovalDeclinedNotice, AskRequest, RequestMethod};
 use angelia_protocol::session::{Approval, AskForm, Item, ItemContent, ItemStatus, TurnId};
 use angelia_protocol::task::TaskState;
 use serde_json::{Map, Value, json};
@@ -319,7 +322,7 @@ async fn decide(context: &Context, arguments: &Value) -> Value {
         .and_then(Value::as_str)
         .unwrap_or_default()
         .to_owned();
-    let (turn, call, title, rule) = {
+    let (turn, call, title, rule, plan) = {
         let mut mapper = context.mapper();
         let Some(turn) = mapper.turn.as_ref().map(|turn| turn.id.clone()) else {
             return deny("No turn of this task is running.");
@@ -327,11 +330,12 @@ async fn decide(context: &Context, arguments: &Value) -> Value {
         let call = mapper.tool_item(&tool_use_id, &tool, &input);
         mapper.tool_status(&tool_use_id, ItemStatus::Pending);
         let rule = mapper.rule_call(&tool, &input);
-        (turn, call, mapper.title(&tool, &input), rule)
+        (turn, call, mapper.title(&tool, &input), rule, mapper.plan)
     };
     if tool == "AskUserQuestion" {
         return ask(context, turn, &input).await;
     }
+    let declined = plan && super::PLAN_DISALLOWED.contains(&tool.as_str());
 
     let prompt = ApprovalPrompt {
         call,
@@ -357,6 +361,9 @@ async fn decide(context: &Context, arguments: &Value) -> Value {
         ],
         scopes: approval::scopes(&rule),
     };
+    if declined {
+        return decline(context, &turn, prompt);
+    }
     let item = Item {
         id: context.recorder.item_id(),
         status: ItemStatus::Pending,
@@ -403,6 +410,39 @@ async fn decide(context: &Context, arguments: &Value) -> Value {
             .tool_status(&tool_use_id, ItemStatus::InProgress);
     }
     decision
+}
+
+/// Declines a file change of a Plan only turn without asking, under
+/// ADR 0080 and ADR 0083, or a call that would leave the planning mode. The
+/// approval item is recorded as answered with `deny`, and
+/// `approval/declined` takes the denial to the coordinator's audit log. No
+/// rule is matched and no client is asked.
+fn decline(context: &Context, turn: &TurnId, prompt: ApprovalPrompt) -> Value {
+    let item = Item {
+        id: context.recorder.item_id(),
+        status: ItemStatus::Completed,
+        content: ItemContent::Approval(Approval {
+            prompt,
+            decision: Some(ApprovalDecision {
+                option: DENY.to_owned(),
+                scope: ApprovalScope::Once,
+                rule: None,
+            }),
+        }),
+    };
+    context.recorder.item_started(turn, &item);
+    context
+        .recorder
+        .report::<ApprovalDeclinedNotice>(&ApprovalDeclined {
+            task: context.recorder.task().clone(),
+            item: item.id,
+            reason: DeclineReason::PlanOnly,
+        });
+    println!(
+        "Declined a file change of task {} in Plan only.",
+        context.recorder.task()
+    );
+    deny("Plan only permits no file changes, so Angelia declined this call without asking.")
 }
 
 /// Asks the user the questions of an `AskUserQuestion` call.

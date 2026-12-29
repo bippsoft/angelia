@@ -159,6 +159,63 @@ fn bash_denied_continues_the_turn() {
 }
 
 #[test]
+fn plan_only_reports_the_flags_and_takes_a_declined_write() {
+    let mut flags = FULL.to_vec();
+    flags.extend([
+        "--permission-mode",
+        "plan",
+        "--model=claude-sonnet-5-6",
+        "--disallowedTools=Write,Edit,MultiEdit,NotebookEdit,ExitPlanMode",
+    ]);
+    let mut agent = Agent::claude(&fixture("claude", "plan-only"), &flags);
+    agent.prompt("Plan a notes file.");
+    let call = agent.next_call();
+    assert_eq!(call["params"]["arguments"]["tool_name"], "Write");
+    agent.server().answer(
+        &call,
+        json!({"behavior": "deny", "message": "Plan only permits no file changes."}),
+    );
+    agent.close_stdin();
+    let run = agent.finish();
+    assert_eq!(run.code, Some(0), "{}", run.stderr);
+
+    let report = check_claude(&run, &ALL);
+    assert_eq!(report.kinds, covers("claude", "plan-only"));
+    let init = run
+        .lines
+        .iter()
+        .find(|line| line["subtype"] == "init")
+        .unwrap();
+    assert_eq!(init["permissionMode"], "plan");
+    assert_eq!(init["model"], "claude-sonnet-5-6");
+    let refused = &tool_result(&run, "toolu_01plan")["message"]["content"][0];
+    assert_eq!(refused["is_error"], true);
+    assert_eq!(last_result(&report)["terminal_reason"], "completed");
+}
+
+#[test]
+fn the_default_mode_is_reported_as_default() {
+    let mut flags = FULL.to_vec();
+    flags.extend(["--permission-mode", "manual"]);
+    let mut agent = Agent::claude(&fixture("claude", "plan-only"), &flags);
+    agent.prompt("Plan a notes file.");
+    let call = agent.next_call();
+    agent
+        .server()
+        .answer(&call, json!({"behavior": "deny", "message": "Not now."}));
+    agent.close_stdin();
+    let run = agent.finish();
+    assert_eq!(run.code, Some(0), "{}", run.stderr);
+    let init = run
+        .lines
+        .iter()
+        .find(|line| line["subtype"] == "init")
+        .unwrap();
+    assert_eq!(init["permissionMode"], "default");
+    assert_eq!(init["model"], "claude-opus-5-6");
+}
+
+#[test]
 fn bash_denied_with_interrupt_stops_the_turn() {
     let mut agent = Agent::claude(&fixture("claude", "bash-approval"), FULL);
     agent.prompt("List the files in the workspace.");

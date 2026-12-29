@@ -7,9 +7,9 @@
 //! asks again does not start a process each time, and a later answer
 //! reflects a change of the account or the pinned version.
 //!
-//! Claude Code reports no models, no levels and no modes until issue #142
-//! confirms them for the pinned `claude`, and its adapter refuses a turn
-//! that names one.
+//! Claude Code lists no models itself, so the daemon reports the models it
+//! carries for the pinned `claude` under ADR 0083, with no thinking levels,
+//! and both modes.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -18,7 +18,7 @@ use std::time::{Duration, Instant};
 use angelia_protocol::harness::{Harness, HarnessListResult, HarnessModel};
 use angelia_protocol::session::Mode;
 
-use crate::agent::{Agent, Supervisor, codex};
+use crate::agent::{Agent, Supervisor, claude, codex};
 
 /// How long the daemon waits for the App Server to list its models. It is
 /// shorter than the 30 s a client waits for an answer under ADR 0046, so a
@@ -76,8 +76,8 @@ impl Harnesses {
             name: "Claude Code".to_owned(),
             ready: error.is_none(),
             error: error.map(|error| error.to_string()),
-            models: Vec::new(),
-            modes: Vec::new(),
+            models: claude::models(),
+            modes: vec![Mode::Build, Mode::Plan],
         }
     }
 

@@ -2,6 +2,7 @@
 
 - Status: Accepted
 - Date: 2026-12-29
+- Amended: 2026-12-29, the Claude Code paragraph superseded by ADR 0083
 
 ## Context
 
@@ -24,7 +25,7 @@ This record was written from the committed schema, the fixtures and this reposit
 
 **Model and level ids.** A model's id is its Codex `model`, since that is the value `thread/start` reports and the adapter records on each turn, so the composer can match the thread's model against the list. Its name is `displayName`, and an empty `description` is left out. Each `supportedReasoningEfforts` entry becomes a level whose id and name are its `reasoningEffort`, and `defaultReasoningEffort` is the default level, as ADR 0060 decides.
 
-**Claude Code.** Until issue #142 confirms the controls for the pinned `claude`, Claude Code reports no models, no levels and no modes, and it is ready when its binary is in the agent directory. Its adapter refuses a turn that names `model`, `thinking` or the mode `plan` with invalid params, so a client that ignores the list never gets a default-mode turn in place of Plan only.
+**Claude Code.** [ADR 0083](0083-claude-code-turn-controls.md) supersedes this paragraph, and Claude Code now reports its models, levels and modes. Until issue #142 confirms the controls for the pinned `claude`, Claude Code reports no models, no levels and no modes, and it is ready when its binary is in the agent directory. Its adapter refuses a turn that names `model`, `thinking` or the mode `plan` with invalid params, so a client that ignores the list never gets a default-mode turn in place of Plan only.
 
 **Turns.** The adapter trait takes the whole `TurnStartParams`. The Codex adapter keeps the model, effort and mode the task chose last, and a turn that leaves a member out keeps the earlier choice. Every turn sends the chosen `model` and `effort`, also to a process that resumed the thread. A Plan only turn sends the `readOnly` sandbox policy. A build turn sends the `workspaceWrite` policy when the last policy the process received was `readOnly`, and otherwise sends none, so the thread's own sandbox holds as ADR 0071 decides. The choice is kept only once Codex accepts the turn. The recorder stores `thinking` and `mode` on each `Turn` and the latest of each on the `Thread`, beside the existing `model`, so `thread/read` shows the task's current choice. A Codex thread reports its starting effort as `reasoningEffort`, which the adapter records until a turn names another.
 

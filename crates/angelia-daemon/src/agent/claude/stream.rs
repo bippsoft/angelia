@@ -33,6 +33,11 @@ pub struct Mapper {
     pub interrupting: bool,
     /// The approvals and questions the user has not answered yet.
     pub waiting: usize,
+    /// Whether the running turn is in Plan only.
+    pub plan: bool,
+    /// Why the daemon stopped a Plan only turn whose `init` line reported
+    /// another permission mode, which fails the turn.
+    mode_error: Option<String>,
     model: Option<String>,
     /// The session id the last line named.
     session_id: Option<String>,
@@ -81,6 +86,8 @@ impl Mapper {
             turn: None,
             interrupting: false,
             waiting: 0,
+            plan: false,
+            mode_error: None,
             model: None,
             session_id: None,
             cost: 0.0,
@@ -112,16 +119,43 @@ impl Mapper {
     }
 
     /// Starts `turn`, which the adapter has recorded, for a new process or
-    /// the one that runs. A new process counts its cost from zero.
-    pub fn start(&mut self, turn: Turn, fresh: bool) {
+    /// the one that runs, in Plan only when `plan` holds. A new process
+    /// counts its cost from zero.
+    pub fn start(&mut self, turn: Turn, fresh: bool, plan: bool) {
         if fresh {
             self.cost = 0.0;
         }
         self.turn = Some(turn);
+        self.plan = plan;
+        self.mode_error = None;
         self.interrupting = false;
         self.api_error = None;
         self.open = None;
         self.tools.clear();
+    }
+
+    /// Stops a Plan only turn whose `init` line reports the permission mode
+    /// `mode` rather than `plan`, so the turn never runs in another mode.
+    /// The interrupt ends the process, and the turn fails with the reason.
+    fn check_mode(&mut self, mode: Option<&str>) {
+        if !self.plan || self.turn.is_none() || mode == Some("plan") || self.mode_error.is_some() {
+            return;
+        }
+        self.mode_error = Some(format!(
+            "`claude` reported the permission mode `{}` in Plan only, so the daemon stopped the turn",
+            mode.unwrap_or("none")
+        ));
+        eprintln!(
+            "Stopping the Plan only turn of task {}, whose permission mode is `{}`.",
+            self.recorder.task(),
+            mode.unwrap_or("none")
+        );
+        if let Err(error) = self.supervisor.interrupt(self.recorder.task()) {
+            eprintln!(
+                "Cannot stop the turn of task {}: {error}.",
+                self.recorder.task()
+            );
+        }
     }
 
     fn turn_id(&self) -> Option<TurnId> {
@@ -139,6 +173,7 @@ impl Mapper {
                     if let Some(model) = line.get("model").and_then(Value::as_str) {
                         self.model = Some(model.to_owned());
                     }
+                    self.check_mode(line.get("permissionMode").and_then(Value::as_str));
                     if let Some(cwd) = line.get("cwd").and_then(Value::as_str) {
                         let cwd = cwd.trim_end_matches('/').to_owned();
                         if !self.roots.contains(&cwd) {
@@ -475,14 +510,18 @@ impl Mapper {
             .get("terminal_reason")
             .and_then(Value::as_str)
             .is_some_and(|reason| reason.starts_with("aborted"));
-        turn.status = if self.interrupting || aborted {
+        turn.status = if self.mode_error.is_some() {
+            TurnStatus::Failed
+        } else if self.interrupting || aborted {
             TurnStatus::Interrupted
         } else if errored {
             TurnStatus::Failed
         } else {
             TurnStatus::Completed
         };
-        if turn.status == TurnStatus::Failed {
+        if let Some(error) = self.mode_error.take() {
+            turn.error = Some(error);
+        } else if turn.status == TurnStatus::Failed {
             let errors = line
                 .get("errors")
                 .and_then(Value::as_array)
@@ -546,7 +585,10 @@ impl Mapper {
         let Some(mut turn) = self.turn.take() else {
             return Step::Continue;
         };
-        if self.interrupting {
+        if let Some(error) = self.mode_error.take() {
+            turn.status = TurnStatus::Failed;
+            turn.error = Some(error);
+        } else if self.interrupting {
             turn.status = TurnStatus::Interrupted;
         } else {
             turn.status = TurnStatus::Failed;

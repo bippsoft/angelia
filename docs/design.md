@@ -195,3 +195,4 @@ Angelia is in prerelease. No version numbers are cut until these milestones are 
 | [0085](adr/0085-reasons-a-landing-stopped.md) | Reasons a landing stopped |
 | [0086](adr/0086-approval-dock-and-ask-form.md) | Approval dock and ask form |
 | [0087](adr/0087-composer-and-status-line.md) | Composer and status line |
+| [0088](adr/0088-review-view.md) | Review view |

@@ -1916,3 +1916,299 @@ dialog::backdrop {
 .question-text {
   width: 100%;
 }
+
+/*
+ * The review view of ADR 0088. The toolbar and the file list sit on
+ * `layer_1`, each file reuses the colors of `.file-diff`, a draft comment
+ * takes the `warning` border on `warning_tint` as the mockup draws it, and
+ * the open form takes the `accent` border. The badges that count drafts
+ * take the `warning` fill with the `background` text.
+ */
+.view:has(> .review) {
+  padding: 0;
+}
+
+.review {
+  display: flex;
+  flex-direction: column;
+  min-height: 100%;
+}
+
+.review-toolbar {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 16px;
+  background: var(--color-layer_1);
+  border-bottom: 1px solid var(--color-border_0);
+}
+
+.review-totals {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 0 auto 0 0;
+}
+
+.review button:not(.link, [type="submit"], .review-file-head),
+.review .segmented button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: normal;
+  color: var(--color-foreground);
+  background: var(--color-layer_2);
+  border-color: var(--color-border_2);
+}
+
+.review .segmented {
+  display: inline-flex;
+}
+
+.review .segmented button + button {
+  border-left: 0;
+}
+
+.review .segmented button[aria-pressed="true"] {
+  color: var(--color-on_accent);
+  background: var(--color-accent);
+  border-color: var(--color-accent);
+}
+
+.review-send {
+  display: flex;
+  gap: 8px;
+}
+
+.review-send input {
+  width: 14rem;
+}
+
+.review-send button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.review-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 3px;
+  font-size: 11px;
+  font-weight: bold;
+  color: var(--color-background);
+  background: var(--color-warning);
+}
+
+.review-badge[data-count="0"] {
+  color: var(--color-foreground);
+  background: var(--color-layer_3);
+}
+
+.review > .error,
+.review-sent {
+  margin: 0;
+  padding: 6px 16px;
+  border-bottom: 1px solid var(--color-border_0);
+}
+
+.review-body {
+  flex: 1;
+  display: flex;
+  min-height: 0;
+}
+
+.review-files {
+  flex: 0 0 240px;
+  min-width: 0;
+  padding: 8px 0;
+  border-right: 1px solid var(--color-border_0);
+}
+
+.review-folder-name {
+  margin: 6px 0 2px;
+  padding: 0 10px;
+  font-size: 12px;
+  color: var(--color-muted);
+  overflow-wrap: anywhere;
+}
+
+.review-files ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.review-files li {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 32px;
+  padding: 0 10px;
+  border-left: 2px solid transparent;
+}
+
+.review-files li[aria-current="true"] {
+  background: var(--color-selection);
+  border-left-color: var(--color-accent);
+}
+
+.review-files input[type="checkbox"] {
+  width: auto;
+  accent-color: var(--color-accent);
+}
+
+.review-files .link {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: left;
+  color: var(--color-foreground);
+  text-decoration: none;
+}
+
+.review-files > .card-note {
+  margin: 12px 10px 0;
+}
+
+.review-diffs {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px 16px;
+}
+
+.review-file {
+  border: 1px solid var(--color-border_0);
+}
+
+.review-file-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 32px;
+  padding: 0 10px;
+  font-weight: bold;
+  text-align: left;
+  color: var(--color-foreground);
+  background: var(--color-layer_1);
+  border: 0;
+}
+
+.review-file-head code {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  color: var(--color-foreground);
+}
+
+.review-file[data-viewed] .review-file-head {
+  color: var(--color-muted);
+}
+
+.review-file[data-viewed] .review-file-head .icon {
+  color: var(--color-success);
+}
+
+.review-file-head[aria-expanded="true"] {
+  border-bottom: 1px solid var(--color-border_1);
+}
+
+.review-note {
+  margin: 0;
+  padding: 6px 10px;
+}
+
+.review .file-diff .diff-gutter {
+  cursor: pointer;
+}
+
+.review .file-diff .diff-gutter:hover {
+  color: var(--color-foreground);
+}
+
+.review .file-diff .diff-widget-content {
+  padding: 0;
+  font-family: var(--font-interface);
+  white-space: normal;
+}
+
+.review-thread {
+  display: grid;
+  gap: 6px;
+  padding: 6px 10px;
+}
+
+.review-outside {
+  border-top: 1px solid var(--color-border_1);
+}
+
+.review-comment {
+  padding: 8px 10px;
+  background: var(--color-warning_tint);
+  border: 1px solid var(--color-warning);
+}
+
+.review-comment p {
+  margin: 0;
+}
+
+.review-comment-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--color-warning);
+}
+
+.review-comment-text {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.review-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin: 6px 0 0;
+}
+
+.review-form {
+  gap: 8px;
+  padding: 10px;
+  background: var(--color-layer_1);
+  border: 1px solid var(--color-accent);
+}
+
+.review-lines {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.review-lines label {
+  flex: 0 1 9rem;
+}
+
+@media (max-width: 40rem) {
+  .review-body {
+    flex-direction: column;
+  }
+
+  .review-files {
+    flex: none;
+    border-right: 0;
+    border-bottom: 1px solid var(--color-border_0);
+  }
+}

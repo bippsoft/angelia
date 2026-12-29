@@ -1,29 +1,18 @@
 import type { FileChange } from "@angelia/protocol";
-import { useMemo } from "react";
+import { type ReactNode, useMemo } from "react";
 import {
   Diff,
   type DiffType,
+  type EventMap,
+  type FileData,
   Hunk,
-  parseDiff,
   tokenize,
+  type ViewType,
 } from "react-diff-view";
 import "react-diff-view/style/index.css";
 
 import { HIGHLIGHT_LINE_LIMIT, highlighter, languageOf } from "../highlight.ts";
-
-/**
- * The text `parseDiff` reads for `change`. A `FileChange` starts at its first
- * hunk header, so the file headers are prefixed, with `/dev/null` on the side
- * an added or deleted file lacks, as ADR 0049 describes.
- */
-function diffText(change: FileChange): string {
-  const before = change.change === "add" ? "/dev/null" : `a/${change.path}`;
-  const after =
-    change.change === "delete"
-      ? "/dev/null"
-      : `b/${change.new_path ?? change.path}`;
-  return `--- ${before}\n+++ ${after}\n${change.diff}`;
-}
+import { parseChange } from "../parse-diff.ts";
 
 /**
  * The kind of diff the view draws. The parser reads an added or deleted
@@ -36,16 +25,33 @@ function diffType(change: FileChange): DiffType {
   return change.new_path == null ? "modify" : "rename";
 }
 
+export interface FileDiffProps {
+  change: FileChange;
+  /** The parse of `change` when the caller holds one already. */
+  file?: FileData | undefined;
+  /** `unified` unless the review view of ADR 0088 asks for `split`. */
+  viewType?: ViewType;
+  /** Rows drawn below changes, by change key, such as review comments. */
+  widgets?: Record<string, ReactNode>;
+  /** The keys of the changes drawn as selected. */
+  selectedChanges?: string[];
+  gutterEvents?: EventMap;
+}
+
 /**
- * One file's patch in the unified view of `react-diff-view`, highlighted by
- * the grammar of its extension. A file with no registered grammar or more
- * than 2,000 lines renders without highlighting.
+ * One file's patch in `react-diff-view`, highlighted by the grammar of its
+ * extension. A file with no registered grammar or more than 2,000 lines
+ * renders without highlighting.
  */
-export function FileDiff({ change }: { change: FileChange }) {
-  const file = useMemo(
-    () => (change.diff === "" ? undefined : parseDiff(diffText(change))[0]),
-    [change],
-  );
+export function FileDiff({
+  change,
+  file: parsed,
+  viewType = "unified",
+  widgets,
+  selectedChanges,
+  gutterEvents,
+}: FileDiffProps) {
+  const file = useMemo(() => parsed ?? parseChange(change), [parsed, change]);
   const tokens = useMemo(() => {
     const path = change.new_path ?? change.path;
     const language = languageOf(path);
@@ -70,10 +76,13 @@ export function FileDiff({ change }: { change: FileChange }) {
         <p className="card-note">No lines to show.</p>
       ) : (
         <Diff
-          viewType="unified"
+          viewType={viewType}
           diffType={diffType(change)}
           hunks={file.hunks}
           tokens={tokens}
+          widgets={widgets}
+          selectedChanges={selectedChanges}
+          gutterEvents={gutterEvents}
         >
           {(hunks) =>
             hunks.map((hunk) => <Hunk key={hunk.content} hunk={hunk} />)

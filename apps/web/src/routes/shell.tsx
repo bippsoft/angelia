@@ -38,6 +38,7 @@ import {
   useOffers,
 } from "../new-task.ts";
 import { forgetSent } from "../prompt-history.ts";
+import { resetReviews, usePendingCount } from "../reviews.ts";
 import { useSidebarCommands } from "../sidebar-commands.ts";
 import { resetTasks, TASK_STATES, useTasks } from "../tasks.ts";
 import { SessionFooter } from "./footer.tsx";
@@ -75,6 +76,7 @@ export function Shell() {
       resetNewTasks();
       resetEnvironments();
       forgetSent();
+      resetReviews();
       await navigate({ to: "/login" });
     },
     onError: () => {
@@ -201,7 +203,6 @@ export function Shell() {
 
 /** The views of ADR 0059 that have no data yet, shown and disabled. */
 const LATER_VIEWS: readonly { name: string; icon: IconName }[] = [
-  { name: "Review", icon: "eye" },
   { name: "Terminal", icon: "term" },
   { name: "Preview", icon: "globe" },
   { name: "Repo", icon: "repo" },
@@ -221,6 +222,10 @@ function CenterHeader({ inSettings }: { inSettings: boolean }) {
   const onEnvironment = useLocation({
     select: (location) => location.pathname.endsWith("/environment"),
   });
+  const onReview = useLocation({
+    select: (location) => location.pathname.endsWith("/review"),
+  });
+  const pending = usePendingCount(taskId);
   const state = task === undefined ? undefined : TASK_STATES[task.state];
 
   let title = "angelia";
@@ -261,10 +266,33 @@ function CenterHeader({ inSettings }: { inSettings: boolean }) {
             params={{ taskId }}
             className="tab"
             activeOptions={{ exact: true }}
-            aria-current={!inSettings && !onEnvironment ? "page" : undefined}
+            aria-current={
+              !inSettings && !onEnvironment && !onReview ? "page" : undefined
+            }
           >
             <Icon name="chat" />
             Chat
+          </Link>
+        )}
+        {taskId === undefined ? (
+          <button type="button" className="tab" disabled title="Open a task">
+            <Icon name="eye" />
+            Review
+          </button>
+        ) : (
+          <Link
+            to="/tasks/$taskId/review"
+            params={{ taskId }}
+            className="tab"
+            aria-current={onReview ? "page" : undefined}
+          >
+            <Icon name="eye" />
+            Review
+            {pending !== undefined && pending > 0 && (
+              <span className="review-badge" aria-label={`${pending} pending`}>
+                {pending}
+              </span>
+            )}
           </Link>
         )}
         {LATER_VIEWS.map(({ name, icon }) => (

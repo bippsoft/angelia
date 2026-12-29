@@ -26,6 +26,7 @@ import {
 import { toggleThinking, useThinkingBlocks } from "../chat-settings.ts";
 import { registry } from "../commands.ts";
 import { useThread, watchThread } from "../threads.ts";
+import { ApprovalDock } from "./approval-dock.tsx";
 import { FileDiff } from "./file-diff.tsx";
 
 /** Each item status with its icon and words, and its token in the stylesheet. */
@@ -427,6 +428,7 @@ export function Chat({ task }: { task: Task }) {
           ))}
         </ol>
       )}
+      <ApprovalDock task={task} thread={thread} />
     </section>
   );
 }

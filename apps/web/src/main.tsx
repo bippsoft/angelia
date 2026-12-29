@@ -10,6 +10,7 @@ import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 
 import { initAppearance } from "./appearance.ts";
+import { listenForApprovals } from "./approvals.ts";
 import { listenForShortcuts } from "./commands.ts";
 import { queryClient } from "./connection.ts";
 import { router } from "./router.tsx";
@@ -24,6 +25,7 @@ if (root === null) {
 void initAppearance();
 listenForShortcuts();
 listenForSigning();
+listenForApprovals();
 
 createRoot(root).render(
   <StrictMode>

@@ -9,7 +9,12 @@ import {
   ProtocolClient,
   RpcError,
 } from "@angelia/client";
-import type { DaemonId, Task, TaskState } from "@angelia/protocol";
+import type {
+  ApprovalRule,
+  DaemonId,
+  Task,
+  TaskState,
+} from "@angelia/protocol";
 
 import { type Coordinator, PASSWORD } from "./coordinator.ts";
 
@@ -132,6 +137,11 @@ export class TaskDriver {
         await new Promise((done) => setTimeout(done, 50));
       }
     }
+  }
+
+  /** The tenant's approval rules under ADR 0081, oldest first. */
+  async rules(): Promise<ApprovalRule[]> {
+    return (await this.#client.request("rule/list", {})).rules;
   }
 
   /** Waits until the coordinator answers for `daemon` with -32001. */

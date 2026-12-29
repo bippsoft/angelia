@@ -3,7 +3,8 @@
 // the real daemon of ADR 0047 does, and answers each routed request from a
 // handler the test sets. An answer keeps the routing of its request, and a
 // notification drops `client` and `request`, so the coordinator passes it to
-// every client of the tenant.
+// every client of the tenant. It keeps each answer a client sends to one of
+// its own requests, with the routing the coordinator gave it.
 import type { DaemonId, ErrorObject } from "@angelia/protocol";
 
 import type { Coordinator } from "./coordinator.ts";
@@ -26,6 +27,14 @@ export class Refusal extends Error {
   }
 }
 
+/** A client's answer to a request of the daemon, with the routing it came under. */
+export interface Answer {
+  id: string;
+  routing: Record<string, unknown>;
+  result: unknown;
+  error: ErrorObject | undefined;
+}
+
 type Handler = (params: Record<string, unknown>, received: Received) => unknown;
 
 interface Envelope {
@@ -35,6 +44,8 @@ interface Envelope {
     id?: unknown;
     method?: string;
     params?: Record<string, unknown>;
+    result?: unknown;
+    error?: ErrorObject;
   };
 }
 
@@ -46,6 +57,9 @@ const NodeWebSocket = WebSocket as unknown as new (
 export class FakeDaemon {
   readonly id: DaemonId;
   readonly received: Received[] = [];
+  /** The answers clients sent to the requests of this daemon, in order. */
+  readonly answers: Answer[] = [];
+  readonly #waiting = new Map<string, ((answer: Answer) => void)[]>();
   readonly #url: string;
   readonly #token: string;
   readonly #tenant: string;
@@ -114,13 +128,38 @@ export class FakeDaemon {
 
   /**
    * Sends a request to the clients of the tenant, with `id` as its JSON-RPC
-   * id and its `routing.request`, as `signing/request` uses its nonce.
+   * id and its `routing.request`, as `signing/request` uses its nonce, and on
+   * `thread` if given.
    */
-  request(method: string, params: unknown, id: string): void {
+  request(method: string, params: unknown, id: string, thread?: string): void {
     this.#send(
-      { tenant: this.#tenant, daemon: this.id, kind: method, request: id },
+      {
+        tenant: this.#tenant,
+        daemon: this.id,
+        kind: method,
+        request: id,
+        ...(thread === undefined ? {} : { thread }),
+      },
       { jsonrpc: "2.0", id, method, params },
     );
+  }
+
+  /**
+   * Resolves with the first answer with a result that a client sends to the
+   * request `id`. A client without a handler for the method, such as the
+   * test's own task driver, answers with method not found, and the answers
+   * keep that error too.
+   */
+  answer(id: string): Promise<Answer> {
+    const held = this.answers.find(
+      (answer) => answer.id === id && answer.error === undefined,
+    );
+    if (held !== undefined) return Promise.resolve(held);
+    return new Promise((resolve) => {
+      const waiting = this.#waiting.get(id) ?? [];
+      waiting.push(resolve);
+      this.#waiting.set(id, waiting);
+    });
   }
 
   /** Sends a notification to every client of the tenant, on `thread` if given. */
@@ -147,6 +186,20 @@ export class FakeDaemon {
 
   async #receive(text: string): Promise<void> {
     const { routing, payload } = JSON.parse(text) as Envelope;
+    if (payload.method === undefined && typeof payload.id === "string") {
+      const answer: Answer = {
+        id: payload.id,
+        routing,
+        result: payload.result,
+        error: payload.error,
+      };
+      this.answers.push(answer);
+      if (answer.error !== undefined) return;
+      for (const resolve of this.#waiting.get(payload.id) ?? [])
+        resolve(answer);
+      this.#waiting.delete(payload.id);
+      return;
+    }
     if (payload.method === undefined || payload.id === undefined) return;
     const received: Received = {
       method: payload.method,

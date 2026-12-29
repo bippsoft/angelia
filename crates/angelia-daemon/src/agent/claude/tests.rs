@@ -1193,6 +1193,26 @@ async fn the_browser_tests_serve_the_threads_of_the_fixtures() {
     setup.completed().await;
     browser_thread("claude-todo-write", &setup.sessions.read(&"ta-1".into()));
     setup.finish().await;
+
+    let mut setup = Setup::new();
+    setup
+        .turn(
+            &fixture("ask-user-question"),
+            "Set up storage for the service.",
+        )
+        .await
+        .unwrap();
+    let request = setup.next("ask/request").await;
+    setup.answer(
+        &request,
+        json!({"answers": [{"question": "q1", "choices": ["c1"]}]}),
+    );
+    setup.completed().await;
+    browser_thread(
+        "claude-ask-user-question",
+        &setup.sessions.read(&"ta-1".into()),
+    );
+    setup.finish().await;
 }
 
 /// The params of a turn that names `model` and `mode`.

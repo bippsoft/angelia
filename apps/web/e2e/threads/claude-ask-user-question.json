@@ -1,0 +1,72 @@
+{
+  "id": "ta-1",
+  "model": "claude-opus-5-6",
+  "turns": [
+    {
+      "id": "tu-1",
+      "status": "completed",
+      "model": "claude-opus-5-6",
+      "usage": {
+        "input_tokens": 8206,
+        "cached_input_tokens": 4100,
+        "output_tokens": 60,
+        "context_window": 1000000,
+        "cost_usd": 0.014
+      },
+      "items": [
+        {
+          "id": "it-2",
+          "status": "completed",
+          "content": {
+            "type": "user_message",
+            "text": "Set up storage for the service."
+          }
+        },
+        {
+          "id": "it-4",
+          "status": "completed",
+          "content": {
+            "type": "ask_form",
+            "questions": [
+              {
+                "id": "q1",
+                "header": "Database",
+                "text": "Which database should the service use?",
+                "choices": [
+                  {
+                    "id": "c1",
+                    "label": "SQLite",
+                    "description": "One file next to the service"
+                  },
+                  {
+                    "id": "c2",
+                    "label": "Postgres",
+                    "description": "A separate server"
+                  }
+                ],
+                "multiple": false,
+                "free_text": true
+              }
+            ],
+            "answers": [
+              {
+                "question": "q1",
+                "choices": [
+                  "c1"
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "id": "it-5",
+          "status": "completed",
+          "content": {
+            "type": "agent_message",
+            "text": "The service will use SQLite."
+          }
+        }
+      ]
+    }
+  ]
+}

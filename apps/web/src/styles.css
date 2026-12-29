@@ -1714,3 +1714,205 @@ dialog::backdrop {
   margin: 0;
   color: var(--color-muted);
 }
+
+/*
+ * The approval dock and the ask form of ADR 0086, at the foot of the chat.
+ * A card is a `layer_1` surface. The approval card takes the `warning`
+ * border with a `warning_tint` head, as the Main mockup draws it, and the
+ * question card the `border_1` border. The call, the choices and the fields
+ * sit on `layer_2` with the `border_2` border, and the Recommended chip on
+ * `layer_3`.
+ */
+.approval-dock {
+  display: grid;
+  gap: 10px;
+}
+
+.dock-card {
+  background: var(--color-layer_1);
+  border: 1px solid var(--color-border_1);
+}
+
+.approval-card {
+  border-color: var(--color-warning);
+}
+
+.dock-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-height: 32px;
+  padding: 4px 12px;
+  border-bottom: 1px solid var(--color-border_1);
+}
+
+.approval-card .dock-head {
+  color: var(--color-warning);
+  background: var(--color-warning_tint);
+  border-bottom-color: var(--color-warning);
+}
+
+.approval-card .dock-head strong {
+  color: var(--color-foreground);
+}
+
+.ask-card .dock-head .icon {
+  color: var(--color-accent_text);
+}
+
+.dock-title {
+  flex: 1;
+  font-weight: bold;
+}
+
+.dock-body {
+  display: grid;
+  gap: 10px;
+  padding: 10px 12px;
+}
+
+.dock-body p {
+  margin: 0;
+}
+
+.dock-reason,
+.dock-note,
+.dock-hint {
+  color: var(--color-muted);
+}
+
+.approval-call {
+  margin: 0;
+  padding: 8px 10px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  background: var(--color-layer_2);
+  border: 1px solid var(--color-border_2);
+}
+
+.approval-scope,
+.question {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.approval-scope legend,
+.question legend {
+  float: left;
+  width: 100%;
+  margin-bottom: 4px;
+  padding: 0;
+}
+
+.approval-scope legend {
+  color: var(--color-muted);
+}
+
+.question legend {
+  font-weight: bold;
+}
+
+.scope-choice {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 32px;
+  color: var(--color-foreground);
+  cursor: pointer;
+}
+
+.scope-choice input,
+.question-choice input {
+  width: auto;
+  margin: 0;
+  accent-color: var(--color-accent);
+}
+
+.scope-choice:has(input:disabled) {
+  color: var(--color-muted);
+  cursor: default;
+}
+
+.dock-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.dock-actions button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.dock-actions button.deny {
+  color: var(--color-danger);
+}
+
+.question-header {
+  margin-right: 8px;
+  padding: 0 6px;
+  font-weight: normal;
+  color: var(--color-muted);
+  border: 1px solid var(--color-border_1);
+}
+
+.question-choices {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 8px;
+  width: 100%;
+}
+
+.question-choice {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  min-height: 44px;
+  padding: 8px 10px;
+  color: var(--color-foreground);
+  background: var(--color-layer_2);
+  border: 1px solid var(--color-border_2);
+  cursor: pointer;
+}
+
+.question-choice input {
+  margin-top: 3px;
+}
+
+.question-choice:has(input:checked) {
+  border-color: var(--color-accent);
+}
+
+.choice-text {
+  display: grid;
+  gap: 2px;
+}
+
+.choice-label {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.choice-description {
+  color: var(--color-muted);
+}
+
+/* Muted text falls below 4.5 to 1 on `layer_3`, so the chip takes the text color. */
+.recommended {
+  padding: 0 6px;
+  color: var(--color-foreground);
+  background: var(--color-layer_3);
+  border: 1px solid var(--color-border_2);
+}
+
+.question-text {
+  width: 100%;
+}

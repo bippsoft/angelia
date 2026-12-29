@@ -5,13 +5,15 @@ import { useEffect } from "react";
 import { useLayout } from "../layout.ts";
 import { openTask, TASK_STATES, useTasks } from "../tasks.ts";
 import { Chat } from "./chat.tsx";
+import { Composer } from "./composer.tsx";
 import { LandingStopped } from "./landing-stopped.tsx";
 import { Preparation } from "./preparation.tsx";
 
 /**
  * One task's chat and, for a task created on this page, its preparation
- * above it. The center header names the task and its state, and details
- * mode adds the task's fields below the chat.
+ * above it. The center header names the task and its state, details mode
+ * adds the task's fields below the chat, and the composer of ADR 0087 stays
+ * at the foot of the view.
  */
 export function TaskPage() {
   const view = useTasks();
@@ -66,6 +68,7 @@ export function TaskPage() {
           </dd>
         </dl>
       )}
+      <Composer key={task.id} task={task} />
     </section>
   );
 }

@@ -1,4 +1,4 @@
-import type { EnvironmentPhase } from "@angelia/client";
+import { type EnvironmentPhase, usageLabel } from "@angelia/client";
 import type { Task } from "@angelia/protocol";
 import { Icon } from "@angelia/ui";
 import { Link, useParams } from "@tanstack/react-router";
@@ -7,6 +7,7 @@ import { registry } from "../commands.ts";
 import { BUILD_LOG, useEnvironment } from "../environments.ts";
 import { useLayout } from "../layout.ts";
 import { useTasks } from "../tasks.ts";
+import { useThreadStatus } from "../thread-status.ts";
 
 /**
  * What the open task waits on the user for, from its state and from an
@@ -58,7 +59,7 @@ function EnvironmentAlert({
 /**
  * The inspector of ADR 0059 beside the open view, or its 56 px rail. It holds
  * Waiting on you, which becomes Before landing for a task in review, then the
- * Plan, then context use and cost. It shows the task state and the
+ * Plan, then the context use and cost of ADR 0087. It shows the task state and the
  * environment alert of ADR 0073 until the chat surface supplies approvals,
  * questions and the plan.
  */
@@ -68,6 +69,7 @@ export function Inspector() {
   const task = useTasks().tasks.get(taskId ?? "");
   const phase = useEnvironment(task?.id).record?.phase;
   const count = waitingItems(task, phase);
+  const usage = usageLabel(useThreadStatus(task?.id));
   const badge = count > 0 && (
     <span className="count">
       {count}
@@ -152,7 +154,7 @@ export function Inspector() {
         </section>
       </div>
       <footer className="column-footer">
-        <p className="hint">No context use or cost yet</p>
+        <p className="usage">{usage ?? "No context use or cost yet"}</p>
         {details && (
           <p className="hint">
             {registry.keys("inspector.toggle")} shows or hides the inspector

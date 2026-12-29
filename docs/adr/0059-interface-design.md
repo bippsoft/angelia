@@ -7,6 +7,7 @@
 - Amended: 2026-12-27, the new task button and its form under ADR 0068 in #55
 - Amended: 2026-12-27, the twelve palettes checked against their sources and the default pair in #121
 - Amended: 2026-12-28, the environment segment of the status line and the environment view under ADR 0073 in #61
+- Amended: 2026-12-29, the model segment, the inspector footer and the composer under ADR 0087 in #59
 
 ## Context
 
@@ -114,8 +115,8 @@ Issue #121 shipped the twelve palettes and the default pair. `packages/ui/src/bu
 The first build departs from the Main mockups where the product has no data yet or the mockup left a case open.
 
 - **Session column.** The new task button opens the form of [ADR 0068](0068-task-creation-flow.md) in the center column, which no mockup draws. A row names its task by the last segment of the repository path, since a task carries no title. The footer shows the connection to the coordinator, the user and Log out in place of the host name, because no Account section exists yet to hold logging out.
-- **Center column.** Review, Terminal, Preview, Repo and Agents are disabled tabs. The status line shows the task's agent in place of the model, and it has no branch or change id, since a task carries neither yet. Issue #61 added the environment segment, which [ADR 0073](0073-environment-status-in-the-client.md) describes with the environment view it opens. The font picker is left out while the palette button stays and runs `theme.next`. In Settings the header reads Settings instead of the task title.
-- **Inspector.** No view supplies a section yet. Waiting on you reads the task state alone, so a waiting task shows Answer the agent and a task in review shows Before landing with Review the change. The Plan and the footer show that they have nothing yet. Below 1100 px the inspector collapses to its rail, showing it there lasts until the window changes width, and the stored choice is the one made in a wide window. Below 40 rem the columns stack and the inspector is hidden.
+- **Center column.** Review, Terminal, Preview, Repo and Agents are disabled tabs. The status line shows the task's agent in place of the model, and it has no branch or change id, since a task carries neither yet. Issue #61 added the environment segment, which [ADR 0073](0073-environment-status-in-the-client.md) describes with the environment view it opens. The font picker is left out while the palette button stays and runs `theme.next`. In Settings the header reads Settings instead of the task title. Issue #59 replaced the agent with the model of the latest turn, which falls back to the agent until a turn reports one, under [ADR 0087](0087-composer-and-status-line.md). The branch or change id still waits for a message that reports it.
+- **Inspector.** No view supplies a section yet. Waiting on you reads the task state alone, so a waiting task shows Answer the agent and a task in review shows Before landing with Review the change. The Plan shows that it has nothing yet. Issue #59 filled the footer with context use and cost under ADR 0087, which the status line also shows while the inspector is a rail. Below 1100 px the inspector collapses to its rail, showing it there lasts until the window changes width, and the stored choice is the one made in a wide window. Below 40 rem the columns stack and the inspector is hidden.
 - **Settings.** Settings lists Appearance alone. Its font card names the one pair the build ships, with no picker, as ADR 0064 records.
 - **Details mode.** In a sidebar row the agent and the state label are secondary text. Without details the row keeps the state label for assistive technology only.
 - **Archived tasks.** The state table gives archived no icon, so an archived task opened by its address shows the dot.

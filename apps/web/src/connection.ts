@@ -17,6 +17,7 @@ import {
 import { useSyncExternalStore } from "react";
 
 import { notifyFrom, platform } from "./platform.ts";
+import { forgetSent } from "./prompt-history.ts";
 
 export const api = platform.api;
 
@@ -75,6 +76,19 @@ client.subscribe({
 });
 
 notifyFrom(client);
+
+// A session that expires, is refused or logs out elsewhere takes the
+// device's prompt history with it, as logging out here does.
+client.onState((state) => {
+  if (state.status !== "closed") return;
+  const { kind } = state.reason;
+  if (
+    kind === "session_expired" ||
+    kind === "logged_out" ||
+    kind === "unauthenticated"
+  )
+    forgetSent();
+});
 
 /** Close reasons that send the user back to the login screen. */
 export type LoginReason = "session_expired" | "logged_out" | "unauthenticated";

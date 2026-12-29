@@ -103,11 +103,20 @@ test("close code 4001 sends the user to log in again", async ({
   });
   await logIn(page);
   expect(route).toBeDefined();
+  // An expired session takes the device's prompt history with it.
+  await page.evaluate(() =>
+    localStorage.setItem("angelia.prompt_history.us-1", '["Fix the build."]'),
+  );
   await route?.close({ code: 4001, reason: "session expired" });
   await expect(page).toHaveURL(/\/login\?/);
   await expect(page.getByRole("status")).toHaveText(
     "Your session expired. Log in again.",
   );
+  expect(
+    await page.evaluate(() =>
+      localStorage.getItem("angelia.prompt_history.us-1"),
+    ),
+  ).toBeNull();
 
   await page.getByLabel("Password").fill(PASSWORD);
   await page.getByRole("button", { name: "Log in" }).click();

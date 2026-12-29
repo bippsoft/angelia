@@ -6,6 +6,7 @@
 - Amended: 2026-12-26, thinking blocks, inline diffs and failed tool cards as settings of the user under ADR 0060
 - Amended: 2026-12-28, messages, tool cards and thinking blocks as #56 built them under ADR 0077
 - Amended: 2026-12-29, inline diffs and the todo tree as #57 built them under ADR 0084
+- Amended: 2026-12-29, the status line and the composer with history search as #59 built them under ADR 0087
 
 ## Context
 
@@ -35,6 +36,8 @@ The first slice contains:
 **Amendment under ADR 0077.** Issue #56 built the messages, the tool cards and the thinking blocks as [ADR 0077](0077-chat-messages-tool-cards-and-thinking.md) describes. Each item status colors its card with its own token, a card opens and closes from its head, and the command `thinking.toggle` on `Alt+H` shows or hides thinking blocks. Agent messages show as plain text until a Markdown renderer is chosen. Inline diffs show without syntax highlighting until #57.
 
 **Amendment under ADR 0084.** Issue #57 built the inline diffs and the todo tree as [ADR 0084](0084-inline-diffs-and-the-todo-tree.md) describes. Each file of an edit card is highlighted by the grammar of its extension in the theme's tokens. The plan shows once, as a tree of its latest revision grouped by phase, a step that a revision leaves out unfinished is abandoned, and a plan of more than eight steps folds to its current steps.
+
+**Amendment under ADR 0087.** Issue #59 built the status line and the composer as [ADR 0087](0087-composer-and-status-line.md) describes. The status line shows the model of the latest turn and the environment, and it shows no branch, since a task carries none. Context use and cost show in the inspector footer, and on the status line while the inspector is a rail. Enter sends a prompt as a `turn/start`, Stop interrupts the turn in progress, and the arrow keys and `composer.history` on `Alt+P` search the open thread's prompts and the prompts the device sent.
 
 Later milestones add a subagent roster with per-agent cards, rewind and branching session navigation, effort cycling, a color-blind palette, and handoff to `$EDITOR`, which only the desktop client can offer. A permissive approval mode as the default and shared guest sessions are not adopted.
 

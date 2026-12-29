@@ -2,7 +2,6 @@ import {
   ConnectionClosedError,
   describeClose,
   describeUnsupportedVersion,
-  environmentLabel,
   needsUser,
   UnsupportedVersionError,
 } from "@angelia/client";
@@ -19,7 +18,6 @@ import {
 } from "@tanstack/react-router";
 import { useEffect } from "react";
 
-import { useAppearance } from "../appearance.ts";
 import { registry } from "../commands.ts";
 import {
   api,
@@ -30,12 +28,8 @@ import {
   useProblems,
   useSession,
 } from "../connection.ts";
-import {
-  BUILD_LOG,
-  resetEnvironments,
-  useEnvironment,
-} from "../environments.ts";
-import { toggleDetails, toggleInspector, useLayout } from "../layout.ts";
+import { resetEnvironments } from "../environments.ts";
+import { toggleDetails, toggleInspector } from "../layout.ts";
 import { describeApiError } from "../messages.ts";
 import {
   refreshOffers,
@@ -43,6 +37,7 @@ import {
   resetNewTasks,
   useOffers,
 } from "../new-task.ts";
+import { forgetSent } from "../prompt-history.ts";
 import { useSidebarCommands } from "../sidebar-commands.ts";
 import { resetTasks, TASK_STATES, useTasks } from "../tasks.ts";
 import { SessionFooter } from "./footer.tsx";
@@ -50,6 +45,7 @@ import { Inspector } from "./inspector.tsx";
 import { SettingsNav } from "./settings.tsx";
 import { SigningRequests } from "./signing.tsx";
 import { Sidebar } from "./sidebar.tsx";
+import { StatusLine } from "./status-line.tsx";
 
 /**
  * The three columns of ADR 0059 around every screen that needs a session.
@@ -78,6 +74,7 @@ export function Shell() {
       resetTasks();
       resetNewTasks();
       resetEnvironments();
+      forgetSent();
       await navigate({ to: "/login" });
     },
     onError: () => {
@@ -292,70 +289,6 @@ function CenterHeader({ inSettings }: { inSettings: boolean }) {
         </Link>
       </nav>
     </header>
-  );
-}
-
-/**
- * The environment segment of the status line under ADR 0073. It opens the
- * environment view, and a failed environment opens it at the build log.
- */
-function EnvironmentSegment({ taskId }: { taskId: string }) {
-  const { record } = useEnvironment(taskId);
-  const label =
-    record === undefined ? "not resolved here" : environmentLabel(record);
-  return (
-    <Link
-      to="/tasks/$taskId/environment"
-      params={{ taskId }}
-      hash={record?.phase === "failed" ? BUILD_LOG : undefined}
-      className="segment environment-segment"
-      data-phase={record?.phase}
-      aria-label={`Environment, ${label}`}
-      title={
-        record?.phase === "failed"
-          ? "Open the build log"
-          : "Open the environment"
-      }
-    >
-      <Icon name="env" />
-      {label}
-    </Link>
-  );
-}
-
-/** The status line below the open view. */
-function StatusLine() {
-  const { taskId } = useParams({ strict: false });
-  const task = useTasks().tasks.get(taskId ?? "");
-  const { theme } = useAppearance();
-  const { details } = useLayout();
-  return (
-    <footer className="status-line">
-      {task !== undefined && (
-        <span className="segment current" title="Agent">
-          <Icon name="bot" />
-          {task.agent}
-        </span>
-      )}
-      {task !== undefined && <EnvironmentSegment taskId={task.id} />}
-      {details && (
-        <span className="segment">
-          {registry.keys("palette.open")} commands ·{" "}
-          {registry.keys("inspector.toggle")} inspector ·{" "}
-          {registry.keys("details.toggle")} details
-        </span>
-      )}
-      <button
-        type="button"
-        className="segment end"
-        title="Next theme"
-        aria-keyshortcuts={registry.ariaKeys("theme.next")}
-        onClick={() => registry.run("theme.next")}
-      >
-        <span className="swatch" aria-hidden="true" />
-        {theme.name}
-      </button>
-    </footer>
   );
 }
 

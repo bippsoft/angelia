@@ -900,7 +900,7 @@ mod tests {
             target: "refs/heads/main".into(),
             parent: "a".repeat(40),
             author: person.clone(),
-            committer: person,
+            committer: person.clone(),
             message: "Land the task.\n".into(),
         };
         assert_eq!(request_round_trip::<LandingStart>(&start), start);
@@ -916,6 +916,7 @@ mod tests {
             binding: binding.clone(),
             header: crate::signing::SignatureHeader::Gpgsig,
             payload: "tree b\n".into(),
+            committer: person,
         };
         assert_eq!(request_round_trip::<SigningRequest>(&signing), signing);
         let report = SigningReport {
@@ -1145,7 +1146,7 @@ mod tests {
             "SigningBinding = {nonce, parent, repository, target, task, tenant}",
             "SigningOutcome = signed | declined | rejected",
             "SigningReport = {nonce, outcome, reason?}",
-            "SigningRequestParams = {binding, header, payload}",
+            "SigningRequestParams = {binding, committer, header, payload}",
             "SigningResult = {binding, signature}",
             "Task = {agent, created_at, daemon, id, repository, revision, state, updated_at, workspace?}",
             "TaskArchived = {task}",

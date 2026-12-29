@@ -74,6 +74,10 @@ pub mod error_code {
     /// submit names. The `data` member is the current
     /// [`Review`](crate::review::Review).
     pub const REVIEW_STALE: i64 = -32009;
+    /// The daemon refused `landing/start` before it sent a signing request,
+    /// since the committer email is a user ID of no key in its signers file,
+    /// or that file cannot be read.
+    pub const COMMITTER_REFUSED: i64 = -32011;
 }
 
 /// The `"jsonrpc": "2.0"` member every frame carries.

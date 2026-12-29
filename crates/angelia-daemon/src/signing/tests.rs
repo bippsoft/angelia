@@ -113,18 +113,20 @@ impl Fixture {
     }
 
     fn start(&self, target: &str) -> Result<SigningBinding, ErrorObject> {
+        self.start_with(self.params(target))
+    }
+
+    fn start_with(&self, params: LandingStartParams) -> Result<SigningBinding, ErrorObject> {
         let routing = Routing {
             daemon: Some("d-1".into()),
             client: Some("cl-1".into()),
             request: Some(Id::Number(7)),
             ..Routing::new("default".into(), "landing/start")
         };
-        block_on(self.signings.start(
-            &self.registry,
-            &self.workspaces,
-            &routing,
-            self.params(target),
-        ))
+        block_on(
+            self.signings
+                .start(&self.registry, &self.workspaces, &routing, params),
+        )
     }
 
     /// The next envelope the daemon sent, as JSON.
@@ -224,6 +226,10 @@ fn a_request_carries_the_payload_under_its_nonce_to_every_native_client() {
         fixture.tree, fixture.base
     );
     assert_eq!(commit, expected);
+    assert_eq!(
+        payload["params"]["committer"],
+        json!({"name": "Reviewer", "email": "reviewer@example.com", "seconds": 1_798_000_000, "offset": 3600})
+    );
     // Each start draws a new nonce.
     let again = fixture.start("refs/heads/main").unwrap();
     assert_ne!(again.nonce, binding.nonce);
@@ -316,6 +322,45 @@ fn a_good_signature_from_a_key_outside_the_signers_file_is_rejected() {
     // The request was consumed, so the reviewer's own answer is too late.
     fixture.sign(&binding);
     assert_eq!(fixture.report().0, "rejected");
+}
+
+#[test]
+fn a_committer_email_outside_the_signing_key_lands_nothing() {
+    let mut fixture = Fixture::new();
+    // A start whose committer email is a user ID of no listed key is
+    // refused, and no request goes out.
+    let mut params = fixture.params("refs/heads/main");
+    params.committer.email = "stranger@example.com".into();
+    let error = fixture.start_with(params).unwrap_err();
+    assert_eq!(error.code, error_code::COMMITTER_REFUSED);
+    assert!(error.message.contains("stranger@example.com"), "{error:?}");
+    assert!(fixture.sent.try_recv().is_err());
+
+    // A second listed key holds the email, so the start passes, and the
+    // reviewer's signature is rejected since the reviewer's key lacks it.
+    let other = Signer::new("other@example.com");
+    let mut keys = std::fs::read(&fixture.signer.public).unwrap();
+    keys.extend(std::fs::read(&other.public).unwrap());
+    std::fs::write(&fixture.signer.public, keys).unwrap();
+    let mut params = fixture.params("refs/heads/main");
+    params.committer.email = "other@example.com".into();
+    let binding = fixture.start_with(params).unwrap();
+    let request = fixture.sent();
+    assert_eq!(
+        request["payload"]["params"]["committer"]["email"],
+        "other@example.com"
+    );
+    fixture.sign(&binding);
+    let (outcome, reason) = fixture.report();
+    assert_eq!(outcome, "rejected");
+    let reason = reason.as_str().unwrap();
+    assert!(
+        reason.contains("not a user ID of the signing key"),
+        "{reason}"
+    );
+    assert!(reason.contains(&fixture.signer.fingerprint), "{reason}");
+    assert!(fixture.sent.try_recv().is_err());
+    assert!(lock(&fixture.signings.landing).is_empty());
 }
 
 #[test]

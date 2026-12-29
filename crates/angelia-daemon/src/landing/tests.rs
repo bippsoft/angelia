@@ -92,6 +92,18 @@ impl Signer {
         String::from_utf8(output.stdout).unwrap()
     }
 
+    /// Adds the user ID `user` to the key, revokes it when `revoked`, and
+    /// exports the public key again.
+    fn add_user(&self, user: &str, revoked: bool) {
+        let fingerprint = self.fingerprint.as_str();
+        self.gpg(&["--quick-add-uid", fingerprint, user]);
+        if revoked {
+            self.gpg(&["--quick-revoke-uid", fingerprint, user]);
+        }
+        let public = self.public.to_str().unwrap();
+        self.gpg(&["--armor", "--yes", "--output", public, "--export"]);
+    }
+
     /// An armored detached signature over `payload`.
     pub fn sign(&self, payload: &[u8]) -> String {
         let file = self.home.join("payload");
@@ -251,6 +263,7 @@ impl Fixture {
             Some(&self.signer.public),
             &landing.payload,
             &signature,
+            "reviewer@example.com",
         ))
         .unwrap();
         assert_eq!(signer, self.signer.fingerprint);
@@ -509,7 +522,14 @@ fn only_a_key_of_the_signers_file_verifies() {
     let state = fixture.temp.0.as_path();
     let signature = fixture.signer.sign(payload);
     let check = |signers: Option<&Path>, payload: &[u8], signature: &str| {
-        block_on(verify(tools, state, signers, payload, signature))
+        block_on(verify(
+            tools,
+            state,
+            signers,
+            payload,
+            signature,
+            "reviewer@example.com",
+        ))
     };
     let signers = Some(fixture.signer.public.as_path());
     assert_eq!(
@@ -530,16 +550,95 @@ fn only_a_key_of_the_signers_file_verifies() {
     let error = check(Some(&junk), payload, &signature).unwrap_err();
     assert!(error.contains("cannot be read"), "{error}");
 
-    // A file with both keys accepts either signer.
+    // A file with both keys accepts either signer with its own email.
     let both = fixture.temp.0.join("both.asc");
     let mut keys = std::fs::read(&fixture.signer.public).unwrap();
     keys.extend(std::fs::read(&other.public).unwrap());
     std::fs::write(&both, keys).unwrap();
+    let signature = other.sign(payload);
+    let committer = "intruder@example.com";
     assert_eq!(
-        check(Some(&both), payload, &other.sign(payload)),
+        block_on(verify(
+            tools,
+            state,
+            Some(&both),
+            payload,
+            &signature,
+            committer
+        )),
         Ok(other.fingerprint.clone())
     );
     // Every scratch directory is gone.
+    let left = std::fs::read_dir(state)
+        .unwrap()
+        .filter_map(Result::ok)
+        .filter(|entry| entry.file_name().to_string_lossy().starts_with("landing-"))
+        .count();
+    assert_eq!(left, 0);
+}
+
+#[test]
+fn the_committer_email_must_be_a_user_id_of_the_signing_key() {
+    let fixture = Fixture::new();
+    let payload = b"tree 0\n\nmessage\n";
+    let tools = fixture.registry.tools();
+    let state = fixture.temp.0.as_path();
+    let signer = &fixture.signer;
+    signer.add_user("Reviewer (work) <Work@Example.com>", false);
+    signer.add_user("Reviewer <gone@example.com>", true);
+    let other = Signer::new("other@example.com");
+    let both = fixture.temp.0.join("both.asc");
+    let mut keys = std::fs::read(&signer.public).unwrap();
+    keys.extend(std::fs::read(&other.public).unwrap());
+    std::fs::write(&both, keys).unwrap();
+    let signature = signer.sign(payload);
+    let check = |committer: &str| {
+        block_on(verify(
+            tools,
+            state,
+            Some(&both),
+            payload,
+            &signature,
+            committer,
+        ))
+    };
+
+    // Any usable user ID of the key passes, whatever its case.
+    for committer in ["reviewer@example.com", "work@example.com"] {
+        assert_eq!(
+            check(committer),
+            Ok(signer.fingerprint.clone()),
+            "{committer}"
+        );
+    }
+    // A revoked user ID, an email of another listed key and an unknown one
+    // fail, and the reason names the email and the key.
+    for committer in [
+        "gone@example.com",
+        "other@example.com",
+        "stranger@example.com",
+    ] {
+        let error = check(committer).unwrap_err();
+        assert!(error.contains(committer), "{error}");
+        assert!(error.contains(&signer.fingerprint), "{error}");
+    }
+
+    // Before a signature, any key of the file may hold the email.
+    let start =
+        |committer: &str| block_on(identity::check_committer(tools, state, &both, committer));
+    assert_eq!(start("other@example.com"), Ok(()));
+    assert_eq!(start("WORK@example.com"), Ok(()));
+    let error = start("gone@example.com").unwrap_err();
+    assert!(error.contains("any key in the signers file"), "{error}");
+    let junk = fixture.temp.0.join("junk.asc");
+    std::fs::write(&junk, "no key\n").unwrap();
+    let error = block_on(identity::check_committer(
+        tools,
+        state,
+        &junk,
+        "other@example.com",
+    ));
+    assert!(error.unwrap_err().contains("cannot be read"));
     let left = std::fs::read_dir(state)
         .unwrap()
         .filter_map(Result::ok)

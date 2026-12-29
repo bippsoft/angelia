@@ -86,6 +86,10 @@ pub struct SigningRequestParams {
     /// The commit without a signature header, which the client parses,
     /// shows and signs byte for byte.
     pub payload: String,
+    /// The committer of the payload. The daemon refuses a signature from a
+    /// key that has no user ID with this email, so a client can warn before
+    /// it signs with such a key.
+    pub committer: CommitPerson,
 }
 
 /// The result of `signing/request`, from a client that signed.
@@ -144,9 +148,19 @@ mod tests {
             binding: binding(),
             header: SignatureHeader::GpgsigSha256,
             payload: "tree 1\n".into(),
+            committer: CommitPerson {
+                name: "Reviewer".into(),
+                email: "reviewer@example.com".into(),
+                seconds: 1_798_000_000,
+                offset: 0,
+            },
         };
         let wire = serde_json::to_value(&request).unwrap();
         assert_eq!(wire["header"], "gpgsig-sha256");
+        assert_eq!(
+            wire["committer"],
+            json!({"name": "Reviewer", "email": "reviewer@example.com", "seconds": 1_798_000_000, "offset": 0})
+        );
         assert_eq!(
             wire["binding"],
             json!({

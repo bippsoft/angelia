@@ -1981,6 +1981,10 @@
         "binding": {
           "$ref": "#/$defs/SigningBinding"
         },
+        "committer": {
+          "$ref": "#/$defs/CommitPerson",
+          "description": "The committer of the payload. The daemon refuses a signature from a\nkey that has no user ID with this email, so a client can warn before\nit signs with such a key."
+        },
         "header": {
           "$ref": "#/$defs/SignatureHeader",
           "description": "The header the daemon puts the signature into."
@@ -1993,7 +1997,8 @@
       "required": [
         "binding",
         "header",
-        "payload"
+        "payload",
+        "committer"
       ],
       "type": "object"
     },

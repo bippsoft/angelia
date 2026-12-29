@@ -27,6 +27,8 @@ export const errorCode = {
   agentRefused: -32008,
   /** The review drafts of a task changed since the revision a save or a submit named. */
   reviewStale: -32009,
+  /** The daemon refused a landing whose committer email is a user ID of no key that may sign it. */
+  committerRefused: -32011,
 } as const;
 
 /**

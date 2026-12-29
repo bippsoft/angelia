@@ -18,7 +18,11 @@
 //! signing key.
 //!
 //! Under ADR 0076 an answer that passes these checks is accepted only when
-//! its signature verifies against a key of the host's `--signers-file`.
+//! its signature verifies against a key of the host's `--signers-file` and
+//! the committer email is a user ID of that key. `landing/start` refuses a
+//! committer email that is a user ID of no key in the file with
+//! `COMMITTER_REFUSED`, and `signing/request` names the committer, so a
+//! client can warn before it signs with a key that lacks the email.
 //! The daemon then reports the task as `landing` and lands the signed
 //! commit in the background with [`landing::run`]. The task moves on to
 //! `landed` once the target holds the commit, or back to `review` when the
@@ -71,6 +75,8 @@ pub struct Signings {
 struct Pending {
     binding: SigningBinding,
     landing: LandingCommit,
+    /// The committer email, which must be a user ID of the signing key.
+    committer: String,
     sent: Instant,
 }
 
@@ -78,6 +84,7 @@ struct Pending {
 struct Accepted {
     binding: SigningBinding,
     landing: LandingCommit,
+    committer: String,
     signature: String,
     /// The bytes of the signed commit object.
     commit: Vec<u8>,
@@ -136,6 +143,17 @@ impl Signings {
                 params.target
             )));
         }
+        let committer = params.committer.clone();
+        if let Some(signers) = self.config.signers.as_deref() {
+            landing::identity::check_committer(
+                registry.tools(),
+                &self.state,
+                signers,
+                &committer.email,
+            )
+            .await
+            .map_err(|reason| ErrorObject::new(error_code::COMMITTER_REFUSED, reason))?;
+        }
         let landing_params = LandingParams {
             task: params.task.clone(),
             tree: params.tree,
@@ -170,6 +188,7 @@ impl Signings {
             payload: String::from_utf8(landing.payload.clone()).map_err(|_| {
                 ErrorObject::new(error_code::INTERNAL_ERROR, "the payload is not UTF-8")
             })?,
+            committer: committer.clone(),
         };
         let frame = SigningRequest::request(binding.nonce.as_str(), &request)
             .map_err(|error| ErrorObject::new(error_code::INTERNAL_ERROR, error.to_string()))?;
@@ -188,6 +207,7 @@ impl Signings {
                 Pending {
                     binding: binding.clone(),
                     landing,
+                    committer: committer.email,
                     sent: Instant::now(),
                 },
             );
@@ -232,6 +252,7 @@ impl Signings {
                     signers,
                     payload,
                     &accepted.signature,
+                    &accepted.committer,
                 )
                 .await
                 {
@@ -395,6 +416,7 @@ fn judge(
     Ok(Accepted {
         binding: held.binding,
         landing: held.landing,
+        committer: held.committer,
         signature: result.signature,
         commit,
     })

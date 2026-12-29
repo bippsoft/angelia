@@ -1002,6 +1002,12 @@ export interface SigningReport {
 /** The params of `signing/request`. */
 export interface SigningRequestParams {
   binding: SigningBinding;
+  /**
+   * The committer of the payload. The daemon refuses a signature from a
+   * key that has no user ID with this email, so a client can warn before
+   * it signs with such a key.
+   */
+  committer: CommitPerson;
   /** The header the daemon puts the signature into. */
   header: SignatureHeader;
   /**

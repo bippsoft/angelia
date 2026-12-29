@@ -61,7 +61,10 @@
 # commit, which `git verify-commit` finds good from that key, and the task
 # moves to `landed`. A second landing names the old tip as its parent and
 # finds `main` moved, so the daemon pushes nothing and the task returns to
-# `review`.
+# `review`. A second key joins the signers file. A landing whose committer
+# email only that key holds, signed with the first key, is rejected and
+# pushes nothing, and a committer email no key holds is refused at
+# `landing/start` with -32011.
 #
 # Last, the daemon switches to the `developer` specialisation, which runs it
 # as the developer user `alice` under ADR 0036. The state directory passes to
@@ -919,9 +922,9 @@ pkgs.testers.runNixOSTest {
                   machine.sleep(1)
               raise AssertionError(f"no {what} in {messages}")
 
-          def land_signed(request_id, task_id, tree, parent):
+          def land_signed(request_id, task_id, tree, parent, email="reviewer@example.com"):
               """Starts a landing on the native connection and signs its payload with the reviewer's key."""
-              person = {"name": "Reviewer", "email": "reviewer@example.com", "seconds": 1798000000, "offset": 0}
+              person = {"name": "Reviewer", "email": email, "seconds": 1798000000, "offset": 0}
               landing_send({
                   "version": 1,
                   "routing": {"tenant": "default", "daemon": daemon_id, "kind": "landing/start", "request": request_id},
@@ -987,6 +990,41 @@ pkgs.testers.runNixOSTest {
           assert remote_ref("refs/heads/main") == landed
           assert remote_ref(f"refs/heads/angelia/{moved_task}") == ""
           wait_for_state(97, moved_task, "review")
+
+          # A second listed key holds an email the reviewer's key lacks. A
+          # landing with that committer email passes `landing/start`, and the
+          # reviewer's signature over it is rejected before any push.
+          other_gpg = "${testTools}/bin/gpg --homedir /root/other --batch --pinentry-mode loopback --passphrase '''"
+          machine.succeed("install -d -m 0700 /root/other")
+          machine.succeed(f"{other_gpg} --quick-gen-key 'Other <other@example.com>' ed25519 sign never")
+          machine.succeed(f"{other_gpg} --armor --export >> ${signersFile}")
+          other_task, other_base, other_tree = reviewed_task(100)
+          land_signed(106, other_task, other_tree, other_base, "other@example.com")
+          machine.wait_until_succeeds(
+              f"journalctl -u {daemon_unit} -o cat"
+              f" | grep -qF 'is Rejected: the committer email other@example.com is not a user ID of the signing key {fingerprint}'",
+              timeout=600,
+          )
+          assert remote_ref("refs/heads/main") == landed
+          assert remote_ref(f"refs/heads/angelia/{other_task}") == ""
+          assert task_state(107, other_task) == "review"
+
+          # An email no listed key holds is refused at the start with
+          # `COMMITTER_REFUSED`, so no signing request goes out.
+          stranger_task, stranger_base, stranger_tree = reviewed_task(110)
+          stranger = {"name": "Stranger", "email": "stranger@example.com", "seconds": 1798000000, "offset": 0}
+          landing_send({
+              "version": 1,
+              "routing": {"tenant": "default", "daemon": daemon_id, "kind": "landing/start", "request": 116},
+              "payload": {"jsonrpc": "2.0", "id": 116, "method": "landing/start",
+                          "params": {"task": stranger_task, "tree": stranger_tree, "target": "refs/heads/main",
+                                     "parent": stranger_base, "author": stranger, "committer": stranger,
+                                     "message": "Land the task.\n"}},
+          })
+          refused = landing_received(lambda m: m["payload"].get("id") == 116, "answer to landing/start")
+          assert refused["payload"]["error"]["code"] == -32011, refused
+          assert "stranger@example.com" in refused["payload"]["error"]["message"], refused
+          assert remote_ref(f"refs/heads/angelia/{stranger_task}") == ""
           machine.succeed("pkill -x -f 'sleep infinity' || true ; pkill -x websocat || true ; rm -f /tmp/landing.in")
 
       with subtest("a restart rotates the daemon token and the old one is refused"):

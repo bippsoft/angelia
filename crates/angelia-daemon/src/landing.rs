@@ -3,7 +3,9 @@
 //! [`verify`] checks the signature of an accepted answer with `gpgv`
 //! against a keyring that `gpg --dearmor` builds from the file named by
 //! `--signers-file`, so only a key the host's operator listed can land. A
-//! daemon without that file lands nothing.
+//! daemon without that file lands nothing. The committer email of the
+//! commit must be the email of a user ID of that key, as [`identity`]
+//! checks.
 //!
 //! [`run`] then writes the signed commit into the repository and lands it
 //! on the remote `origin`. It reads the tip of the target with
@@ -145,14 +147,16 @@ impl Drop for Scratch {
     }
 }
 
-/// Verifies `signature` over `payload` against the keys in `signers`, and
-/// returns the fingerprint of the primary key that made it.
+/// Verifies `signature` over `payload` against the keys in `signers`, checks
+/// that `committer` is an email of a user ID of the key that made it, and
+/// returns the fingerprint of its primary key.
 pub async fn verify(
     tools: &Tools,
     state: &Path,
     signers: Option<&Path>,
     payload: &[u8],
     signature: &str,
+    committer: &str,
 ) -> Result<String, String> {
     let Some(signers) = signers else {
         return Err(
@@ -178,22 +182,7 @@ pub async fn verify(
     let (Ok(home), Ok(keyring), Ok(listed), Ok(payload), Ok(signature)) = paths else {
         return Err("a path of the verification is not UTF-8".to_owned());
     };
-    let dearmor = [
-        "--homedir",
-        home,
-        "--batch",
-        "--no-tty",
-        "--quiet",
-        "--yes",
-        "--dearmor",
-        "--output",
-        keyring,
-        listed,
-    ];
-    tools
-        .output_for("gpg", &dearmor, &[], LOCAL_TIMEOUT)
-        .await
-        .map_err(|error| format!("the keys in {listed} cannot be read: {error}"))?;
+    dearmor(tools, home, keyring, listed).await?;
     let check = [
         "--homedir",
         home,
@@ -208,7 +197,31 @@ pub async fn verify(
         .output_for("gpgv", &check, &[], LOCAL_TIMEOUT)
         .await
         .map_err(|error| format!("the signature is not good from a key in {listed}: {error}"))?;
-    signer(&String::from_utf8_lossy(&status))
+    let primary = signer(&String::from_utf8_lossy(&status))?;
+    let ids = identity::list(tools, home, keyring).await?;
+    identity::check(&ids, Some(primary.as_str()), committer)?;
+    Ok(primary)
+}
+
+/// Builds the binary keyring `keyring` from the keys in the file `listed`.
+async fn dearmor(tools: &Tools, home: &str, keyring: &str, listed: &str) -> Result<(), String> {
+    let args = [
+        "--homedir",
+        home,
+        "--batch",
+        "--no-tty",
+        "--quiet",
+        "--yes",
+        "--dearmor",
+        "--output",
+        keyring,
+        listed,
+    ];
+    tools
+        .output_for("gpg", &args, &[], LOCAL_TIMEOUT)
+        .await
+        .map(drop)
+        .map_err(|error| format!("the keys in {listed} cannot be read: {error}"))
 }
 
 /// The primary key fingerprint of the one good signature `gpgv` reported in
@@ -504,6 +517,8 @@ async fn push(
     let args = ["push", "--porcelain", &lease, REMOTE, &refspec];
     git(tools, dir, &args, NETWORK_TIMEOUT).await.map(drop)
 }
+
+pub mod identity;
 
 #[cfg(test)]
 pub(crate) mod tests;

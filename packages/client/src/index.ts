@@ -12,6 +12,7 @@ export * from "./errors.ts";
 export * from "./http.ts";
 export * from "./new-task.ts";
 export * from "./passkey.ts";
+export * from "./plan.ts";
 export * from "./signing.ts";
 export * from "./tasks.ts";
 export * from "./thread.ts";

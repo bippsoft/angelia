@@ -5,6 +5,7 @@
 - Amended: 2026-12-26, interface and code faces, icons in place of glyph sets, the inspector and the composer under ADR 0059
 - Amended: 2026-12-26, thinking blocks, inline diffs and failed tool cards as settings of the user under ADR 0060
 - Amended: 2026-12-28, messages, tool cards and thinking blocks as #56 built them under ADR 0077
+- Amended: 2026-12-29, inline diffs and the todo tree as #57 built them under ADR 0084
 
 ## Context
 
@@ -32,6 +33,8 @@ The first slice contains:
 **Amendment under ADR 0060.** [ADR 0060](0060-client-settings.md) makes the toggle for thinking blocks the `thinking_blocks` setting of the user, on by default, with each block folded until opened. Inline diffs show in edit cards unless the user turns off `inline_diffs`, and then the diff opens with the card as tool output does. A failed tool card opens by itself unless the user turns off `open_failed_tools`. ADR 0060 records the check of the composer controls across the three adapters.
 
 **Amendment under ADR 0077.** Issue #56 built the messages, the tool cards and the thinking blocks as [ADR 0077](0077-chat-messages-tool-cards-and-thinking.md) describes. Each item status colors its card with its own token, a card opens and closes from its head, and the command `thinking.toggle` on `Alt+H` shows or hides thinking blocks. Agent messages show as plain text until a Markdown renderer is chosen. Inline diffs show without syntax highlighting until #57.
+
+**Amendment under ADR 0084.** Issue #57 built the inline diffs and the todo tree as [ADR 0084](0084-inline-diffs-and-the-todo-tree.md) describes. Each file of an edit card is highlighted by the grammar of its extension in the theme's tokens. The plan shows once, as a tree of its latest revision grouped by phase, a step that a revision leaves out unfinished is abandoned, and a plan of more than eight steps folds to its current steps.
 
 Later milestones add a subagent roster with per-agent cards, rewind and branching session navigation, effort cycling, a color-blind palette, and handoff to `$EDITOR`, which only the desktop client can offer. A permissive approval mode as the default and shared guest sessions are not adopted.
 

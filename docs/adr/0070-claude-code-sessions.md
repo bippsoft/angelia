@@ -3,6 +3,7 @@
 - Status: Accepted
 - Date: 2026-12-28
 - Amended: 2026-12-28, the answer to `server/discover` and reads in the default mode settled under ADR 0074
+- Amended: 2026-12-29, one plan in the chat under ADR 0084
 
 ## Context
 
@@ -74,7 +75,7 @@ The adapter has no vendor account behind it in any test. The fixtures of ADR 004
 
 The threads live in the daemon's memory, so a daemon that restarts reads empty threads, while the agent's session survives on disk and the next turn resumes it with a new process. A client that joins mid-turn reads the thread with `thread/read` and receives pending requests on the next connection of the daemon, not at once.
 
-Approvals offer only the scope `once` until the approval rules of ADR 0019 arrive with their own issue, and `harness/list` with its `mode` member brings Plan only. A `TodoWrite` call is one `todo_list` item, so a turn that revises its plan shows one card per revision. A proposed diff is only as exact as the file it was computed from, and the diff from the result replaces it.
+Approvals offer only the scope `once` until the approval rules of ADR 0019 arrive with their own issue, and `harness/list` with its `mode` member brings Plan only. A `TodoWrite` call is one `todo_list` item, so a turn that revises its plan records one item per revision. The chat folds them into one plan under [ADR 0084](0084-inline-diffs-and-the-todo-tree.md). A proposed diff is only as exact as the file it was computed from, and the diff from the result replaces it.
 
 A socket path has a limit of about 100 bytes, so a state directory of more than about 80 bytes cannot host a session. The modules' state directories are short. Another process of the daemon's user could connect to a socket before `claude` does, in the moment between the bind and the agent's own connection. It could then ask for approvals under the task, and the agent would get no answers. The directory's mode keeps other users out.
 

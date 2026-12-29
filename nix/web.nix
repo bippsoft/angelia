@@ -37,7 +37,7 @@
         pname = "angelia-pnpm-workspace";
         inherit version src pnpm;
         fetcherVersion = 5;
-        hash = "sha256-OmLUnhx1exPW/ouqXfj1oD4BJcISFjSTGcWAQdNB8kg=";
+        hash = "sha256-2A6GZdKZVL80GGbAW/+8ABD3a4KiKqnh1A9mPtsGB8k=";
       };
 
       # Every derivation installs the same workspace offline from `pnpmDeps`

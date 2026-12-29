@@ -1212,35 +1212,192 @@ dialog::backdrop {
   overflow-y: auto;
 }
 
-.diff-card .card-body pre {
-  padding: 0;
+/*
+ * Inline diffs under ADR 0084. `react-diff-view` draws each file as a table
+ * and reads its colors from `--diff-*` properties, which take the theme's
+ * tokens here, so none of the library's own colors show. Added and removed
+ * lines take `added` and `removed`, and highlight.js classes take the text
+ * tokens.
+ */
+.file-diff {
+  --diff-background-color: transparent;
+  --diff-text-color: var(--color-foreground);
+  --diff-font-family: var(--font-code);
+  --diff-selection-background-color: var(--color-selection);
+  --diff-selection-text-color: var(--color-foreground);
+  --diff-gutter-insert-background-color: var(--color-added);
+  --diff-gutter-insert-text-color: var(--color-muted);
+  --diff-gutter-delete-background-color: var(--color-removed);
+  --diff-gutter-delete-text-color: var(--color-muted);
+  --diff-gutter-selected-background-color: var(--color-selection);
+  --diff-gutter-selected-text-color: var(--color-foreground);
+  --diff-code-insert-background-color: var(--color-added);
+  --diff-code-insert-text-color: var(--color-foreground);
+  --diff-code-delete-background-color: var(--color-removed);
+  --diff-code-delete-text-color: var(--color-foreground);
+  --diff-code-insert-edit-background-color: var(--color-added);
+  --diff-code-insert-edit-text-color: var(--color-foreground);
+  --diff-code-delete-edit-background-color: var(--color-removed);
+  --diff-code-delete-edit-text-color: var(--color-foreground);
+  --diff-code-selected-background-color: var(--color-selection);
+  --diff-code-selected-text-color: var(--color-foreground);
+  --diff-omit-gutter-line-color: var(--color-border_1);
 }
 
-.diff-card pre > span {
-  display: block;
+.file-diff + .file-diff {
+  border-top: 1px solid var(--color-border_1);
+}
+
+.file-diff .diff-gutter-col {
+  width: 5ch;
+}
+
+.file-diff .diff-gutter {
+  cursor: default;
+  color: var(--color-muted);
+}
+
+.file-diff .diff-code {
+  padding: 0 10px 0 0.5em;
+}
+
+/* The sign keeps an added or removed line apart without its color. */
+.file-diff .diff-code::before {
+  display: inline-block;
+  width: 2ch;
+  color: var(--color-muted);
+  content: " ";
+}
+
+.file-diff .diff-code-insert::before {
+  content: "+";
+}
+
+.file-diff .diff-code-delete::before {
+  content: "−";
+}
+
+.file-diff .diff-decoration {
+  display: none;
+}
+
+.hljs-keyword,
+.hljs-selector-tag,
+.hljs-section,
+.hljs-name,
+.hljs-doctag,
+.hljs-attr {
+  color: var(--color-accent_text);
+}
+
+.hljs-string,
+.hljs-regexp,
+.hljs-symbol,
+.hljs-char,
+.hljs-link,
+.hljs-code,
+.hljs-addition {
+  color: var(--color-success);
+}
+
+.hljs-number,
+.hljs-literal,
+.hljs-built_in,
+.hljs-type,
+.hljs-variable.constant_,
+.hljs-template-variable,
+.hljs-selector-class,
+.hljs-selector-id,
+.hljs-bullet {
+  color: var(--color-warning);
+}
+
+.hljs-deletion {
+  color: var(--color-danger);
+}
+
+.hljs-comment,
+.hljs-quote,
+.hljs-meta {
+  color: var(--color-muted);
+}
+
+.hljs-comment,
+.hljs-emphasis {
+  font-style: italic;
+}
+
+.hljs-title,
+.hljs-strong {
+  font-weight: 600;
+}
+
+/*
+ * The plan as one tree under ADR 0084. Each step status colors its icon
+ * with its own token, and finished steps take the muted text.
+ */
+.plan-tree {
+  display: grid;
+  gap: 4px;
   padding: 0 10px;
 }
 
-.diff-card [data-line="added"] {
-  background: var(--color-added);
-}
-
-.diff-card [data-line="removed"] {
-  background: var(--color-removed);
-}
-
-.diff-card [data-line="hunk"] {
+.card-body .plan-tree p {
+  padding: 0;
   color: var(--color-muted);
 }
 
-.plan-entries {
+.plan-phases,
+.plan-steps {
   margin: 0;
-  padding: 0 10px 0 2rem;
+  padding: 0;
+  list-style: none;
 }
 
-.plan-entries [data-status="completed"] {
+.plan-phases > li + li {
+  margin-top: 4px;
+}
+
+.plan-phase {
+  color: var(--color-muted);
+}
+
+.plan-phases .plan-steps {
+  padding-left: 12px;
+  border-left: 1px solid var(--color-border_1);
+  margin-left: 7px;
+}
+
+.plan-steps li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 24px;
+}
+
+.plan-steps [data-status="pending"] .icon {
+  color: var(--color-muted);
+}
+
+.plan-steps [data-status="in_progress"] .icon {
+  color: var(--color-accent_text);
+}
+
+.plan-steps [data-status="completed"] {
+  color: var(--color-muted);
+}
+
+.plan-steps [data-status="completed"] .icon {
+  color: var(--color-success);
+}
+
+.plan-steps [data-status="abandoned"] {
   color: var(--color-muted);
   text-decoration: line-through;
+}
+
+.plan-more {
+  justify-self: start;
 }
 
 .thinking-card {

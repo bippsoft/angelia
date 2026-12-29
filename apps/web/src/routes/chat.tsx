@@ -1,18 +1,32 @@
+import {
+  currentSteps,
+  type Plan,
+  type PlanStatus,
+  type PlanStep,
+  planOf,
+} from "@angelia/client";
 import type {
   Diff,
   Item,
   ItemStatus,
   Task,
-  TodoList,
   ToolCall,
   Turn,
 } from "@angelia/protocol";
 import { Icon, type IconName } from "@angelia/ui";
-import { Fragment, type ReactNode, useEffect, useId, useState } from "react";
+import {
+  Fragment,
+  type ReactNode,
+  useEffect,
+  useId,
+  useMemo,
+  useState,
+} from "react";
 
 import { toggleThinking, useThinkingBlocks } from "../chat-settings.ts";
 import { registry } from "../commands.ts";
 import { useThread, watchThread } from "../threads.ts";
+import { FileDiff } from "./file-diff.tsx";
 
 /** Each item status with its icon and words, and its token in the stylesheet. */
 const STATUSES: Readonly<
@@ -108,12 +122,6 @@ function counts(diff: Diff): { added: number; removed: number } {
   return { added, removed };
 }
 
-const LINE_KINDS: Readonly<Record<string, string>> = {
-  "+": "added",
-  "-": "removed",
-  "@": "hunk",
-};
-
 function DiffCard({ status, diff }: { status: ItemStatus; diff: Diff }) {
   const { added, removed } = counts(diff);
   const kinds = new Set(diff.changes.map((change) => change.change));
@@ -139,17 +147,7 @@ function DiffCard({ status, diff }: { status: ItemStatus; diff: Diff }) {
       body={
         <>
           {diff.changes.map((change) => (
-            <pre key={change.path} aria-label={change.path}>
-              {change.diff
-                .replace(/\n$/, "")
-                .split("\n")
-                .map((line, at) => (
-                  <span key={at} data-line={LINE_KINDS[line[0] ?? ""]}>
-                    {line}
-                    {"\n"}
-                  </span>
-                ))}
-            </pre>
+            <FileDiff key={change.path} change={change} />
           ))}
           {diff.output != null && <p className="card-note">{diff.output}</p>}
         </>
@@ -158,26 +156,100 @@ function DiffCard({ status, diff }: { status: ItemStatus; diff: Diff }) {
   );
 }
 
-function PlanCard({ status, plan }: { status: ItemStatus; plan: TodoList }) {
-  const done = plan.entries.filter((e) => e.status === "completed").length;
+/** A plan with more steps than this starts folded to its current steps. */
+const LONG_PLAN = 8;
+
+/** Each step status with its icon and the words assistive technology reads. */
+const STEPS: Readonly<Record<PlanStatus, { icon: IconName; label: string }>> = {
+  pending: { icon: "dot", label: "Pending" },
+  in_progress: { icon: "run", label: "In progress" },
+  completed: { icon: "check", label: "Done" },
+  abandoned: { icon: "x", label: "Abandoned" },
+};
+
+function PlanSteps({ steps }: { steps: readonly PlanStep[] }) {
+  return (
+    <ul className="plan-steps">
+      {steps.map((step, at) => (
+        <li key={at} data-status={step.status}>
+          <Icon name={STEPS[step.status].icon} />
+          <span className="visually-hidden">{STEPS[step.status].label} </span>
+          <span>
+            {step.status === "in_progress"
+              ? (step.active_text ?? step.text)
+              : step.text}
+          </span>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+/**
+ * The plan as one tree block under ADR 0084, with its steps grouped by phase.
+ * A long plan shows only its current steps until the user shows them all.
+ */
+function PlanCard(props: {
+  status: ItemStatus;
+  plan: Plan;
+  all: boolean;
+  onAll: (all: boolean) => void;
+}) {
+  const { plan, all } = props;
+  const count = (status: PlanStatus) =>
+    plan.steps.filter((step) => step.status === status).length;
+  const long = plan.steps.length > LONG_PLAN;
+  const shown = new Set(long && !all ? currentSteps(plan) : plan.steps);
+  const phases = plan.phases
+    .map((phase) => ({
+      ...phase,
+      steps: phase.steps.filter((step) => shown.has(step)),
+    }))
+    .filter((phase) => phase.steps.length > 0);
+  const abandoned = count("abandoned");
   return (
     <Card
-      className="tool-card"
-      status={status}
+      className="tool-card plan-card"
+      status={props.status}
+      icon="todo"
+      open
       head={[
         <strong>Plan</strong>,
         <span className="card-target">
-          {done} of {plan.entries.length} done
+          {count("completed")} of {plan.steps.length} done
         </span>,
+        abandoned > 0 && (
+          <span className="card-note">{abandoned} abandoned</span>
+        ),
       ]}
       body={
-        <ul className="plan-entries">
-          {plan.entries.map((entry, at) => (
-            <li key={at} data-status={entry.status}>
-              {entry.text}
-            </li>
-          ))}
-        </ul>
+        <div className="plan-tree">
+          {plan.explanation !== undefined && <p>{plan.explanation}</p>}
+          {phases.length === 1 && phases[0]?.name === undefined ? (
+            <PlanSteps steps={phases[0].steps} />
+          ) : (
+            <ul className="plan-phases">
+              {phases.map((phase, at) => (
+                <li key={at}>
+                  <span className="plan-phase">
+                    {phase.name ?? "Other steps"}
+                  </span>
+                  <PlanSteps steps={phase.steps} />
+                </li>
+              ))}
+            </ul>
+          )}
+          {long && (
+            <button
+              type="button"
+              className="secondary plan-more"
+              aria-expanded={all}
+              onClick={() => props.onAll(!all)}
+            >
+              {all ? "Show fewer steps" : `Show all ${plan.steps.length} steps`}
+            </button>
+          )}
+        </div>
       }
     />
   );
@@ -198,7 +270,16 @@ function ThinkingCard({ status, text }: { status: ItemStatus; text: string }) {
   );
 }
 
-function ItemView({ item, thinking }: { item: Item; thinking: boolean }) {
+/** What every item of the chat reads beside itself. */
+interface View {
+  thinking: boolean;
+  plan: Plan | undefined;
+  /** Whether a long plan shows all its steps. */
+  allSteps: boolean;
+  onAllSteps: (all: boolean) => void;
+}
+
+function ItemView({ item, view }: { item: Item; view: View }) {
   const { content, status } = item;
   switch (content.type) {
     case "user_message":
@@ -211,7 +292,7 @@ function ItemView({ item, thinking }: { item: Item; thinking: boolean }) {
     case "agent_message":
       return <p className="message agent-message">{content.text}</p>;
     case "thinking":
-      return thinking ? (
+      return view.thinking ? (
         <ThinkingCard status={status} text={content.text} />
       ) : null;
     case "tool_call":
@@ -219,7 +300,15 @@ function ItemView({ item, thinking }: { item: Item; thinking: boolean }) {
     case "diff":
       return <DiffCard status={status} diff={content} />;
     case "todo_list":
-      return <PlanCard status={status} plan={content} />;
+      // The plan shows once, at its latest revision, under ADR 0084.
+      return view.plan?.item === item.id ? (
+        <PlanCard
+          status={status}
+          plan={view.plan}
+          all={view.allSteps}
+          onAll={view.onAllSteps}
+        />
+      ) : null;
     case "approval":
       return (
         <Card
@@ -272,12 +361,12 @@ const TURN_ENDS: Partial<Record<Turn["status"], string>> = {
   failed: "The turn failed.",
 };
 
-function TurnView({ turn, thinking }: { turn: Turn; thinking: boolean }) {
+function TurnView({ turn, view }: { turn: Turn; view: View }) {
   const end = TURN_ENDS[turn.status];
   return (
     <li className="turn" data-status={turn.status}>
       {(turn.items ?? []).map((item) => (
-        <ItemView key={item.id} item={item} thinking={thinking} />
+        <ItemView key={item.id} item={item} view={view} />
       ))}
       {end !== undefined && (
         <p className="turn-end">
@@ -290,13 +379,15 @@ function TurnView({ turn, thinking }: { turn: Turn; thinking: boolean }) {
 }
 
 /**
- * The chat of a task under ADR 0026 and ADR 0077. Messages, one-line tool
- * cards and thinking blocks, folded until opened, in the order the agent
- * produced them.
+ * The chat of a task under ADR 0026, ADR 0077 and ADR 0084. Messages,
+ * one-line tool cards with inline diffs, thinking blocks, folded until
+ * opened, and the plan as one tree, in the order the agent produced them.
  */
 export function Chat({ task }: { task: Task }) {
   const { thread, error } = useThread(task.id);
   const thinking = useThinkingBlocks();
+  const plan = useMemo(() => planOf(thread), [thread]);
+  const [allSteps, setAllSteps] = useState(false);
   const { id, daemon } = task;
 
   useEffect(() => watchThread(id, daemon), [id, daemon]);
@@ -315,6 +406,12 @@ export function Chat({ task }: { task: Task }) {
   );
 
   const turns = thread?.turns ?? [];
+  const view: View = {
+    thinking,
+    plan,
+    allSteps,
+    onAllSteps: setAllSteps,
+  };
   return (
     <section className="chat" aria-label="Chat" data-thinking={thinking}>
       {error !== undefined && (
@@ -326,7 +423,7 @@ export function Chat({ task }: { task: Task }) {
       {turns.length > 0 && (
         <ol className="transcript">
           {turns.map((turn) => (
-            <TurnView key={turn.id} turn={turn} thinking={thinking} />
+            <TurnView key={turn.id} turn={turn} view={view} />
           ))}
         </ol>
       )}

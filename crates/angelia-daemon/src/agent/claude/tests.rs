@@ -1020,4 +1020,13 @@ async fn the_browser_tests_serve_the_threads_of_the_fixtures() {
     setup.completed().await;
     browser_thread("claude-write-edit", &setup.sessions.read(&"ta-1".into()));
     setup.finish().await;
+
+    let mut setup = Setup::new();
+    setup
+        .turn(&fixture("todo-write"), "Plan the release.")
+        .await
+        .unwrap();
+    setup.completed().await;
+    browser_thread("claude-todo-write", &setup.sessions.read(&"ta-1".into()));
+    setup.finish().await;
 }

@@ -4,6 +4,7 @@
 - Date: 2026-12-24
 - Amended: 2026-12-26, task state icons and the unread mark under ADR 0059
 - Amended: 2026-12-28, environment status and the attention of a pending `.envrc` approval under ADR 0073
+- Amended: 2026-12-28, ties in creation time sort by id descending, after #167
 
 ## Context
 
@@ -15,7 +16,7 @@ The desktop app of [ADR 0053](0053-desktop-app.md) embeds the same build and rea
 
 ## Decision
 
-**Rows.** The sidebar lists every task of the tenant that is not archived, newest first by creation time, with ties broken by id. A row shows the icon of the task's state, the repository, the agent and the state's label. The repository names the row until tasks carry a prompt or a title. An archived task leaves the sidebar, and its address still opens it.
+**Rows.** The sidebar lists every task of the tenant that is not archived, newest first by creation time. Tasks created in the same millisecond sort by id descending, and since task ids are UUIDv7, ordered by creation, the newer task still comes first. A row shows the icon of the task's state, the repository, the agent and the state's label. The repository names the row until tasks carry a prompt or a title. An archived task leaves the sidebar, and its address still opens it.
 
 **Data.** `apps/web/src/tasks.ts` registers `task/list` with `subscribe: true` as a subscription of the protocol client, after the `account/session` subscription, and reads `task/changed` with `client.on`. Both feed `mergeTasks` in `@angelia/client`, which replaces a held task only with a higher revision. A listing removes no task, since the coordinator deletes none. The client replays the subscription after every reconnect, so a change made while the page was disconnected arrives with the next listing. Logging out forgets every task.
 

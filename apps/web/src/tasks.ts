@@ -126,12 +126,16 @@ export function isUnread(view: TaskView, task: Task): boolean {
   return (view.seen.get(task.id) ?? 0) < task.revision;
 }
 
-/** The tasks the sidebar lists, newest first. Archived tasks are put away. */
+/**
+ * The tasks the sidebar lists, newest first. Archived tasks are put away.
+ * Tasks created in the same millisecond sort by id descending, since task
+ * ids are UUIDv7 and so ordered by creation.
+ */
 export function sidebarTasks(tasks: ReadonlyMap<TaskId, Task>): Task[] {
   return [...tasks.values()]
     .filter((task) => task.state !== "archived")
     .sort(
       (a, b) =>
-        b.created_at - a.created_at || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0),
+        b.created_at - a.created_at || (a.id > b.id ? -1 : a.id < b.id ? 1 : 0),
     );
 }

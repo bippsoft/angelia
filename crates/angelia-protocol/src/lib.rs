@@ -77,7 +77,9 @@
 //! workspaces a daemon makes under ADR 0057, [`environment`] the task
 //! environments it resolves under ADR 0061 and ADR 0062, [`signing`] the
 //! signing requests of a landing under ADR 0072, and [`review`] the review
-//! comments a daemon keeps and sends to the agent under ADR 0075. The
+//! comments a daemon keeps and sends to the agent under ADR 0075, and
+//! [`harness`] the agents a daemon offers with their models, thinking
+//! levels and modes under ADR 0060. The
 //! section "Sessions in v1" of [ADR 0008] records the rules these modules
 //! follow.
 //!
@@ -102,6 +104,7 @@ pub mod approval;
 pub mod ask;
 mod envelope;
 pub mod environment;
+pub mod harness;
 pub mod jsonrpc;
 pub mod method;
 pub mod repository;

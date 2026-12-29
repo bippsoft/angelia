@@ -37,6 +37,13 @@ pub struct Thread {
     /// The model the next turn runs on, absent until the agent reports one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
+    /// The thinking level the next turn runs with, absent until a turn
+    /// names one or the agent reports one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thinking: Option<String>,
+    /// The mode the next turn runs in, absent until a turn names one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mode: Option<Mode>,
     /// The turns of the thread, oldest first.
     #[serde(default)]
     pub turns: Vec<Turn>,
@@ -52,6 +59,13 @@ pub struct Turn {
     /// The model that ran the turn, absent when the agent did not report it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
+    /// The thinking level the turn ran with, absent when neither the turn
+    /// nor the agent named one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thinking: Option<String>,
+    /// The mode the turn ran in, absent when no turn of the task named one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mode: Option<Mode>,
     /// Token use and cost, absent until the agent reports them.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub usage: Option<Usage>,
@@ -63,6 +77,18 @@ pub struct Turn {
     /// item notifications.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub items: Vec<Item>,
+}
+
+/// How much the agent may change, which a turn chooses under ADR 0060.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Mode {
+    /// The agent's default approval mode of ADR 0019, which asks before
+    /// each action.
+    Build,
+    /// Plan only. The agent runs in its harness's read-only mode, and the
+    /// daemon denies every file change without asking.
+    Plan,
 }
 
 /// The lifecycle of a [`Turn`].
@@ -588,10 +614,14 @@ mod tests {
         let thread = Thread {
             id: "th-01".into(),
             model: Some("opus".into()),
+            thinking: Some("high".into()),
+            mode: Some(Mode::Plan),
             turns: vec![Turn {
                 id: "tu-1".into(),
                 status: TurnStatus::Completed,
                 model: Some("opus".into()),
+                thinking: Some("high".into()),
+                mode: Some(Mode::Plan),
                 usage: Some(Usage {
                     input_tokens: 1200,
                     cached_input_tokens: 1000,
@@ -610,10 +640,14 @@ mod tests {
         let wire = json!({
             "id": "th-01",
             "model": "opus",
+            "thinking": "high",
+            "mode": "plan",
             "turns": [{
                 "id": "tu-1",
                 "status": "completed",
                 "model": "opus",
+                "thinking": "high",
+                "mode": "plan",
                 "usage": {
                     "input_tokens": 1200,
                     "cached_input_tokens": 1000,
@@ -635,6 +669,8 @@ mod tests {
             id: "tu-2".into(),
             status: TurnStatus::Failed,
             model: None,
+            thinking: None,
+            mode: None,
             usage: None,
             error: Some("rate limited".into()),
             items: Vec::new(),

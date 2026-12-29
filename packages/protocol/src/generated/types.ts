@@ -99,6 +99,22 @@ export interface ApprovalDecision {
   scope: ApprovalScope;
 }
 
+/**
+ * The params of `approval/declined`, which a daemon sends to the
+ * coordinator for each approval it declined itself without asking, such
+ * as a file change in Plan only under ADR 0060. The coordinator audits each
+ * one with the daemon as the actor. A user's answer travels as
+ * `approval/report` instead, under ADR 0081.
+ */
+export interface ApprovalDeclined {
+  /** The approval item that records the decline. */
+  item: ItemId;
+  /** Why the daemon declined without asking. */
+  reason: DeclineReason;
+  /** The task, whose id is also the thread id. */
+  task: TaskId;
+}
+
 /** One answer a vendor offers to an approval. */
 export interface ApprovalOption {
   /**
@@ -309,6 +325,9 @@ export interface CommitPerson {
 
 /** The daemon a message comes from or goes to. */
 export type DaemonId = string;
+
+/** Why a daemon declined an approval without asking. */
+export type DeclineReason = "plan_only";
 
 /** File changes the agent made or proposes. */
 export interface Diff {
@@ -549,6 +568,68 @@ export interface FlakeShell {
   shell: string;
 }
 
+/** One agent the daemon can run. */
+export interface Harness {
+  /**
+   * The agent name the first `turn/start` of a task names, such as
+   * `claude` or `codex`.
+   */
+  agent: string;
+  /** Why the harness is not ready, present only when `ready` is false. */
+  error?: string | null;
+  /**
+   * The models `turn/start` takes as `model`, in the harness's order.
+   * Empty when the harness takes no `model`.
+   */
+  models?: HarnessModel[];
+  /**
+   * The values `turn/start` takes as `mode`. Empty when the harness takes
+   * no `mode`, and the agent then runs in its default approval mode.
+   */
+  modes?: Mode[];
+  /** The name the client shows, such as `Codex`. */
+  name: string;
+  /** Whether the daemon can start the harness and read what it offers. */
+  ready: boolean;
+}
+
+/** The params of `harness/list`. */
+export type HarnessListParams = Record<string, unknown>;
+
+/** The result of `harness/list`. */
+export interface HarnessListResult {
+  /** Every harness the daemon offers, ready or not. */
+  harnesses: Harness[];
+}
+
+/** A model a harness lists. */
+export interface HarnessModel {
+  /** Whether the harness runs this model when a task names none. */
+  default?: boolean;
+  /** The id of the level the model uses when a turn names none. */
+  default_level?: string | null;
+  /** What the harness says about the model. */
+  description?: string | null;
+  /**
+   * Whether the harness hides the model from its own picker. The composer
+   * leaves a hidden model out unless the user chose it.
+   */
+  hidden?: boolean;
+  /**
+   * The harness's id for the model, which `turn/start` takes as `model`
+   * and `thread/read` reports as the model of a turn.
+   */
+  id: string;
+  /**
+   * The thinking levels the model advertises, which `turn/start` takes
+   * as `thinking`. Empty when the model advertises none, and the
+   * composer then shows no thinking control.
+   */
+  levels?: ThinkingLevel[];
+  /** The name the client shows. */
+  name: string;
+}
+
 /**
  * A request id, which JSON-RPC 2.0 allows to be a number or a string.
  *
@@ -694,6 +775,19 @@ export type Message =
   | Notification
   /** The answer to a request. */
   | Response;
+
+/** How much the agent may change, which a turn chooses under ADR 0060. */
+export type Mode =
+  /**
+   * The agent's default approval mode of ADR 0019, which asks before
+   * each action.
+   */
+  | "build"
+  /**
+   * Plan only. The agent runs in its harness's read-only mode, and the
+   * daemon denies every file change without asking.
+   */
+  | "plan";
 
 /** A call that expects no response. */
 export interface Notification {
@@ -1308,12 +1402,29 @@ export interface TaskUpdateParams {
 /** The tenant a message belongs to. Each daemon belongs to exactly one. */
 export type TenantId = string;
 
+/** A thinking or reasoning level a model advertises. */
+export interface ThinkingLevel {
+  /** What the harness says about the level. */
+  description?: string | null;
+  /** The harness's id for the level. */
+  id: string;
+  /** The name the client shows. */
+  name: string;
+}
+
 /** One agent conversation, as a client reads it when it joins. */
 export interface Thread {
   /** The thread id, which is also `routing.thread` of its messages. */
   id: ThreadId;
+  /** The mode the next turn runs in, absent until a turn names one. */
+  mode?: Mode | null;
   /** The model the next turn runs on, absent until the agent reports one. */
   model?: string | null;
+  /**
+   * The thinking level the next turn runs with, absent until a turn
+   * names one or the agent reports one.
+   */
+  thinking?: string | null;
   /** The turns of the thread, oldest first. */
   turns?: Turn[];
 }
@@ -1423,10 +1534,17 @@ export interface Turn {
    * item notifications.
    */
   items?: Item[];
+  /** The mode the turn ran in, absent when no turn of the task named one. */
+  mode?: Mode | null;
   /** The model that ran the turn, absent when the agent did not report it. */
   model?: string | null;
   /** Where the turn is in its lifecycle. */
   status: TurnStatus;
+  /**
+   * The thinking level the turn ran with, absent when neither the turn
+   * nor the agent named one.
+   */
+  thinking?: string | null;
   /** Token use and cost, absent until the agent reports them. */
   usage?: Usage | null;
 }
@@ -1446,7 +1564,14 @@ export interface TurnNotification {
   turn: Turn;
 }
 
-/** The params of `turn/start`. */
+/**
+ * The params of `turn/start`.
+ *
+ * `model`, `thinking` and `mode` each apply to this turn and every later
+ * turn of the task, and a turn that leaves one out keeps the choice of the
+ * turn before. A client sends each one only to a daemon whose
+ * `harness/list` reported it for the task's harness.
+ */
 export interface TurnStartParams {
   /**
    * The agent of the task, such as `claude` or `codex`, which the first
@@ -1454,8 +1579,14 @@ export interface TurnStartParams {
    * first, whatever it names.
    */
   agent?: string | null;
+  /** A mode the harness reported. */
+  mode?: Mode | null;
+  /** A model id the harness reported. */
+  model?: string | null;
   /** The prompt as Markdown. */
   text: string;
+  /** A thinking level id the harness reported for the turn's model. */
+  thinking?: string | null;
 }
 
 /** The result of `turn/start`. */

@@ -27,6 +27,7 @@ const METHODS: &[&str] = &[
     "turn/start",
     "turn/steer",
     "turn/interrupt",
+    "model/list",
 ];
 
 /// The JSON-RPC error code the server uses for every refused request.

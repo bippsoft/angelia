@@ -10,6 +10,11 @@
 //!   a `task` or `repository` scope stores a rule for that user, which
 //!   writes `rule_created`. A report whose answer the coordinator did not
 //!   see pass is dropped, so a daemon cannot make a rule in a user's name.
+//! - **Declines.** The daemon sends `approval/declined` for each call it
+//!   declined without asking, as Plan only does under ADR 0080. The
+//!   coordinator writes `approval_rejected` with the daemon as the actor,
+//!   so the actor tells it apart from a user's rejection, and stores no
+//!   rule.
 //! - **Matches.** Before it asks, the daemon sends `rule/match`. The
 //!   coordinator finds the rule that answers the call in the task and
 //!   writes the answer by that rule to the audit log in the same
@@ -27,12 +32,12 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant, SystemTime};
 
 use angelia_protocol::approval::{
-    ApprovalReport, RuleEffect, RuleListParams, RuleListResult, RuleMatchParams, RuleMatchResult,
-    RuleRevokeParams,
+    ApprovalDeclined, ApprovalReport, RuleEffect, RuleListParams, RuleListResult, RuleMatchParams,
+    RuleMatchResult, RuleRevokeParams,
 };
 use angelia_protocol::method::{
-    ApprovalReportNotice, NotificationMethod as _, RequestMethod as _, RuleList, RuleMatch,
-    RuleRevoke,
+    ApprovalDeclinedNotice, ApprovalReportNotice, NotificationMethod as _, RequestMethod as _,
+    RuleList, RuleMatch, RuleRevoke,
 };
 use angelia_protocol::{
     ClientId, DaemonId, Envelope, ErrorObject, Id, Message, Response, Routing, TenantId, error_code,
@@ -330,6 +335,60 @@ pub(super) async fn report(
             "stored an approval rule",
         ),
         Err(error) => tracing::warn!(%error, %task, "cannot store an approval rule"),
+    }
+}
+
+/// Takes `approval/declined` from `daemon` of `tenant` and writes
+/// `approval_rejected` with the daemon as the actor, under ADR 0080. The
+/// daemon declined the call without asking, so no user answered it and no
+/// rule follows. A notice that does not decode or names a task of another
+/// daemon is dropped.
+pub(super) async fn declined(
+    server: &Server,
+    daemon: &DaemonId,
+    tenant: &TenantId,
+    envelope: &Envelope,
+) {
+    let declined: ApprovalDeclined = match envelope.frame() {
+        Ok(Message::Notification(notification))
+            if notification.method == ApprovalDeclinedNotice::NAME =>
+        {
+            match rpc::params(notification.params) {
+                Ok(declined) => declined,
+                Err(error) => {
+                    tracing::warn!(message = %error.message, "dropped a declined approval that does not decode");
+                    return;
+                }
+            }
+        }
+        _ => {
+            tracing::warn!(
+                "dropped a declined approval that is not an `approval/declined` notification"
+            );
+            return;
+        }
+    };
+    let Some(task) = task_of(server, daemon, tenant, declined.task.as_str()).await else {
+        tracing::warn!(task = %declined.task, "dropped a declined approval for a task this daemon does not hold");
+        return;
+    };
+    let Some(actor) = storage::DaemonId::parse(daemon.as_str()) else {
+        return;
+    };
+    let subject = AuditSubject::Approval {
+        thread: declined.task.as_str().into(),
+        item: declined.item,
+    };
+    if let Err(error) = server
+        .storage
+        .append_audit_event(
+            &AuditActor::Daemon(actor),
+            AuditAction::ApprovalRejected,
+            &subject,
+        )
+        .await
+    {
+        tracing::error!(%error, %task, "cannot audit an approval the daemon declined");
     }
 }
 

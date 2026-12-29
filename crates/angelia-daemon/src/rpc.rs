@@ -46,11 +46,12 @@ use angelia_protocol::environment::{
     Environment, EnvironmentListParams, EnvironmentListResult, EnvironmentResolveParams,
     EnvironmentStatus, EnvrcApproveParams,
 };
+use angelia_protocol::harness::HarnessListParams;
 use angelia_protocol::method::{
     EnvironmentChanged, EnvironmentList, EnvironmentResolve, EnvironmentStatusNotice, EnvrcApprove,
-    LandingStart, NotificationMethod, RepositoryList, RepositoryRegister, RequestMethod,
-    ReviewRead, ReviewSave, ReviewSubmit, SigningRequest, TaskArchivedNotice, ThreadRead,
-    ThreadReadParams, TurnInterrupt, TurnInterruptParams, TurnStart, TurnStartParams,
+    HarnessList, LandingStart, NotificationMethod, RepositoryList, RepositoryRegister,
+    RequestMethod, ReviewRead, ReviewSave, ReviewSubmit, SigningRequest, TaskArchivedNotice,
+    ThreadRead, ThreadReadParams, TurnInterrupt, TurnInterruptParams, TurnStart, TurnStartParams,
     TurnStartResult, WorkspaceCreate, WorkspaceDiffRead, WorkspaceRemove,
 };
 use angelia_protocol::repository::{
@@ -75,6 +76,7 @@ use crate::environment::fallback::Fallback;
 use crate::environment::flake::DevShells;
 use crate::environment::record::Records;
 use crate::environment::{self, EnvironmentError, Project, ResolvedEnvironment, Sources};
+use crate::harness::Harnesses;
 use crate::landing;
 use crate::repository::{Registry, Tools};
 use crate::review::Reviews;
@@ -91,6 +93,7 @@ pub struct Host {
     pub devshells: DevShells,
     pub agents: Supervisor,
     pub sessions: Sessions,
+    pub harnesses: Harnesses,
     pub fallback: Fallback,
     pub signings: Signings,
     pub reviews: Reviews,
@@ -116,6 +119,7 @@ impl Host {
         };
         Ok(Self {
             sessions: Sessions::new(agents.clone(), claude, notices.clone()),
+            harnesses: Harnesses::new(agents.clone(), state),
             agents,
             registry: Registry::load(state, tools)?,
             workspaces: Workspaces::load(state)?,
@@ -361,6 +365,7 @@ async fn call(host: &Host, routing: &Routing, request: Request) -> Result<Value,
             let turn_params = TurnStartParams {
                 text: batch.text.clone(),
                 agent: params.agent,
+                ..TurnStartParams::default()
             };
             let started = turn(host, routing, &task, turn_params).await?;
             let review = host.reviews.sent(batch).await;
@@ -377,6 +382,10 @@ async fn call(host: &Host, routing: &Routing, request: Request) -> Result<Value,
                 .await
                 .inspect_err(|error| eprintln!("Refused a landing: {}.", error.message))?;
             result::<LandingStart>(&binding)
+        }
+        HarnessList::NAME => {
+            let _: HarnessListParams = params(request.params)?;
+            result::<HarnessList>(&host.harnesses.list().await)
         }
         method => Err(ErrorObject::new(
             error_code::METHOD_NOT_FOUND,

@@ -380,6 +380,25 @@
       "result": {
         "type": "null"
       }
+    },
+    {
+      "direction": "client_to_daemon",
+      "frame": "request",
+      "method": "harness/list",
+      "params": {
+        "$ref": "protocol.schema.json#/$defs/HarnessListParams"
+      },
+      "result": {
+        "$ref": "protocol.schema.json#/$defs/HarnessListResult"
+      }
+    },
+    {
+      "direction": "daemon_to_coordinator",
+      "frame": "notification",
+      "method": "approval/declined",
+      "params": {
+        "$ref": "protocol.schema.json#/$defs/ApprovalDeclined"
+      }
     }
   ]
 }

@@ -6,6 +6,7 @@ use std::collections::BTreeMap;
 use angelia_codex_protocol as codex;
 use angelia_protocol::approval::{ApprovalOption, ApprovalOptionKind, ApprovalPrompt, RuleCall};
 use angelia_protocol::ask::{Choice, Question};
+use angelia_protocol::harness::{HarnessModel, ThinkingLevel};
 use angelia_protocol::session::{
     Approval, AskForm, Diff, FileChange, FileChangeKind, Item, ItemContent, ItemStatus, ToolCall,
     ToolKind,
@@ -486,4 +487,29 @@ pub(super) fn changes(patch: &[codex::FileUpdateChange], roots: &[String]) -> Ve
             }
         })
         .collect()
+}
+
+/// The model `model/list` reported, as `harness/list` reports it. The id is
+/// the model's `model`, which `turn/start` takes and `thread/start`
+/// reports, so the composer can match it against the thread's model. Each
+/// reasoning effort is both the id and the name of its level, under
+/// ADR 0060.
+pub(super) fn harness_model(model: codex::Model) -> HarnessModel {
+    HarnessModel {
+        id: model.model,
+        name: model.display_name,
+        description: Some(model.description).filter(|text| !text.is_empty()),
+        default: model.is_default,
+        hidden: model.hidden,
+        levels: model
+            .supported_reasoning_efforts
+            .into_iter()
+            .map(|option| ThinkingLevel {
+                id: option.reasoning_effort.clone(),
+                name: option.reasoning_effort,
+                description: Some(option.description).filter(|text| !text.is_empty()),
+            })
+            .collect(),
+        default_level: Some(model.default_reasoning_effort),
+    }
 }

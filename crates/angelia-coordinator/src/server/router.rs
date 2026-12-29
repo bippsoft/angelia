@@ -37,8 +37,8 @@
 use std::sync::Arc;
 
 use angelia_protocol::method::{
-    ApprovalReportNotice, ApprovalRequest, Direction, NotificationMethod as _, RequestMethod as _,
-    RuleMatch, SigningReportNotice, SigningRequest,
+    ApprovalDeclinedNotice, ApprovalReportNotice, ApprovalRequest, Direction,
+    NotificationMethod as _, RequestMethod as _, RuleMatch, SigningReportNotice, SigningRequest,
 };
 use angelia_protocol::{ClientId, DaemonId, Envelope, Message, Response, Routing, error_code};
 use angelia_protocol::{ErrorObject, TenantId, method};
@@ -218,6 +218,10 @@ pub(super) async fn from_daemon(
         }
         Some(Direction::DaemonToCoordinator) if routing.kind == ApprovalReportNotice::NAME => {
             super::rules::report(server, daemon, tenant, &envelope).await;
+            return;
+        }
+        Some(Direction::DaemonToCoordinator) if routing.kind == ApprovalDeclinedNotice::NAME => {
+            super::rules::declined(server, daemon, tenant, &envelope).await;
             return;
         }
         Some(Direction::DaemonToCoordinator) => {

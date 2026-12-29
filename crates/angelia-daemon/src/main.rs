@@ -13,6 +13,7 @@ mod dial;
 mod enroll;
 mod environment;
 mod forge;
+mod harness;
 mod landing;
 mod repository;
 mod review;

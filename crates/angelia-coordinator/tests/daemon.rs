@@ -1125,6 +1125,68 @@ async fn a_daemon_report_of_landed_writes_one_landed_audit_event() {
     server.stop().await;
 }
 
+/// An `approval/declined` from a daemon for the approval `item` of `task`,
+/// which Plan only declined.
+fn approval_declined(task: &str, item: &str) -> Value {
+    json!({
+        "version": 1,
+        "routing": {"tenant": "default", "thread": task, "kind": "approval/declined"},
+        "payload": {"jsonrpc": "2.0", "method": "approval/declined", "params": {"task": task, "item": item, "reason": "plan_only"}},
+    })
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_approval_the_daemon_declined_is_audited_for_its_own_task_only() {
+    let server = start().await;
+    let (id, token) = server.enrolled().await;
+    let (other_id, other_token) = server.enrolled().await;
+    let mut daemon = server.daemon(id, &token).await;
+    let mut other = server.daemon(other_id, &other_token).await;
+    let mut client = server.client().await;
+    let create = json!({"daemon": id.to_string(), "repository": "angelia", "agent": "codex"});
+    send(&mut client, &coordinator_request("task/create", 1, create)).await;
+    let task = receive(&mut client).await["payload"]["result"]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+
+    // Another daemon's notice about the task is dropped, and the task's own
+    // daemon's notice is audited as a rejection with the daemon as the actor.
+    send(&mut other, &approval_declined(&task, "it-3")).await;
+    send(&mut daemon, &approval_declined(&task, "it-4")).await;
+    let subject = |item: &str| AuditSubject::Approval {
+        thread: task.as_str().into(),
+        item: item.into(),
+    };
+    let read = async {
+        loop {
+            let events = server
+                .storage
+                .audit_events_for_subject(&subject("it-4"))
+                .await
+                .unwrap();
+            if let Some(event) = events.into_iter().next() {
+                return event;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    };
+    let event = tokio::time::timeout(Duration::from_secs(10), read)
+        .await
+        .expect("the declined approval is audited in time");
+    assert_eq!(event.action, AuditAction::ApprovalRejected);
+    assert_eq!(event.actor, AuditActor::Daemon(id));
+    assert_eq!(event.daemon, Some(id));
+    let refused = server
+        .storage
+        .audit_events_for_subject(&subject("it-3"))
+        .await
+        .unwrap();
+    assert!(refused.is_empty(), "{refused:?}");
+    drop((daemon, other, client));
+    server.stop().await;
+}
+
 /// A `signing/request` whose nonce is the hexadecimal `index`.
 fn signing_request(index: u32) -> Value {
     let nonce = format!("{index:032x}");

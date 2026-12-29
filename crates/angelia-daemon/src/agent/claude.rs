@@ -30,7 +30,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
-use angelia_protocol::session::{Item, ItemContent, ItemStatus, Turn, TurnId, TurnStatus};
+use angelia_protocol::method::TurnStartParams;
+use angelia_protocol::session::{Item, ItemContent, ItemStatus, Mode, Turn, TurnId, TurnStatus};
 use angelia_protocol::task::TaskState;
 use angelia_protocol::{ErrorObject, error_code};
 use serde_json::{Value, json};
@@ -126,6 +127,28 @@ struct Process {
 
 fn refused(message: String) -> ErrorObject {
     ErrorObject::new(error_code::AGENT_REFUSED, message)
+}
+
+/// Refuses a turn that names a model, a thinking level or Plan only, which
+/// `harness/list` does not report for Claude Code until issue #142 builds
+/// them. A turn in Plan only must not run in the default mode instead.
+fn unsupported(params: &TurnStartParams) -> Result<(), ErrorObject> {
+    let named = [
+        params.model.as_ref().map(|_| "`model`"),
+        params.thinking.as_ref().map(|_| "`thinking`"),
+        (params.mode == Some(Mode::Plan)).then_some("the mode `plan`"),
+    ];
+    let named: Vec<&str> = named.into_iter().flatten().collect();
+    if named.is_empty() {
+        return Ok(());
+    }
+    Err(ErrorObject::new(
+        error_code::INVALID_PARAMS,
+        format!(
+            "claude on this daemon takes no {}, since `harness/list` reports none of them",
+            named.join(" or ")
+        ),
+    ))
 }
 
 impl Claude {
@@ -248,7 +271,13 @@ impl Claude {
 
 #[async_trait::async_trait]
 impl Adapter for Claude {
-    async fn turn(&self, context: TurnContext, text: String) -> Result<TurnId, ErrorObject> {
+    async fn turn(
+        &self,
+        context: TurnContext,
+        params: TurnStartParams,
+    ) -> Result<TurnId, ErrorObject> {
+        unsupported(&params)?;
+        let text = params.text;
         let mut process = self.process.lock().await;
         if let Some(turn) = &self.mapper().turn {
             return Err(refused(format!(
@@ -274,6 +303,8 @@ impl Adapter for Claude {
             id: self.recorder.turn_id(),
             status: TurnStatus::InProgress,
             model: self.mapper().model(),
+            thinking: None,
+            mode: None,
             usage: None,
             error: None,
             items: Vec::new(),

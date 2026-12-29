@@ -214,6 +214,29 @@
       ],
       "type": "object"
     },
+    "ApprovalDeclined": {
+      "description": "The params of `approval/declined`, which a daemon sends to the\ncoordinator for each approval it declined itself without asking, such\nas a file change in Plan only under ADR 0060. The coordinator audits each\none with the daemon as the actor. A user's answer travels as\n`approval/report` instead, under ADR 0081.",
+      "properties": {
+        "item": {
+          "$ref": "#/$defs/ItemId",
+          "description": "The approval item that records the decline."
+        },
+        "reason": {
+          "$ref": "#/$defs/DeclineReason",
+          "description": "Why the daemon declined without asking."
+        },
+        "task": {
+          "$ref": "#/$defs/TaskId",
+          "description": "The task, whose id is also the thread id."
+        }
+      },
+      "required": [
+        "task",
+        "item",
+        "reason"
+      ],
+      "type": "object"
+    },
     "ApprovalOption": {
       "description": "One answer a vendor offers to an approval.",
       "properties": {
@@ -623,6 +646,16 @@
     "DaemonId": {
       "description": "The daemon a message comes from or goes to.",
       "type": "string"
+    },
+    "DeclineReason": {
+      "description": "Why a daemon declined an approval without asking.",
+      "oneOf": [
+        {
+          "const": "plan_only",
+          "description": "The turn runs in Plan only, which permits no file change.",
+          "type": "string"
+        }
+      ]
     },
     "Diff": {
       "description": "File changes the agent made or proposes.",
@@ -1065,6 +1098,122 @@
       ],
       "type": "object"
     },
+    "Harness": {
+      "description": "One agent the daemon can run.",
+      "properties": {
+        "agent": {
+          "description": "The agent name the first `turn/start` of a task names, such as\n`claude` or `codex`.",
+          "type": "string"
+        },
+        "error": {
+          "description": "Why the harness is not ready, present only when `ready` is false.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "models": {
+          "default": [],
+          "description": "The models `turn/start` takes as `model`, in the harness's order.\nEmpty when the harness takes no `model`.",
+          "items": {
+            "$ref": "#/$defs/HarnessModel"
+          },
+          "type": "array"
+        },
+        "modes": {
+          "default": [],
+          "description": "The values `turn/start` takes as `mode`. Empty when the harness takes\nno `mode`, and the agent then runs in its default approval mode.",
+          "items": {
+            "$ref": "#/$defs/Mode"
+          },
+          "type": "array"
+        },
+        "name": {
+          "description": "The name the client shows, such as `Codex`.",
+          "type": "string"
+        },
+        "ready": {
+          "description": "Whether the daemon can start the harness and read what it offers.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "agent",
+        "name",
+        "ready"
+      ],
+      "type": "object"
+    },
+    "HarnessListParams": {
+      "description": "The params of `harness/list`.",
+      "type": "object"
+    },
+    "HarnessListResult": {
+      "description": "The result of `harness/list`.",
+      "properties": {
+        "harnesses": {
+          "description": "Every harness the daemon offers, ready or not.",
+          "items": {
+            "$ref": "#/$defs/Harness"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "harnesses"
+      ],
+      "type": "object"
+    },
+    "HarnessModel": {
+      "description": "A model a harness lists.",
+      "properties": {
+        "default": {
+          "default": false,
+          "description": "Whether the harness runs this model when a task names none.",
+          "type": "boolean"
+        },
+        "default_level": {
+          "description": "The id of the level the model uses when a turn names none.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "description": {
+          "description": "What the harness says about the model.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "hidden": {
+          "default": false,
+          "description": "Whether the harness hides the model from its own picker. The composer\nleaves a hidden model out unless the user chose it.",
+          "type": "boolean"
+        },
+        "id": {
+          "description": "The harness's id for the model, which `turn/start` takes as `model`\nand `thread/read` reports as the model of a turn.",
+          "type": "string"
+        },
+        "levels": {
+          "default": [],
+          "description": "The thinking levels the model advertises, which `turn/start` takes\nas `thinking`. Empty when the model advertises none, and the\ncomposer then shows no thinking control.",
+          "items": {
+            "$ref": "#/$defs/ThinkingLevel"
+          },
+          "type": "array"
+        },
+        "name": {
+          "description": "The name the client shows.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "name"
+      ],
+      "type": "object"
+    },
     "Id": {
       "anyOf": [
         {
@@ -1361,6 +1510,21 @@
         }
       ],
       "description": "Any JSON-RPC 2.0 frame."
+    },
+    "Mode": {
+      "description": "How much the agent may change, which a turn chooses under ADR 0060.",
+      "oneOf": [
+        {
+          "const": "build",
+          "description": "The agent's default approval mode of ADR 0019, which asks before\neach action.",
+          "type": "string"
+        },
+        {
+          "const": "plan",
+          "description": "Plan only. The agent runs in its harness's read-only mode, and the\ndaemon denies every file change without asking.",
+          "type": "string"
+        }
+      ]
     },
     "Notification": {
       "additionalProperties": false,
@@ -2592,6 +2756,31 @@
       "description": "The tenant a message belongs to. Each daemon belongs to exactly one.",
       "type": "string"
     },
+    "ThinkingLevel": {
+      "description": "A thinking or reasoning level a model advertises.",
+      "properties": {
+        "description": {
+          "description": "What the harness says about the level.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "id": {
+          "description": "The harness's id for the level.",
+          "type": "string"
+        },
+        "name": {
+          "description": "The name the client shows.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "name"
+      ],
+      "type": "object"
+    },
     "Thread": {
       "description": "One agent conversation, as a client reads it when it joins.",
       "properties": {
@@ -2599,8 +2788,26 @@
           "$ref": "#/$defs/ThreadId",
           "description": "The thread id, which is also `routing.thread` of its messages."
         },
+        "mode": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Mode"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The mode the next turn runs in, absent until a turn names one."
+        },
         "model": {
           "description": "The model the next turn runs on, absent until the agent reports one.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "thinking": {
+          "description": "The thinking level the next turn runs with, absent until a turn\nnames one or the agent reports one.",
           "type": [
             "string",
             "null"
@@ -2816,6 +3023,17 @@
           },
           "type": "array"
         },
+        "mode": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Mode"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The mode the turn ran in, absent when no turn of the task named one."
+        },
         "model": {
           "description": "The model that ran the turn, absent when the agent did not report it.",
           "type": [
@@ -2826,6 +3044,13 @@
         "status": {
           "$ref": "#/$defs/TurnStatus",
           "description": "Where the turn is in its lifecycle."
+        },
+        "thinking": {
+          "description": "The thinking level the turn ran with, absent when neither the turn\nnor the agent named one.",
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "usage": {
           "anyOf": [
@@ -2876,7 +3101,7 @@
       "type": "object"
     },
     "TurnStartParams": {
-      "description": "The params of `turn/start`.",
+      "description": "The params of `turn/start`.\n\n`model`, `thinking` and `mode` each apply to this turn and every later\nturn of the task, and a turn that leaves one out keeps the choice of the\nturn before. A client sends each one only to a daemon whose\n`harness/list` reported it for the task's harness.",
       "properties": {
         "agent": {
           "description": "The agent of the task, such as `claude` or `codex`, which the first\nturn of a task must name. A later turn continues the session of the\nfirst, whatever it names.",
@@ -2885,9 +3110,34 @@
             "null"
           ]
         },
+        "mode": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Mode"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "A mode the harness reported."
+        },
+        "model": {
+          "description": "A model id the harness reported.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "text": {
           "description": "The prompt as Markdown.",
           "type": "string"
+        },
+        "thinking": {
+          "description": "A thinking level id the harness reported for the turn's model.",
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "required": [

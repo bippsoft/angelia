@@ -159,6 +159,7 @@ impl Setup {
         let params = TurnStartParams {
             text: text.to_owned(),
             agent: Some("claude".to_owned()),
+            ..TurnStartParams::default()
         };
         self.sessions
             .turn(&TenantId::from("default"), &"ta-1".into(), params, context)
@@ -1182,4 +1183,25 @@ async fn the_browser_tests_serve_the_threads_of_the_fixtures() {
     setup.completed().await;
     browser_thread("claude-todo-write", &setup.sessions.read(&"ta-1".into()));
     setup.finish().await;
+}
+
+#[test]
+fn a_turn_with_controls_harness_list_does_not_report_is_refused() {
+    let plain = TurnStartParams {
+        text: "Hello.".into(),
+        mode: Some(angelia_protocol::session::Mode::Build),
+        ..TurnStartParams::default()
+    };
+    assert!(super::unsupported(&plain).is_ok());
+    let plan = TurnStartParams {
+        model: Some("claude-opus-5-6".into()),
+        mode: Some(angelia_protocol::session::Mode::Plan),
+        ..plain
+    };
+    let error = super::unsupported(&plan).unwrap_err();
+    assert_eq!(error.code, angelia_protocol::error_code::INVALID_PARAMS);
+    assert_eq!(
+        error.message,
+        "claude on this daemon takes no `model` or the mode `plan`, since `harness/list` reports none of them"
+    );
 }

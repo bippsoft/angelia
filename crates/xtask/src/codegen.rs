@@ -10,9 +10,10 @@ use angelia_protocol::agent::{
     AgentState, AgentStatus, AgentStop, TaskArchived, TaskLanded, TaskReport,
 };
 use angelia_protocol::approval::{
-    ApprovalOption, ApprovalOptionKind, ApprovalParams, ApprovalPrompt, ApprovalReport,
-    ApprovalResponse, ApprovalRule, ApprovalScope, RuleCall, RuleEffect, RuleId, RuleListParams,
-    RuleListResult, RuleMatchParams, RuleMatchResult, RuleRevokeParams, RuleTarget,
+    ApprovalDeclined, ApprovalOption, ApprovalOptionKind, ApprovalParams, ApprovalPrompt,
+    ApprovalReport, ApprovalResponse, ApprovalRule, ApprovalScope, DeclineReason, RuleCall,
+    RuleEffect, RuleId, RuleListParams, RuleListResult, RuleMatchParams, RuleMatchResult,
+    RuleRevokeParams, RuleTarget,
 };
 use angelia_protocol::ask::{Answer, AskParams, AskResponse, Choice, Question};
 use angelia_protocol::environment::{
@@ -20,17 +21,20 @@ use angelia_protocol::environment::{
     EnvironmentResolveParams, EnvironmentSource, EnvironmentState, EnvironmentStatus,
     EnvrcApprovalRequest, EnvrcApproveParams, FlakeShell, TaskEnvironment,
 };
+use angelia_protocol::harness::{
+    Harness, HarnessListParams, HarnessListResult, HarnessModel, ThinkingLevel,
+};
 use angelia_protocol::method::{
     AccountSession, AccountSessionParams, AccountSessionRead, AgentStatusNotice,
-    ApprovalReportNotice, ApprovalRequest, AskRequest, Direction, EnvironmentChanged,
-    EnvironmentList, EnvironmentResolve, EnvironmentStatusNotice, EnvrcApprove, ItemDelta,
-    ItemDeltaParams, ItemNotification, ItemStarted, ItemUpdated, LandingStart, NotificationMethod,
-    RepositoryList, RepositoryRegister, RequestMethod, ReviewRead, ReviewSave, ReviewSubmit,
-    RuleList, RuleMatch, RuleRevoke, SigningReportNotice, SigningRequest, TaskArchivedNotice,
-    TaskChangedNotice, TaskCreate, TaskList, TaskReportNotice, TaskUpdate, ThreadRead,
-    ThreadReadParams, TurnCompleted, TurnInterrupt, TurnInterruptParams, TurnNotification,
-    TurnStart, TurnStartParams, TurnStartResult, TurnStarted, WorkspaceCreate, WorkspaceDiffRead,
-    WorkspaceRemove,
+    ApprovalDeclinedNotice, ApprovalReportNotice, ApprovalRequest, AskRequest, Direction,
+    EnvironmentChanged, EnvironmentList, EnvironmentResolve, EnvironmentStatusNotice, EnvrcApprove,
+    HarnessList, ItemDelta, ItemDeltaParams, ItemNotification, ItemStarted, ItemUpdated,
+    LandingStart, NotificationMethod, RepositoryList, RepositoryRegister, RequestMethod,
+    ReviewRead, ReviewSave, ReviewSubmit, RuleList, RuleMatch, RuleRevoke, SigningReportNotice,
+    SigningRequest, TaskArchivedNotice, TaskChangedNotice, TaskCreate, TaskList, TaskReportNotice,
+    TaskUpdate, ThreadRead, ThreadReadParams, TurnCompleted, TurnInterrupt, TurnInterruptParams,
+    TurnNotification, TurnStart, TurnStartParams, TurnStartResult, TurnStarted, WorkspaceCreate,
+    WorkspaceDiffRead, WorkspaceRemove,
 };
 use angelia_protocol::repository::{
     Repository, RepositoryId, RepositoryListParams, RepositoryListResult, RepositoryRefusedData,
@@ -42,7 +46,8 @@ use angelia_protocol::review::{
 };
 use angelia_protocol::session::{
     Approval, AskForm, Diff, FileChange, FileChangeKind, Item, ItemContent, ItemId, ItemStatus,
-    Thread, TodoEntry, TodoList, TodoStatus, ToolCall, ToolKind, Turn, TurnId, TurnStatus, Usage,
+    Mode as TurnMode, Thread, TodoEntry, TodoList, TodoStatus, ToolCall, ToolKind, Turn, TurnId,
+    TurnStatus, Usage,
 };
 use angelia_protocol::signing::{
     CommitPerson, LandingStartParams, SignatureHeader, SigningBinding, SigningOutcome,
@@ -206,6 +211,8 @@ fn methods(generator: &mut SchemaGenerator) -> Vec<Method> {
         notification::<ApprovalReportNotice>(generator),
         request::<RuleList>(generator),
         request::<RuleRevoke>(generator),
+        request::<HarnessList>(generator),
+        notification::<ApprovalDeclinedNotice>(generator),
     ]
 }
 
@@ -264,6 +271,9 @@ fn definitions(generator: &mut SchemaGenerator) -> Result<(), String> {
         // The review comments of a task.
         ReviewSide, ReviewComment, Review, ReviewReadParams, ReviewSaveParams, ReviewSubmitParams,
         ReviewSubmitResult,
+        // The harnesses of a daemon and the approvals it declines itself.
+        TurnMode, HarnessListParams, HarnessListResult, Harness, HarnessModel, ThinkingLevel,
+        ApprovalDeclined, DeclineReason,
     );
     Ok(())
 }

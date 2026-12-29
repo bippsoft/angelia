@@ -27,19 +27,32 @@
 //! `review` when a turn ends. The adapter reports `review` before each
 //! `turn/completed` and `running` when a later turn starts on the same
 //! process.
+//!
+//! Each turn carries the model, the reasoning effort and the mode the task
+//! chose last, under ADR 0060 and ADR 0080. Plan only sends the `readOnly`
+//! sandbox policy with the turn, and the adapter declines every file change
+//! approval of such a turn without asking, records it as an answered
+//! approval item and reports it to the coordinator for the audit log.
+//! [`models`] asks an App Server started for no task what `model/list`
+//! reports, for `harness/list`.
 
 use std::collections::{BTreeMap, HashMap};
+use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 
 use angelia_codex_protocol as codex;
 use angelia_protocol::agent::AgentStop;
-use angelia_protocol::approval::{ApprovalDecision, ApprovalParams, ApprovalPrompt, RuleCall};
+use angelia_protocol::approval::{
+    ApprovalDecision, ApprovalDeclined, ApprovalParams, ApprovalPrompt, ApprovalScope,
+    DeclineReason, RuleCall,
+};
 use angelia_protocol::ask::AskParams;
-use angelia_protocol::method::AskRequest;
+use angelia_protocol::harness::HarnessModel;
+use angelia_protocol::method::{ApprovalDeclinedNotice, AskRequest, TurnStartParams};
 use angelia_protocol::session::{
-    Approval, AskForm, Item, ItemContent, ItemId, ItemStatus, TodoEntry, TodoList, TodoStatus,
-    Turn, TurnId, TurnStatus, Usage,
+    Approval, AskForm, Item, ItemContent, ItemId, ItemStatus, Mode, TodoEntry, TodoList,
+    TodoStatus, Turn, TurnId, TurnStatus, Usage,
 };
 use angelia_protocol::task::{TaskId, TaskState};
 use angelia_protocol::{ErrorObject, error_code};
@@ -61,7 +74,8 @@ mod map;
 use map::relative;
 use map::{
     changes, command_call, command_decision, command_prompt, content, file_change_call,
-    file_change_decision, file_change_prompt, input_answers, item_id, questions, roots,
+    file_change_decision, file_change_prompt, harness_model, input_answers, item_id, questions,
+    roots,
 };
 
 /// The name the daemon gives the App Server in `initialize`.
@@ -74,6 +88,7 @@ pub fn adapter(supervisor: Supervisor, recorder: Recorder) -> Arc<dyn Adapter> {
         recorder,
         server: tokio::sync::Mutex::new(None),
         thread: Mutex::new(None),
+        choice: Mutex::default(),
     })
 }
 
@@ -85,29 +100,77 @@ struct Codex {
     /// The Codex thread of the task once one started, which a new process
     /// resumes.
     thread: Mutex<Option<String>>,
+    /// The model, effort and mode the task's turns chose last, which every
+    /// later turn carries again, also to a new process.
+    choice: Mutex<Choice>,
+}
+
+/// What the turns of a task chose. Each member is absent until a turn names
+/// it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct Choice {
+    model: Option<String>,
+    thinking: Option<String>,
+    mode: Option<Mode>,
+}
+
+impl Choice {
+    /// This choice with what `params` names in place of it.
+    fn with(&self, params: &TurnStartParams) -> Choice {
+        Choice {
+            model: params.model.clone().or_else(|| self.model.clone()),
+            thinking: params.thinking.clone().or_else(|| self.thinking.clone()),
+            mode: params.mode.or(self.mode),
+        }
+    }
+
+    fn plan(&self) -> bool {
+        self.mode == Some(Mode::Plan)
+    }
 }
 
 #[async_trait::async_trait]
 impl Adapter for Codex {
-    async fn turn(&self, context: TurnContext, text: String) -> Result<TurnId, ErrorObject> {
+    async fn turn(
+        &self,
+        context: TurnContext,
+        params: TurnStartParams,
+    ) -> Result<TurnId, ErrorObject> {
+        let choice = self.lock_choice().with(&params);
         let server = self.server(&context).await?;
-        let params = codex::TurnStartParams {
+        // The override of a turn holds for later turns, so a build turn
+        // after a plan turn sets the thread's own sandbox again.
+        let sandbox_policy = if choice.plan() {
+            Some(codex::SandboxPolicy::ReadOnly {
+                network_access: None,
+            })
+        } else if server.read_only.load(Ordering::Acquire) {
+            Some(codex::SandboxPolicy::WorkspaceWrite {
+                exclude_slash_tmp: None,
+                exclude_tmpdir_env_var: None,
+                network_access: None,
+                writable_roots: None,
+            })
+        } else {
+            None
+        };
+        let request = codex::TurnStartParams {
             approval_policy: None,
             approvals_reviewer: None,
             client_user_message_id: None,
             cwd: None,
             disabled_plugin_ids: None,
-            effort: None,
+            effort: choice.thinking.clone(),
             input: vec![codex::UserInput::Text {
-                text,
+                text: params.text,
                 text_elements: None,
             }],
-            model: None,
+            model: choice.model.clone(),
             output_schema: None,
             parent_turn_id: None,
             personality: None,
             root_turn_id: None,
-            sandbox_policy: None,
+            sandbox_policy,
             service_tier: None,
             service_tier_for_turn: None,
             summary: None,
@@ -116,16 +179,43 @@ impl Adapter for Codex {
             turn_trigger: None,
         };
         if let Some(reason) = refusal(
-            params.approval_policy.as_ref(),
-            params.approvals_reviewer,
+            request.approval_policy.as_ref(),
+            request.approvals_reviewer,
             None,
-            params.sandbox_policy.as_ref(),
+            request.sandbox_policy.as_ref(),
         ) {
             return Err(refused(reason));
         }
-        let started: codex::TurnStartResponse = server
-            .call(|id| codex::ClientRequest::TurnStart { id, params })
-            .await?;
+        // The turn is recorded with the choice, and a request of the turn
+        // that arrives before its result is already handled in its mode.
+        // The thread's own model and effort stand until a turn names others.
+        let before = server.chosen();
+        server.choose(Choice {
+            model: choice.model.clone().or_else(|| before.model.clone()),
+            thinking: choice.thinking.clone().or_else(|| before.thinking.clone()),
+            mode: choice.mode,
+        });
+        let read_only = request
+            .sandbox_policy
+            .as_ref()
+            .map(|policy| matches!(policy, codex::SandboxPolicy::ReadOnly { .. }));
+        let started: Result<codex::TurnStartResponse, ErrorObject> = server
+            .call(|id| codex::ClientRequest::TurnStart {
+                id,
+                params: request,
+            })
+            .await;
+        let started = match started {
+            Ok(started) => started,
+            Err(error) => {
+                server.choose(before);
+                return Err(error);
+            }
+        };
+        if let Some(read_only) = read_only {
+            server.read_only.store(read_only, Ordering::Release);
+        }
+        *self.lock_choice() = choice;
         Ok(server.turn(&started.turn.id))
     }
 
@@ -184,6 +274,8 @@ impl Codex {
             next: AtomicI64::new(0),
             calls: Mutex::default(),
             alive: AtomicBool::new(true),
+            plan: AtomicBool::new(false),
+            read_only: AtomicBool::new(false),
             thread: OnceLock::new(),
             state: Mutex::default(),
             recorder: self.recorder.clone(),
@@ -213,6 +305,10 @@ impl Codex {
     fn lock_thread(&self) -> MutexGuard<'_, Option<String>> {
         self.thread.lock().unwrap_or_else(PoisonError::into_inner)
     }
+
+    fn lock_choice(&self) -> MutexGuard<'_, Choice> {
+        self.choice.lock().unwrap_or_else(PoisonError::into_inner)
+    }
 }
 
 /// One `codex app-server` process and what the adapter knows of it.
@@ -227,6 +323,12 @@ struct Server {
     calls: Mutex<HashMap<i64, oneshot::Sender<Result<Value, ErrorObject>>>>,
     /// Whether standard output is still open.
     alive: AtomicBool,
+    /// Whether the turn that runs is in Plan only, so its file changes are
+    /// declined without asking.
+    plan: AtomicBool,
+    /// Whether the last sandbox policy a turn sent is `readOnly`, which
+    /// holds for later turns until one sends another.
+    read_only: AtomicBool,
     /// The Codex thread the server runs the turns on.
     thread: OnceLock<String>,
     state: Mutex<State>,
@@ -245,6 +347,10 @@ struct State {
     open: HashMap<String, Open>,
     /// The model the thread runs on.
     model: Option<String>,
+    /// The reasoning effort the thread runs with.
+    thinking: Option<String>,
+    /// The mode a turn chose last.
+    mode: Option<Mode>,
 }
 
 struct TurnEntry {
@@ -273,6 +379,26 @@ impl Server {
         self.thread.get().map_or("", String::as_str)
     }
 
+    /// The model, effort and mode the next turn is recorded with.
+    fn chosen(&self) -> Choice {
+        let state = self.lock();
+        Choice {
+            model: state.model.clone(),
+            thinking: state.thinking.clone(),
+            mode: state.mode,
+        }
+    }
+
+    /// Records the turns that start from now with `choice`, and handles
+    /// their requests in its mode.
+    fn choose(&self, choice: Choice) {
+        self.plan.store(choice.plan(), Ordering::Release);
+        let mut state = self.lock();
+        state.model = choice.model;
+        state.thinking = choice.thinking;
+        state.mode = choice.mode;
+    }
+
     /// Runs `initialize` and starts or resumes the Codex thread in `root`.
     async fn join(&self, root: &str, previous: Option<&str>) -> Result<String, ErrorObject> {
         let params = codex::InitializeParams {
@@ -288,7 +414,7 @@ impl Server {
             .await?;
         self.send(&codex::ClientNotification::Initialized).await?;
 
-        let (thread, model) = match previous {
+        let (thread, model, effort) = match previous {
             None => {
                 let params = thread_start(root);
                 check(
@@ -299,7 +425,7 @@ impl Server {
                 let started: codex::ThreadStartResponse = self
                     .call(|id| codex::ClientRequest::ThreadStart { id, params })
                     .await?;
-                (started.thread.id, started.model)
+                (started.thread.id, started.model, started.reasoning_effort)
             }
             Some(previous) => {
                 let params = thread_resume(root, previous);
@@ -311,11 +437,15 @@ impl Server {
                 let resumed: codex::ThreadResumeResponse = self
                     .call(|id| codex::ClientRequest::ThreadResume { id, params })
                     .await?;
-                (resumed.thread.id, resumed.model)
+                (resumed.thread.id, resumed.model, resumed.reasoning_effort)
             }
         };
         let _ = self.thread.set(thread.clone());
-        self.lock().model = Some(model);
+        {
+            let mut state = self.lock();
+            state.model = Some(model);
+            state.thinking = effort;
+        }
         Ok(thread)
     }
 
@@ -383,6 +513,8 @@ impl Server {
             id: self.recorder.turn_id(),
             status: TurnStatus::InProgress,
             model: state.model.clone(),
+            thinking: state.thinking.clone(),
+            mode: state.mode,
             usage: None,
             error: None,
             items: Vec::new(),
@@ -859,6 +991,12 @@ async fn requested(server: &Arc<Server>, message: Value) {
         codex::ServerRequest::ItemCommandExecutionRequestApproval { params, .. } => {
             Pending::Command(params)
         }
+        codex::ServerRequest::ItemFileChangeRequestApproval { params, .. }
+            if server.plan.load(Ordering::Acquire) =>
+        {
+            deny(server, &id, &params).await;
+            return;
+        }
         codex::ServerRequest::ItemFileChangeRequestApproval { params, .. } => {
             Pending::FileChange(params)
         }
@@ -869,6 +1007,56 @@ async fn requested(server: &Arc<Server>, message: Value) {
         }
     };
     open(server, id, pending);
+}
+
+/// Declines the file change `params` of a Plan only turn without asking,
+/// under ADR 0060. The approval item is recorded as answered with `decline`,
+/// and `approval/declined` takes the denial to the coordinator's audit log.
+async fn deny(
+    server: &Server,
+    id: &codex::RequestId,
+    params: &codex::FileChangeRequestApprovalParams,
+) {
+    {
+        let mut state = server.lock();
+        let turn = server.turn_in(&mut state, &params.turn_id);
+        let call = state
+            .items
+            .get(&params.item_id)
+            .map(|(_, item)| item.clone());
+        let item = Item {
+            id: server.recorder.item_id(),
+            status: ItemStatus::Completed,
+            content: ItemContent::Approval(Approval {
+                prompt: file_change_prompt(params, call.as_ref(), &file_change_call(call.as_ref())),
+                decision: Some(ApprovalDecision {
+                    option: "decline".to_owned(),
+                    scope: ApprovalScope::Once,
+                    rule: None,
+                }),
+            }),
+        };
+        server.recorder.item_started(&turn, &item);
+        server
+            .recorder
+            .report::<ApprovalDeclinedNotice>(&ApprovalDeclined {
+                task: server.task.clone(),
+                item: item.id.clone(),
+                reason: DeclineReason::PlanOnly,
+            });
+    }
+    server
+        .reply(
+            id,
+            codex::FileChangeRequestApprovalResponse {
+                decision: codex::FileChangeApprovalDecision::Decline,
+            },
+        )
+        .await;
+    println!(
+        "Declined a file change of task {} in Plan only.",
+        server.task
+    );
 }
 
 /// Answers a server request the adapter does not serve with an error, so
@@ -1084,6 +1272,122 @@ fn answered_status(answered: bool) -> ItemStatus {
 enum Answer {
     Approval(Result<ApprovalDecision, approval::Refused>),
     Ask(Result<angelia_protocol::ask::AskResponse, ErrorObject>),
+}
+
+/// The most pages of `model/list` the daemon reads, so a server that keeps
+/// returning a cursor cannot hold `harness/list` forever.
+const MODEL_PAGES: usize = 16;
+
+/// The models the pinned `codex` reports, hidden ones included, read from
+/// an App Server that `supervisor` starts in `dir` for no task with the
+/// variables `env`. The process is killed once the list is read, or when
+/// the caller drops the future.
+pub async fn models(
+    supervisor: &Supervisor,
+    dir: &Path,
+    env: BTreeMap<String, String>,
+) -> Result<Vec<HarnessModel>, String> {
+    let launch = Launch {
+        agent: Agent::Codex,
+        args: vec!["app-server".to_owned()],
+        env,
+    };
+    let mut child = supervisor
+        .probe(&launch, dir)
+        .map_err(|error| error.to_string())?;
+    let (Some(stdin), Some(stdout)) = (child.stdin.take(), child.stdout.take()) else {
+        return Err("the codex app server has no pipes".to_owned());
+    };
+    let mut probe = Probe {
+        stdin,
+        lines: BufReader::new(stdout).lines(),
+        next: 0,
+    };
+    let params = codex::InitializeParams {
+        capabilities: None,
+        client_info: codex::ClientInfo {
+            name: CLIENT_NAME.to_owned(),
+            title: None,
+            version: env!("CARGO_PKG_VERSION").to_owned(),
+        },
+    };
+    let _: codex::InitializeResponse = probe
+        .call(|id| codex::ClientRequest::Initialize { id, params })
+        .await?;
+    probe.send(&codex::ClientNotification::Initialized).await?;
+    let mut models = Vec::new();
+    let mut cursor = None;
+    for _ in 0..MODEL_PAGES {
+        let params = codex::ModelListParams {
+            cursor: cursor.take(),
+            include_hidden: Some(true),
+            ..codex::ModelListParams::default()
+        };
+        let page: codex::ModelListResponse = probe
+            .call(|id| codex::ClientRequest::ModelList { id, params })
+            .await?;
+        models.extend(page.data.into_iter().map(harness_model));
+        cursor = page.next_cursor;
+        if cursor.is_none() {
+            break;
+        }
+    }
+    drop(probe);
+    let _ = child.kill().await;
+    Ok(models)
+}
+
+/// The pipes of an App Server that answers one request at a time.
+struct Probe {
+    stdin: ChildStdin,
+    lines: tokio::io::Lines<BufReader<ChildStdout>>,
+    next: i64,
+}
+
+impl Probe {
+    async fn send(&mut self, message: &impl Serialize) -> Result<(), String> {
+        let mut line = serde_json::to_vec(message).map_err(|error| error.to_string())?;
+        line.push(b'\n');
+        self.stdin
+            .write_all(&line)
+            .await
+            .map_err(|error| format!("cannot write to the codex app server: {error}"))
+    }
+
+    /// Sends a request and reads lines until its answer, passing over the
+    /// notifications the server sends meanwhile.
+    async fn call<R: DeserializeOwned>(
+        &mut self,
+        request: impl FnOnce(codex::RequestId) -> codex::ClientRequest,
+    ) -> Result<R, String> {
+        let id = self.next;
+        self.next += 1;
+        self.send(&request(codex::RequestId::Integer(id))).await?;
+        loop {
+            let line = self
+                .lines
+                .next_line()
+                .await
+                .map_err(|error| format!("cannot read the codex app server: {error}"))?
+                .ok_or("the codex app server exited before it answered")?;
+            let Ok(message) = serde_json::from_str::<Value>(&line) else {
+                continue;
+            };
+            if message.get("method").is_some() || message.get("id") != Some(&json!(id)) {
+                continue;
+            }
+            if let Some(error) = message.get("error") {
+                let text = error.get("message").and_then(Value::as_str);
+                return Err(format!(
+                    "codex refused the request: {}",
+                    text.unwrap_or("no message")
+                ));
+            }
+            let result = message.get("result").cloned().unwrap_or(Value::Null);
+            return serde_json::from_value(result)
+                .map_err(|error| format!("codex answered with an unexpected result: {error}"));
+        }
+    }
 }
 
 #[cfg(test)]

@@ -293,6 +293,7 @@ impl Setup {
         let params = TurnStartParams {
             text: batch.text.clone(),
             agent: Some(agent.to_owned()),
+            ..TurnStartParams::default()
         };
         let (tenant, task) = ("default".into(), "ta-1".into());
         let started = self.sessions.turn(&tenant, &task, params, context);

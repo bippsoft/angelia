@@ -51,6 +51,8 @@
 //! | `approval/report` | notification | daemon to coordinator | [`ApprovalReport`] | |
 //! | `rule/list` | request | client to coordinator | [`RuleListParams`] | [`RuleListResult`] |
 //! | `rule/revoke` | request | client to coordinator | [`RuleRevokeParams`] | `null` |
+//! | `harness/list` | request | client to daemon | [`HarnessListParams`] | [`HarnessListResult`] |
+//! | `approval/declined` | notification | daemon to coordinator | [`ApprovalDeclined`] | |
 
 use schemars::JsonSchema;
 use serde::de::DeserializeOwned;
@@ -58,21 +60,22 @@ use serde::{Deserialize, Serialize};
 
 use crate::agent::{AgentStatus, TaskArchived, TaskReport};
 use crate::approval::{
-    ApprovalParams, ApprovalReport, ApprovalResponse, RuleListParams, RuleListResult,
-    RuleMatchParams, RuleMatchResult, RuleRevokeParams,
+    ApprovalDeclined, ApprovalParams, ApprovalReport, ApprovalResponse, RuleListParams,
+    RuleListResult, RuleMatchParams, RuleMatchResult, RuleRevokeParams,
 };
 use crate::ask::{AskParams, AskResponse};
 use crate::environment::{
     Environment, EnvironmentListParams, EnvironmentListResult, EnvironmentResolveParams,
     EnvironmentStatus, EnvrcApproveParams, TaskEnvironment,
 };
+use crate::harness::{HarnessListParams, HarnessListResult};
 use crate::repository::{
     Repository, RepositoryListParams, RepositoryListResult, RepositoryRegisterParams,
 };
 use crate::review::{
     Review, ReviewReadParams, ReviewSaveParams, ReviewSubmitParams, ReviewSubmitResult,
 };
-use crate::session::{Item, ItemId, Thread, Turn, TurnId};
+use crate::session::{Item, ItemId, Mode, Thread, Turn, TurnId};
 use crate::signing::{
     LandingStartParams, SigningBinding, SigningReport, SigningRequestParams, SigningResult,
 };
@@ -150,6 +153,8 @@ pub fn direction(name: &str) -> Option<Direction> {
         ApprovalReportNotice::NAME => ApprovalReportNotice::DIRECTION,
         RuleList::NAME => RuleList::DIRECTION,
         RuleRevoke::NAME => RuleRevoke::DIRECTION,
+        HarnessList::NAME => HarnessList::DIRECTION,
+        ApprovalDeclinedNotice::NAME => ApprovalDeclinedNotice::DIRECTION,
         _ => return None,
     })
 }
@@ -444,12 +449,29 @@ method! {
     RuleRevoke = "rule/revoke", request RuleRevokeParams => (), ClientToCoordinator
 }
 
+method! {
+    /// Lists the harnesses the daemon offers, with their models, the
+    /// thinking levels of each model and the modes each harness takes.
+    HarnessList = "harness/list", request HarnessListParams => HarnessListResult, ClientToDaemon
+}
+
+method! {
+    /// Reports an approval request the daemon declined without asking the
+    /// user, which the coordinator audits as a rejection by the daemon.
+    ApprovalDeclinedNotice = "approval/declined", notification ApprovalDeclined, DaemonToCoordinator
+}
+
 /// The params of `thread/read`. The thread is `routing.thread`.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct ThreadReadParams {}
 
 /// The params of `turn/start`.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+///
+/// `model`, `thinking` and `mode` each apply to this turn and every later
+/// turn of the task, and a turn that leaves one out keeps the choice of the
+/// turn before. A client sends each one only to a daemon whose
+/// `harness/list` reported it for the task's harness.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct TurnStartParams {
     /// The prompt as Markdown.
     pub text: String,
@@ -458,6 +480,15 @@ pub struct TurnStartParams {
     /// first, whatever it names.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub agent: Option<String>,
+    /// A model id the harness reported.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    /// A thinking level id the harness reported for the turn's model.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thinking: Option<String>,
+    /// A mode the harness reported.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mode: Option<Mode>,
 }
 
 /// The result of `turn/start`.
@@ -607,6 +638,8 @@ mod tests {
             ApprovalReportNotice::NAME,
             RuleList::NAME,
             RuleRevoke::NAME,
+            HarnessList::NAME,
+            ApprovalDeclinedNotice::NAME,
         ];
         assert_eq!(
             names,
@@ -649,6 +682,8 @@ mod tests {
                 "approval/report",
                 "rule/list",
                 "rule/revoke",
+                "harness/list",
+                "approval/declined",
             ]
         );
     }
@@ -719,6 +754,8 @@ mod tests {
             notification::<ApprovalReportNotice>(),
             request::<RuleList>(),
             request::<RuleRevoke>(),
+            request::<HarnessList>(),
+            notification::<ApprovalDeclinedNotice>(),
         ];
         for (name, _, bound) in bound {
             assert_eq!(direction(name), Some(bound), "{name}");
@@ -781,12 +818,38 @@ mod tests {
         );
         let start = TurnStartParams {
             text: "fix the build".into(),
-            agent: Some("claude".into()),
+            agent: Some("codex".into()),
+            model: Some("gpt-5.5-codex".into()),
+            thinking: Some("high".into()),
+            mode: Some(Mode::Plan),
         };
         assert_eq!(request_round_trip::<TurnStart>(&start), start);
         let later: TurnStartParams =
             serde_json::from_value(serde_json::json!({"text": "and the tests"})).unwrap();
-        assert_eq!(later.agent, None);
+        assert_eq!(
+            later,
+            TurnStartParams {
+                text: "and the tests".into(),
+                ..TurnStartParams::default()
+            }
+        );
+        assert_eq!(
+            request_round_trip::<HarnessList>(&HarnessListParams {}),
+            HarnessListParams {}
+        );
+        let declined = ApprovalDeclined {
+            task: "ta-1".into(),
+            item: "it-4".into(),
+            reason: crate::approval::DeclineReason::PlanOnly,
+        };
+        assert_eq!(
+            notification_round_trip::<ApprovalDeclinedNotice>(&declined),
+            declined
+        );
+        assert_eq!(
+            serde_json::to_value(&declined).unwrap(),
+            serde_json::json!({"task": "ta-1", "item": "it-4", "reason": "plan_only"})
+        );
         let interrupt = TurnInterruptParams { turn: turn.clone() };
         assert_eq!(request_round_trip::<TurnInterrupt>(&interrupt), interrupt);
         let approval = ApprovalParams {
@@ -1034,6 +1097,8 @@ mod tests {
                 id: turn.clone(),
                 status: TurnStatus::InProgress,
                 model: None,
+                thinking: None,
+                mode: None,
                 usage: None,
                 error: None,
                 items: Vec::new(),
@@ -1162,6 +1227,9 @@ mod tests {
         generator.subschema_for::<ReviewSaveParams>();
         generator.subschema_for::<ReviewSubmitParams>();
         generator.subschema_for::<ReviewSubmitResult>();
+        generator.subschema_for::<HarnessListParams>();
+        generator.subschema_for::<HarnessListResult>();
+        generator.subschema_for::<ApprovalDeclined>();
         let expected = [
             "AccountSession = {display_name?, expires_at, tenant, user_id, username}",
             "AccountSessionParams = object",
@@ -1171,6 +1239,7 @@ mod tests {
             "Answer = {choices?, question, text?}",
             "Approval = {decision?, prompt}",
             "ApprovalDecision = {option, rule?, scope}",
+            "ApprovalDeclined = {item, reason, task}",
             "ApprovalOption = {id, kind, label}",
             "ApprovalOptionKind = allow_once | allow_always | reject_once | reject_always",
             "ApprovalParams = {item, prompt, turn}",
@@ -1183,6 +1252,7 @@ mod tests {
             "Choice = {description?, id, label}",
             "CommitPerson = {email, name, offset, seconds}",
             "DaemonId = string",
+            "DeclineReason = plan_only",
             "Diff = {changes, output?}",
             "Environment = {flake?, set, source, task, unset}",
             "EnvironmentListParams = object",
@@ -1197,6 +1267,10 @@ mod tests {
             "FileChange = {change, diff, new_path?, path}",
             "FileChangeKind = add | delete | update",
             "FlakeShell = {build_ms, cache_hit, lock?, lock_drift, shell}",
+            "Harness = {agent, error?, models?, modes?, name, ready}",
+            "HarnessListParams = object",
+            "HarnessListResult = {harnesses}",
+            "HarnessModel = {default?, default_level?, description?, hidden?, id, levels?, name}",
             "Item = {content, id, status}",
             "ItemContent = user_message {text} | agent_message {text} | thinking {text} | tool_call {..ToolCall} | diff {..Diff} | todo_list {..TodoList} | approval {..Approval} | ask_form {..AskForm}",
             "ItemDeltaParams = {item, text, turn}",
@@ -1204,6 +1278,7 @@ mod tests {
             "ItemNotification = {item, turn}",
             "ItemStatus = pending | in_progress | completed | failed",
             "LandingStartParams = {author, committer, message, parent, target, task, tree}",
+            "Mode = build | plan",
             "Question = {choices?, free_text?, header?, id, multiple?, recommended?, text}",
             "Repository = {id, packages?, path, shell?, vcs}",
             "RepositoryId = string",
@@ -1238,7 +1313,8 @@ mod tests {
             "TaskState = created | preparing | running | waiting | review | landing | landed | failed | archived",
             "TaskUpdateParams = {state?, task, workspace?}",
             "TenantId = string",
-            "Thread = {id, model?, turns?}",
+            "ThinkingLevel = {description?, id, name}",
+            "Thread = {id, mode?, model?, thinking?, turns?}",
             "ThreadId = string",
             "ThreadReadParams = object",
             "TodoEntry = {active_text?, phase?, status, text}",
@@ -1246,11 +1322,11 @@ mod tests {
             "TodoStatus = pending | in_progress | completed",
             "ToolCall = {exit_code?, input, kind, name, output?, title}",
             "ToolKind = read | edit | delete | move | search | execute | think | fetch | other",
-            "Turn = {error?, id, items?, model?, status, usage?}",
+            "Turn = {error?, id, items?, mode?, model?, status, thinking?, usage?}",
             "TurnId = string",
             "TurnInterruptParams = {turn}",
             "TurnNotification = {turn}",
-            "TurnStartParams = {agent?, text}",
+            "TurnStartParams = {agent?, mode?, model?, text, thinking?}",
             "TurnStartResult = {turn}",
             "TurnStatus = in_progress | completed | interrupted | failed",
             "Usage = {cached_input_tokens?, context_tokens?, context_window?, cost_usd?, input_tokens, output_tokens}",

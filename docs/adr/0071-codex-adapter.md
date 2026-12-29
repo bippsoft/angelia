@@ -3,6 +3,7 @@
 - Status: Accepted
 - Date: 2026-12-28
 - Amended: 2026-12-29, the scopes of approval rules under ADR 0081
+- Amended: 2026-12-29, the sandbox policy of a turn's mode under ADR 0080
 
 ## Context
 
@@ -19,6 +20,8 @@ The adapter was written from the committed schema, the fixtures and this reposit
 **Process.** The first turn of a task starts `codex app-server` with no other argument. The adapter sends `initialize` with `clientInfo` naming `angelia-daemon` and the daemon's version and with no capabilities, so `experimentalApi` stays unset under ADR 0044, and then `initialized`. It starts a Codex thread with `thread/start` in the workspace, with the approval policy `on-request`, `approvalsReviewer` set to `user` and the sandbox `workspace-write`. The process serves every later turn of the task. When it has exited, the next turn starts a new one, which resumes the same Codex thread with `thread/resume`, the same three policies and `excludeTurns`, since the Angelia thread already holds the earlier turns.
 
 **Policies.** Before `thread/start`, `thread/resume` and `turn/start` the adapter refuses the approval policy `never`, any granular approval policy, a reviewer other than `user`, the sandbox mode `danger-full-access`, and the sandbox policies `dangerFullAccess` and `externalSandbox`. The refusal is `error_code::AGENT_REFUSED`, as for a refused command line under ADR 0065. `turn/start` sets no policy of its own, so the thread's policies hold.
+
+**Amendment under ADR 0080.** [ADR 0080](0080-harness-list-and-codex-turn-controls.md) supersedes the last sentence. A Plan only turn sends the `readOnly` sandbox policy, and the first build turn after it sends `workspaceWrite`, since a turn's policy holds for later turns. Any other turn still sets no policy, and the approval policy and the reviewer stay those of the thread.
 
 **Turns.** Each `turn/start` from a client is one Codex `turn/start` with the prompt as one text input, and the adapter answers the client once Codex has started the turn. The Angelia turn is recorded the first time either the result or `turn/started` names the Codex turn. `turn/completed` ends it as `completed`, `interrupted` or `failed`. A failed turn carries the message of the turn's own error, or else of the last `error` notification that Codex will not retry. Usage comes from the last breakdown of `thread/tokenUsage/updated`, with `totalTokens` as the context tokens and `modelContextWindow` as the window. The model is the one the result of `thread/start` or `thread/resume` names.
 

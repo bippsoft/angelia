@@ -190,6 +190,74 @@ fn file_change_accepted_for_the_session() {
 }
 
 #[test]
+fn model_list_reports_each_model_with_its_reasoning_efforts() {
+    let mut agent = Agent::codex(&fixture("codex", "model-list"));
+    agent.send(json!({"id": 1, "method": "initialize", "params": {"clientInfo": {"name": "angelia-daemon", "version": "0.0.0"}}}));
+    agent.read_until(|line| line["id"] == 1);
+    agent.send(json!({"method": "initialized"}));
+    agent.send(json!({"id": 2, "method": "model/list", "params": {"includeHidden": true}}));
+    let listed = agent.read_until(|line| line["id"] == 2);
+    let run = finish(agent);
+    check_codex(&run);
+    let models = listed["result"]["data"].as_array().unwrap();
+    assert_eq!(models.len(), 2);
+    assert!(listed["result"]["nextCursor"].is_null());
+    for model in models {
+        let efforts: Vec<&str> = model["supportedReasoningEfforts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|option| option["reasoningEffort"].as_str().unwrap())
+            .collect();
+        let default = model["defaultReasoningEffort"].as_str().unwrap();
+        assert!(efforts.contains(&default), "{model}");
+        assert!(model["displayName"].is_string() && model["hidden"].is_boolean());
+    }
+    let defaults = models.iter().filter(|model| model["isDefault"] == true);
+    assert_eq!(defaults.count(), 1);
+}
+
+#[test]
+fn plan_only_turn_carries_the_read_only_sandbox_and_is_declined() {
+    let mut agent = Agent::codex(&fixture("codex", "plan-only"));
+    agent.send(json!({"id": 1, "method": "initialize", "params": {"clientInfo": {"name": "angelia-daemon", "version": "0.0.0"}}}));
+    agent.read_until(|line| line["id"] == 1);
+    agent.send(json!({"method": "initialized"}));
+    agent.send(json!({"id": 2, "method": "thread/start", "params": {"approvalPolicy": "on-request", "approvalsReviewer": "user", "sandbox": "workspace-write"}}));
+    let started = agent.read_until(|line| line["id"] == 2);
+    let thread = started["result"]["thread"]["id"].clone();
+    agent.send(json!({"id": 3, "method": "turn/start", "params": {"threadId": thread, "model": "gpt-5.5-codex", "effort": "high",
+        "sandboxPolicy": {"type": "readOnly"}, "input": [{"type": "text", "text": "Plan how to retitle the README."}]}}));
+    agent.read_until(|line| line["id"] == 3);
+    answer(
+        &mut agent,
+        "item/fileChange/requestApproval",
+        json!({"decision": "decline"}),
+    );
+    let run = finish(agent);
+    assert_eq!(check_codex(&run).kinds, covers("codex", "plan-only"));
+    assert_eq!(item_status(&run, "item-patch-1"), "declined");
+    assert_eq!(status(&run), "completed");
+}
+
+#[test]
+fn a_turn_without_the_read_only_sandbox_does_not_match_plan_only() {
+    let mut agent = Agent::codex(&fixture("codex", "plan-only"));
+    agent.send(json!({"id": 1, "method": "initialize", "params": {"clientInfo": {"name": "angelia-daemon", "version": "0.0.0"}}}));
+    agent.read_until(|line| line["id"] == 1);
+    agent.send(json!({"method": "initialized"}));
+    agent.send(json!({"id": 2, "method": "thread/start", "params": {"approvalPolicy": "on-request", "approvalsReviewer": "user", "sandbox": "workspace-write"}}));
+    let started = agent.read_until(|line| line["id"] == 2);
+    let thread = started["result"]["thread"]["id"].clone();
+    agent.send(json!({"id": 3, "method": "turn/start", "params": {"threadId": thread, "model": "gpt-5.5-codex", "effort": "high",
+        "input": [{"type": "text", "text": "Plan how to retitle the README."}]}}));
+    agent.close_stdin();
+    let run = agent.finish();
+    assert_eq!(run.code, Some(3), "{}", run.stderr);
+    assert!(run.stderr.contains("sandboxPolicy"), "{}", run.stderr);
+}
+
+#[test]
 fn file_change_declined() {
     let mut agent = Agent::codex(&fixture("codex", "file-change"));
     codex_turn(&mut agent, "Add notes and retitle the README.");

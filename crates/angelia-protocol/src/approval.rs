@@ -413,6 +413,29 @@ pub struct RuleRevokeParams {
     pub rule: RuleId,
 }
 
+/// The params of `approval/declined`, which a daemon sends to the
+/// coordinator for each approval it declined itself without asking, such
+/// as a file change in Plan only under ADR 0060. The coordinator audits each
+/// one with the daemon as the actor. A user's answer travels as
+/// `approval/report` instead, under ADR 0081.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct ApprovalDeclined {
+    /// The task, whose id is also the thread id.
+    pub task: TaskId,
+    /// The approval item that records the decline.
+    pub item: ItemId,
+    /// Why the daemon declined without asking.
+    pub reason: DeclineReason,
+}
+
+/// Why a daemon declined an approval without asking.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum DeclineReason {
+    /// The turn runs in Plan only, which permits no file change.
+    PlanOnly,
+}
+
 #[cfg(test)]
 mod tests {
     use serde_json::json;

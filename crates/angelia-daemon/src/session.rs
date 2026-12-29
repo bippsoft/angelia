@@ -41,10 +41,15 @@ use crate::environment::ResolvedEnvironment;
 /// What an adapter of one agent does for the turns of one task.
 #[async_trait::async_trait]
 pub trait Adapter: Send + Sync {
-    /// Sends `text` to the agent as a new turn, and returns the turn once it
+    /// Sends the prompt of `params` to the agent as a new turn with the
+    /// model, thinking level and mode it names, and returns the turn once it
     /// has started. The adapter records the user message, the turn and its
     /// items through its [`Recorder`].
-    async fn turn(&self, context: TurnContext, text: String) -> Result<TurnId, ErrorObject>;
+    async fn turn(
+        &self,
+        context: TurnContext,
+        params: TurnStartParams,
+    ) -> Result<TurnId, ErrorObject>;
 
     /// Asks the agent to stop `turn`. `turn/completed` follows through the
     /// recorder.
@@ -143,9 +148,7 @@ impl Recorder {
         };
         {
             let mut thread = self.lock();
-            if turn.model.is_some() {
-                thread.model.clone_from(&turn.model);
-            }
+            current(&mut thread, &turn);
             thread.turns.push(turn.clone());
         }
         self.notify::<TurnStarted>(&TurnNotification { turn });
@@ -160,9 +163,7 @@ impl Recorder {
         };
         {
             let mut thread = self.lock();
-            if turn.model.is_some() {
-                thread.model.clone_from(&turn.model);
-            }
+            current(&mut thread, &turn);
             if let Some(stored) = thread.turns.iter_mut().find(|stored| stored.id == turn.id) {
                 let items = std::mem::take(&mut stored.items);
                 *stored = Turn {
@@ -347,6 +348,21 @@ impl Recorder {
     }
 }
 
+/// Takes the model, thinking level and mode `turn` names as the ones the
+/// thread's next turn runs with, so `thread/read` shows the task's current
+/// choice.
+fn current(thread: &mut Thread, turn: &Turn) {
+    if turn.model.is_some() {
+        thread.model.clone_from(&turn.model);
+    }
+    if turn.thinking.is_some() {
+        thread.thinking.clone_from(&turn.thinking);
+    }
+    if turn.mode.is_some() {
+        thread.mode = turn.mode;
+    }
+}
+
 /// The session of each task and the environment resolved for it.
 pub struct Sessions {
     supervisor: Supervisor,
@@ -399,6 +415,8 @@ impl Sessions {
             .unwrap_or_else(|| Thread {
                 id: task.as_str().into(),
                 model: None,
+                thinking: None,
+                mode: None,
                 turns: Vec::new(),
             })
     }
@@ -441,6 +459,8 @@ impl Sessions {
                         thread: Arc::new(Mutex::new(Thread {
                             id: task.as_str().into(),
                             model: None,
+                            thinking: None,
+                            mode: None,
                             turns: Vec::new(),
                         })),
                         ids: Arc::new(AtomicU64::new(1)),
@@ -470,7 +490,7 @@ impl Sessions {
                 }
             }
         };
-        let turn = adapter.turn(context, params.text).await?;
+        let turn = adapter.turn(context, params).await?;
         Ok(TurnStartResult { turn })
     }
 

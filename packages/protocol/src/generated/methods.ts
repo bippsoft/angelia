@@ -4,6 +4,7 @@ import type {
   AccountSession,
   AccountSessionParams,
   AgentStatus,
+  ApprovalDeclined,
   ApprovalParams,
   ApprovalReport,
   ApprovalResponse,
@@ -15,6 +16,8 @@ import type {
   EnvironmentResolveParams,
   EnvironmentStatus,
   EnvrcApproveParams,
+  HarnessListParams,
+  HarnessListResult,
   ItemDeltaParams,
   ItemNotification,
   LandingStartParams,
@@ -186,6 +189,11 @@ export interface RequestMethods {
     params: RuleRevokeParams;
     result: null;
   };
+  "harness/list": {
+    direction: "client_to_daemon";
+    params: HarnessListParams;
+    result: HarnessListResult;
+  };
 }
 
 /** The notification methods by name, with their params. */
@@ -242,6 +250,10 @@ export interface NotificationMethods {
     direction: "daemon_to_coordinator";
     params: ApprovalReport;
   };
+  "approval/declined": {
+    direction: "daemon_to_coordinator";
+    params: ApprovalDeclined;
+  };
 }
 
 /** A request method name, which is also `routing.kind` of its envelope. */
@@ -280,6 +292,7 @@ export const requestMethods = [
   "rule/match",
   "rule/list",
   "rule/revoke",
+  "harness/list",
 ] as const satisfies readonly RequestMethod[];
 
 /** Every notification method, in the order of `method.rs`. */
@@ -297,6 +310,7 @@ export const notificationMethods = [
   "task/archived",
   "signing/report",
   "approval/report",
+  "approval/declined",
 ] as const satisfies readonly NotificationMethod[];
 
 /** Every method whose request or notification a client sends to a daemon, in the order of `method.rs`. */
@@ -316,6 +330,7 @@ export const clientToDaemonMethods = [
   "review/read",
   "review/save",
   "review/submit",
+  "harness/list",
 ] as const satisfies readonly Method[];
 
 /** Every method whose request or notification the daemon sends, in the order of `method.rs`. */
@@ -354,6 +369,7 @@ export const daemonToCoordinatorMethods = [
   "signing/report",
   "rule/match",
   "approval/report",
+  "approval/declined",
 ] as const satisfies readonly Method[];
 
 /** Every method the coordinator sends to a daemon on its own account, in the order of `method.rs`. */

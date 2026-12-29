@@ -1,0 +1,46 @@
+# The models an App Server reports outside any thread, as the daemon asks
+# for `harness/list`. One model is the default with four reasoning efforts,
+# and one is hidden from the picker with two.
+
+format = 1
+protocol = "codex"
+description = "model/list with a default model and a hidden one, each with its reasoning efforts"
+covers = []
+
+[vars]
+version = "0.179.0"
+
+[[steps]]
+expect = '{"method": "initialize", "params": {"clientInfo": {}}}'
+capture = { init_id = "/id", client = "/params/clientInfo/name" }
+
+[[steps]]
+emit = '''
+{"id": "${init_id}", "result": {"codexHome": "${codex_home}", "platformFamily": "unix", "platformOs": "${platform_os}",
+ "userAgent": "${client}/${version} (${platform_os})"}}
+'''
+
+[[steps]]
+expect = '{"method": "initialized"}'
+
+[[steps]]
+expect = '{"method": "model/list", "params": {"includeHidden": true}}'
+capture = { list_id = "/id" }
+
+[[steps]]
+emit = '''
+{"id": "${list_id}", "result": {"data": [
+  {"id": "gpt-5.5-codex", "model": "gpt-5.5-codex", "displayName": "GPT-5.5 Codex", "description": "Tuned for agentic coding",
+   "hidden": false, "isDefault": true, "defaultReasoningEffort": "medium",
+   "supportedReasoningEfforts": [
+     {"reasoningEffort": "low", "description": "Fast answers with light reasoning"},
+     {"reasoningEffort": "medium", "description": "Balanced reasoning"},
+     {"reasoningEffort": "high", "description": "Deeper reasoning for hard problems"},
+     {"reasoningEffort": "xhigh", "description": "The most reasoning the model offers"}]},
+  {"id": "gpt-5.4-mini", "model": "gpt-5.4-mini", "displayName": "GPT-5.4 Mini", "description": "",
+   "hidden": true, "isDefault": false, "defaultReasoningEffort": "low",
+   "supportedReasoningEfforts": [
+     {"reasoningEffort": "minimal", "description": "No reasoning summary"},
+     {"reasoningEffort": "low", "description": "Light reasoning"}]}],
+ "nextCursor": null}}
+'''

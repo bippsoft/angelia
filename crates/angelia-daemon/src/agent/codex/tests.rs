@@ -161,9 +161,23 @@ impl Setup {
 
     /// Sends `turn/start` with `text` as a client would, naming `codex`.
     async fn start(&self, transcript: &str, text: &str) -> Result<TurnId, ErrorObject> {
+        self.start_with(transcript, text, Choice::default()).await
+    }
+
+    /// Sends `turn/start` with `text` and the model, effort and mode of
+    /// `choice`, naming `codex`.
+    async fn start_with(
+        &self,
+        transcript: &str,
+        text: &str,
+        choice: Choice,
+    ) -> Result<TurnId, ErrorObject> {
         let params = TurnStartParams {
             text: text.to_owned(),
             agent: Some("codex".to_owned()),
+            model: choice.model,
+            thinking: choice.thinking,
+            mode: choice.mode,
         };
         let tenant = "default".into();
         let started = self.sessions.turn(
@@ -972,4 +986,118 @@ emit = '{"id": "${start_id}", "error": {"code": -32600, "message": "not signed i
     assert!(error.message.contains("not signed in"), "{}", error.message);
     assert!(!setup.supervisor.is_running(&setup.workspace.task));
     assert_eq!(setup.reports(), ["running", "review"]);
+}
+
+#[tokio::test]
+async fn plan_only_declines_file_changes_without_asking_and_reports_them() {
+    let mut setup = Setup::new();
+    let choice = Choice {
+        model: Some("gpt-5.5-codex".into()),
+        thinking: Some("high".into()),
+        mode: Some(Mode::Plan),
+    };
+    setup
+        .start_with(
+            &fixture("plan-only"),
+            "Plan how to retitle the README.",
+            choice,
+        )
+        .await
+        .expect("the turn starts");
+    let mut reports = Vec::new();
+    loop {
+        match setup.event().await {
+            Event::Notification { method, params } if method == "approval/declined" => {
+                reports.push(params);
+            }
+            Event::Notification { method, .. } if method == "turn/completed" => break,
+            Event::Request { method, .. } => panic!("Plan only asked the user with {method}"),
+            Event::Notification { .. } => {}
+        }
+    }
+    let thread = setup.thread();
+    let turn = &thread.turns[0];
+    assert_eq!(turn.status, TurnStatus::Completed);
+    assert_eq!(turn.model.as_deref(), Some("gpt-5.5-codex"));
+    assert_eq!(turn.thinking.as_deref(), Some("high"));
+    assert_eq!(turn.mode, Some(Mode::Plan));
+    assert_eq!(thread.thinking.as_deref(), Some("high"));
+    assert_eq!(thread.mode, Some(Mode::Plan));
+
+    let items = items(&thread);
+    let approval = &of_type(&items, "approval")[0];
+    assert_eq!(approval["status"], "completed");
+    assert_eq!(
+        approval["content"]["prompt"]["reason"],
+        "Retitle the README"
+    );
+    assert_eq!(
+        approval["content"]["decision"],
+        json!({"option": "decline", "scope": {"type": "once"}})
+    );
+    assert_eq!(of_type(&items, "diff")[0]["status"], "failed");
+    assert_eq!(
+        reports,
+        [json!({"task": "ta-1", "item": approval["id"], "reason": "plan_only"})]
+    );
+    // No rule was asked for and no user answer was reported.
+    assert!(setup.matched.is_empty(), "{:?}", setup.matched);
+    assert!(setup.approvals.is_empty(), "{:?}", setup.approvals);
+    // The task never waited on the user.
+    assert_eq!(setup.reports(), ["running", "review"]);
+    setup.stop().await;
+}
+
+#[tokio::test]
+async fn a_build_turn_after_plan_only_restores_the_workspace_sandbox_and_keeps_the_effort() {
+    let mut setup = Setup::new();
+    let completed = |turn: &str| {
+        format!(
+            "[[steps]]\nemit = '{{\"method\": \"turn/completed\", \"params\": {{\"threadId\": \"th-codex\", \"turn\": {{\"id\": \"{turn}\", \"status\": \"completed\", \"items\": []}}}}}}'\n"
+        )
+    };
+    let second = r#"
+[[steps]]
+expect = '{"method": "turn/start", "params": {"threadId": "th-codex", "effort": "low", "sandboxPolicy": {"type": "workspaceWrite"}}}'
+text = "Now make the change."
+capture = { second_req = "/id" }
+
+[[steps]]
+emit = '''
+{"id": "${second_req}", "result": {"turn": {"id": "tu-codex-2", "status": "inProgress", "items": []}}}
+{"method": "turn/started", "params": {"threadId": "th-codex", "turn": {"id": "tu-codex-2", "status": "inProgress", "items": []}}}
+'''
+"#;
+    let steps = format!(
+        "{}\n{}\n{second}\n{}",
+        handshake(r#"{"method": "thread/start"}"#),
+        completed("tu-codex"),
+        completed("tu-codex-2"),
+    );
+    let transcript = setup.transcript("plan-then-build", &steps);
+    let plan = Choice {
+        model: None,
+        thinking: Some("low".into()),
+        mode: Some(Mode::Plan),
+    };
+    setup
+        .start_with(&transcript, "Plan the change.", plan)
+        .await
+        .expect("the plan turn starts");
+    setup.completed().await;
+    let build = Choice {
+        mode: Some(Mode::Build),
+        ..Choice::default()
+    };
+    setup
+        .start_with(&transcript, "Now make the change.", build)
+        .await
+        .expect("the build turn starts");
+    let thread = setup.completed().await;
+    let modes: Vec<Option<Mode>> = thread.turns.iter().map(|turn| turn.mode).collect();
+    assert_eq!(modes, [Some(Mode::Plan), Some(Mode::Build)]);
+    assert_eq!(thread.turns[1].thinking.as_deref(), Some("low"));
+    assert_eq!(thread.turns[1].model.as_deref(), Some("gpt-5.5-codex"));
+    assert_eq!(thread.mode, Some(Mode::Build));
+    setup.stop().await;
 }

@@ -29,6 +29,8 @@ fn recorder(sessions: &Sessions) -> Recorder {
         thread: Arc::new(Mutex::new(Thread {
             id: "ta-1".into(),
             model: None,
+            thinking: None,
+            mode: None,
             turns: Vec::new(),
         })),
         ids: Arc::new(AtomicU64::new(1)),
@@ -48,6 +50,8 @@ fn turn(id: &TurnId, status: TurnStatus) -> Turn {
         id: id.clone(),
         status,
         model: Some("claude-opus-5-6".into()),
+        thinking: None,
+        mode: None,
         usage: None,
         error: None,
         items: Vec::new(),
@@ -233,6 +237,7 @@ async fn the_first_turn_names_a_known_agent() {
     let start = |agent: Option<&str>| TurnStartParams {
         text: "hello".into(),
         agent: agent.map(str::to_owned),
+        ..TurnStartParams::default()
     };
     let tenant = TenantId::from("default");
     let task = TaskId::from("ta-1");

@@ -421,6 +421,55 @@ impl Supervisor {
         })
     }
 
+    /// The path of `agent`'s binary in the agent directory, or why the
+    /// daemon cannot start it.
+    pub fn binary(&self, agent: Agent) -> Result<PathBuf, AgentError> {
+        let dir = self.dir.as_deref().ok_or(AgentError::NoDirectory)?;
+        if !dir.is_absolute() {
+            return Err(AgentError::Relative(dir.to_owned()));
+        }
+        let path = dir.join(agent.binary());
+        if !path.exists() {
+            return Err(AgentError::Missing {
+                dir: dir.to_owned(),
+                binary: agent.binary(),
+            });
+        }
+        Ok(path)
+    }
+
+    /// Starts `launch` in `dir` for no task, as `harness/list` does to ask
+    /// the agent what it offers. The process gets the daemon's environment
+    /// without the variables that configure the daemon, and no task
+    /// environment. It leads its own process group, is killed when the
+    /// child is dropped, and is never reported.
+    pub fn probe(&self, launch: &Launch, dir: &Path) -> Result<Child, AgentError> {
+        let agent = launch.agent;
+        if let Some(reason) = agent.refusal(&launch.args) {
+            return Err(AgentError::Unsandboxed {
+                agent: agent.binary(),
+                reason,
+            });
+        }
+        let path = self.binary(agent)?;
+        let mut command = Command::new(&path);
+        command
+            .args(&launch.args)
+            .current_dir(dir)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .kill_on_drop(true)
+            .process_group(0);
+        for name in DAEMON_VARIABLES {
+            command.env_remove(name);
+        }
+        command.envs(&launch.env);
+        command
+            .spawn()
+            .map_err(|source| AgentError::Spawn { path, source })
+    }
+
     /// Reports the state an adapter sees the task in, such as `waiting`
     /// while an approval is open.
     pub fn report(&self, task: &TaskId, state: TaskState) {

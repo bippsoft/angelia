@@ -6,6 +6,11 @@
 //! [`can_move`]. Each backend checks [`can_move`] while it holds the task's
 //! row, so two updates of one task never both pass the check against the
 //! same state.
+//!
+//! A move to `landed` carries the landing its daemon reported, and the
+//! backend appends the `landed` audit event of ADR 0054 in the transaction
+//! that stores the move. A failed append rolls the move back, so the task
+//! stays in `landing`.
 
 use std::fmt;
 use std::time::SystemTime;
@@ -14,7 +19,7 @@ use angelia_protocol::task::TaskState;
 use async_trait::async_trait;
 use uuid::Uuid;
 
-use super::audit::{time_from_micros, undecodable};
+use super::audit::{AuditActor, AuditLanding, AuditSubject, time_from_micros, undecodable};
 use super::{DaemonId, StorageError, UserId};
 
 #[cfg(test)]
@@ -99,6 +104,31 @@ pub struct NewTask<'a> {
 pub struct TaskChange<'a> {
     pub state: Option<TaskState>,
     pub workspace: Option<&'a str>,
+    /// The landing a move to `landed` records. That move needs it, and no
+    /// other change takes one.
+    pub landing: Option<&'a AuditLanding>,
+}
+
+impl<'a> TaskChange<'a> {
+    /// The landing of a change that passed [`can_move`], or
+    /// [`StorageError::InvalidLanding`] when a move to `landed` lacks one or
+    /// another change carries one.
+    pub(super) fn landing(&self) -> Result<Option<&'a AuditLanding>, StorageError> {
+        match (self.state, self.landing) {
+            (Some(TaskState::Landed), Some(landing)) => Ok(Some(landing)),
+            (Some(TaskState::Landed), None) | (_, Some(_)) => Err(StorageError::InvalidLanding),
+            (_, None) => Ok(None),
+        }
+    }
+}
+
+/// The actor and subject of the `landed` event of `task`, which its daemon
+/// reported.
+pub(super) fn landed_event(task: &Task) -> (AuditActor, AuditSubject) {
+    (
+        AuditActor::Daemon(task.daemon),
+        AuditSubject::Task(task.id.to_string()),
+    )
 }
 
 /// What [`TaskStorage::update_task`] did.
@@ -134,7 +164,14 @@ pub trait TaskStorage: Send + Sync {
     /// revision by one and stamps `now`, or a time no earlier than its last
     /// change. A requested state equal to the current one is refused, since
     /// [`can_move`] allows no move from a state to itself. Fails with
-    /// [`StorageError::InvalidTask`] when the workspace is empty.
+    /// [`StorageError::InvalidTask`] when the workspace is empty, and with
+    /// [`StorageError::InvalidLanding`] when a move the table allows
+    /// disagrees with [`TaskChange::landing`].
+    ///
+    /// A move to `landed` appends a [`landed`](super::AuditAction::Landed)
+    /// event by the task's daemon with the landing, in the same
+    /// transaction. When the append fails, the task keeps its earlier state
+    /// and revision and the error is returned.
     async fn update_task(
         &self,
         tenant: &str,

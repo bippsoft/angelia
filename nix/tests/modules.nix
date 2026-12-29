@@ -59,9 +59,11 @@
 # connection and signs the payload of the `signing/request` it receives with
 # that key. The daemon fast-forwards `main` on the remote to the signed
 # commit, which `git verify-commit` finds good from that key, and the task
-# moves to `landed`. A second landing names the old tip as its parent and
-# finds `main` moved, so the daemon pushes nothing and the task returns to
-# `review`. A second key joins the signers file. A landing whose committer
+# moves to `landed`. The coordinator's `landed` audit event names the
+# repository, `main`, the commit and that key's fingerprint. A second
+# landing names the old tip as its parent and finds `main` moved, so the
+# daemon pushes nothing, the task returns to `review` and no `landed` event
+# is written. A second key joins the signers file. A landing whose committer
 # email only that key holds, signed with the first key, is rejected and
 # pushes nothing, and a committer email no key holds is refused at
 # `landing/start` with -32011.
@@ -976,6 +978,17 @@ pkgs.testers.runNixOSTest {
           assert f"VALIDSIG {fingerprint}" in verified, verified
           wait_for_state(87, land_task, "landed")
 
+          # The coordinator audits the landing with the key the daemon verified.
+          def landed_events(task_id):
+              return machine.succeed(
+                  "sqlite3 -readonly /var/lib/private/angelia-coordinator/coordinator.db"
+                  " \"SELECT actor_kind, daemon_id, landing_repository, landing_target, landing_commit, landing_signer"
+                  f" FROM audit_events WHERE action = 'landed' AND subject_kind = 'task' AND subject_id = '{task_id}'\""
+              ).strip()
+
+          audited = landed_events(land_task)
+          assert audited == f"daemon|{daemon_id}|{land['id']}|refs/heads/main|{landed}|{fingerprint}", audited
+
           # The clone still has the first commit as its HEAD, so the next
           # workspace starts there and its landing names a parent `main` has
           # moved past.
@@ -990,6 +1003,7 @@ pkgs.testers.runNixOSTest {
           assert remote_ref("refs/heads/main") == landed
           assert remote_ref(f"refs/heads/angelia/{moved_task}") == ""
           wait_for_state(97, moved_task, "review")
+          assert landed_events(moved_task) == "", landed_events(moved_task)
 
           # A second listed key holds an email the reviewer's key lacks. A
           # landing with that committer email passes `landing/start`, and the
@@ -1008,6 +1022,7 @@ pkgs.testers.runNixOSTest {
           assert remote_ref("refs/heads/main") == landed
           assert remote_ref(f"refs/heads/angelia/{other_task}") == ""
           assert task_state(107, other_task) == "review"
+          assert landed_events(other_task) == "", landed_events(other_task)
 
           # An email no listed key holds is refused at the start with
           # `COMMITTER_REFUSED`, so no signing request goes out.

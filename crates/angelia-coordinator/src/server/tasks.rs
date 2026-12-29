@@ -11,12 +11,14 @@
 //! A daemon sends `task/report` for its own tasks, and the coordinator
 //! stores the state it names when the transition table allows the move. A
 //! report of the stored state changes nothing, so a daemon can repeat its
-//! reports after a reconnect. A report for a task of another daemon or
-//! tenant is dropped. When a task is archived, by a client or before a
-//! daemon's report arrives, the coordinator sends `task/archived` to the
-//! task's daemon, which stops its agent. A daemon that is not connected
-//! then learns of the archive when it reports the task again after it
-//! reconnects.
+//! reports after a reconnect. A report of `landed` carries the landing,
+//! which the coordinator writes as a `landed` audit event in the
+//! transaction of the move, and a client cannot make that move. A report
+//! for a task of another daemon or tenant is dropped. When a task is
+//! archived, by a client or before a daemon's report arrives, the
+//! coordinator sends `task/archived` to the task's daemon, which stops its
+//! agent. A daemon that is not connected then learns of the archive when it
+//! reports the task again after it reconnects.
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -36,7 +38,7 @@ use serde_json::Value;
 
 use super::{Server, rpc};
 use crate::daemons::{Permission, authorize};
-use crate::storage::{self, NewTask, StorageError, TaskChange, UpdateOutcome, User};
+use crate::storage::{self, AuditLanding, NewTask, StorageError, TaskChange, UpdateOutcome, User};
 
 /// Whether `method` is a task method this module answers.
 pub(super) fn handles(method: &str) -> bool {
@@ -143,15 +145,23 @@ async fn update(
         return Err(invalid("the workspace must not be empty"));
     }
     let id = storage::TaskId::parse(params.task.as_str()).ok_or_else(not_found)?;
+    // A client holds no landing to record, so only the task's daemon moves
+    // it to `landed`, once the table allows the move.
     let change = TaskChange {
         state: params.state,
         workspace: params.workspace.as_deref(),
+        landing: None,
     };
     let outcome = server
         .storage
         .update_task(tenant.as_str(), id, &change, SystemTime::now())
         .await
-        .map_err(|error| internal(&error))?;
+        .map_err(|error| match error {
+            StorageError::InvalidLanding => {
+                invalid("only the task's daemon moves a task to `landed`, with the landing it made")
+            }
+            error => internal(&error),
+        })?;
     match outcome {
         UpdateOutcome::Updated(task) => {
             if task.state == TaskState::Archived {
@@ -228,9 +238,20 @@ pub(super) async fn report(
     if task.state == report.state {
         return;
     }
+    // Only a report of `landed` records a landing, and it needs one.
+    let landing = report
+        .landed
+        .filter(|_| report.state == TaskState::Landed)
+        .map(|landed| AuditLanding {
+            repository: landed.repository.as_str().to_owned(),
+            target: landed.target,
+            commit: landed.commit,
+            signer: landed.signer,
+        });
     let change = TaskChange {
         state: Some(report.state),
         workspace: None,
+        landing: landing.as_ref(),
     };
     match server
         .storage
@@ -251,6 +272,9 @@ pub(super) async fn report(
             "refused a task report the transition table does not allow",
         ),
         Ok(UpdateOutcome::Unknown) => {}
+        Err(StorageError::InvalidLanding) => {
+            tracing::warn!(task = %id, "dropped a report of `landed` without its landing");
+        }
         Err(error) => tracing::error!(%error, "cannot store a task report"),
     }
 }

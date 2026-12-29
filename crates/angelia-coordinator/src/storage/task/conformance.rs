@@ -8,11 +8,13 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use angelia_protocol::task::TaskState;
 
+use crate::storage::audit::conformance::{RawStatement, refuse_action};
 use crate::storage::conformance::Fixture;
 use crate::storage::daemon::conformance::{enrolled, mint};
 use crate::storage::{
-    DaemonId, EnrollOutcome, Identity, NewDaemon, NewTask, Storage, StorageError, Task, TaskChange,
-    TaskId, TaskStorage as _, TokenHash, UpdateOutcome, UserId, can_move,
+    AuditAction, AuditActor, AuditEvent, AuditLanding, AuditSubject, DaemonId, EnrollOutcome,
+    Identity, NewDaemon, NewTask, Storage, StorageError, Task, TaskChange, TaskId,
+    TaskStorage as _, TokenHash, UpdateOutcome, UserId, can_move,
 };
 
 /// Expands to one test per case, each against a fresh fixture.
@@ -30,6 +32,9 @@ macro_rules! task_tests {
                 unknown_task_or_another_tenant_is_unknown,
                 concurrent_moves_from_one_state_pass_once,
                 updated_at_never_steps_back,
+                a_move_to_landed_appends_one_landed_event,
+                a_move_to_landed_needs_its_landing_and_only_it_takes_one,
+                a_failed_landed_event_keeps_the_task_landing,
             );
             $crate::storage::task::conformance::task_tests!(
                 @fixture $fixture [$(#[$meta])*];
@@ -102,9 +107,12 @@ async fn create(
 }
 
 async fn move_to(storage: &dyn Storage, id: TaskId, to: TaskState, now: u64) -> UpdateOutcome {
+    // A move to `landed` records a landing, and no other move takes one.
+    let landing = landing();
     let change = TaskChange {
         state: Some(to),
         workspace: None,
+        landing: (to == TaskState::Landed).then_some(&landing),
     };
     storage
         .update_task(TENANT, id, &change, at(now))
@@ -215,6 +223,7 @@ pub async fn empty_repository_agent_or_workspace_is_refused(storage: &dyn Storag
     let change = TaskChange {
         state: Some(TaskState::Preparing),
         workspace: Some(""),
+        landing: None,
     };
     let error = storage
         .update_task(TENANT, task.id, &change, at(200))
@@ -266,6 +275,7 @@ pub async fn a_task_walks_the_lifecycle_to_archived(storage: &dyn Storage) {
     let change = TaskChange {
         state: Some(TaskState::Preparing),
         workspace: Some("/var/lib/angelia-daemon/workspaces/t1"),
+        landing: None,
     };
     let UpdateOutcome::Updated(preparing) = storage
         .update_task(TENANT, task.id, &change, at(200))
@@ -316,6 +326,7 @@ pub async fn unknown_task_or_another_tenant_is_unknown(storage: &dyn Storage) {
     let change = TaskChange {
         state: Some(TaskState::Preparing),
         workspace: None,
+        landing: None,
     };
 
     assert_eq!(
@@ -378,6 +389,165 @@ pub async fn updated_at_never_steps_back(storage: &dyn Storage) {
     };
     assert_eq!(moved.updated_at, at(500));
     assert_eq!(storage.task(TENANT, task.id).await.unwrap(), Some(moved));
+}
+
+/// A landing as a daemon reports it.
+fn landing() -> AuditLanding {
+    AuditLanding {
+        repository: "0190a8b2-7c1d-7e3f-8a4b-5c6d7e8f9a0b".to_owned(),
+        target: "refs/heads/main".to_owned(),
+        commit: "3f".repeat(20),
+        signer: "A1B2C3D4E5F60718293A4B5C6D7E8F9011223344".to_owned(),
+    }
+}
+
+/// A new task walked to `landing`.
+async fn landing_task(storage: &dyn Storage) -> (DaemonId, Task) {
+    let (owner, daemon) = setup(storage).await;
+    let task = create(storage, owner, daemon, "angelia").await.unwrap();
+    for (step, state) in path_to(TaskState::Landing).into_iter().enumerate() {
+        move_to(storage, task.id, state, 200 + step as u64).await;
+    }
+    let task = storage.task(TENANT, task.id).await.unwrap().unwrap();
+    assert_eq!(task.state, TaskState::Landing);
+    (daemon, task)
+}
+
+async fn events_of(storage: &dyn Storage, task: &Task) -> Vec<AuditEvent> {
+    storage
+        .audit_events_for_subject(&AuditSubject::Task(task.id.to_string()))
+        .await
+        .unwrap()
+}
+
+pub async fn a_move_to_landed_appends_one_landed_event(storage: &dyn Storage) {
+    let (daemon, task) = landing_task(storage).await;
+    assert_eq!(events_of(storage, &task).await, Vec::new());
+
+    let landing = landing();
+    let change = TaskChange {
+        state: Some(TaskState::Landed),
+        workspace: None,
+        landing: Some(&landing),
+    };
+    let UpdateOutcome::Updated(landed) = storage
+        .update_task(TENANT, task.id, &change, at(400))
+        .await
+        .unwrap()
+    else {
+        panic!("the task did not land");
+    };
+    assert_eq!(landed.state, TaskState::Landed);
+    assert_eq!(landed.revision, task.revision + 1);
+
+    let events = events_of(storage, &task).await;
+    assert_eq!(events.len(), 1, "{events:?}");
+    let event = &events[0];
+    assert_eq!(event.actor, AuditActor::Daemon(daemon));
+    assert_eq!(event.action, AuditAction::Landed);
+    assert_eq!(event.subject, AuditSubject::Task(task.id.to_string()));
+    assert_eq!(event.daemon, Some(daemon));
+    assert_eq!(event.client, None);
+    assert_eq!(event.landing.as_ref(), Some(&landing));
+    // The enrollment came first, so the landing is the daemon's last event.
+    assert_eq!(
+        storage
+            .audit_events_for_daemon(daemon)
+            .await
+            .unwrap()
+            .last(),
+        events.last()
+    );
+
+    // Archiving the landed task appends nothing.
+    move_to(storage, task.id, TaskState::Archived, 500).await;
+    assert_eq!(events_of(storage, &task).await, events);
+}
+
+pub async fn a_move_to_landed_needs_its_landing_and_only_it_takes_one(storage: &dyn Storage) {
+    let (_, task) = landing_task(storage).await;
+    let landing = landing();
+    for (state, landing) in [
+        (TaskState::Landed, None),
+        (TaskState::Review, Some(&landing)),
+        (TaskState::Failed, Some(&landing)),
+    ] {
+        let change = TaskChange {
+            state: Some(state),
+            workspace: None,
+            landing,
+        };
+        let error = storage
+            .update_task(TENANT, task.id, &change, at(400))
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(error, StorageError::InvalidLanding),
+            "{state:?}: {error}"
+        );
+    }
+    let workspace = TaskChange {
+        state: None,
+        workspace: Some("/srv/ws/1"),
+        landing: Some(&landing),
+    };
+    let error = storage
+        .update_task(TENANT, task.id, &workspace, at(400))
+        .await
+        .unwrap_err();
+    assert!(matches!(error, StorageError::InvalidLanding), "{error}");
+    assert_eq!(
+        storage.task(TENANT, task.id).await.unwrap(),
+        Some(task.clone())
+    );
+    assert_eq!(events_of(storage, &task).await, Vec::new());
+
+    // The table still decides first, so a move from `review` is refused
+    // with both states named.
+    move_to(storage, task.id, TaskState::Review, 300).await;
+    let change = TaskChange {
+        state: Some(TaskState::Landed),
+        workspace: None,
+        landing: None,
+    };
+    let outcome = storage
+        .update_task(TENANT, task.id, &change, at(400))
+        .await
+        .unwrap();
+    assert!(
+        matches!(
+            outcome,
+            UpdateOutcome::Refused {
+                to: TaskState::Landed,
+                ..
+            }
+        ),
+        "{outcome:?}"
+    );
+    assert_eq!(events_of(storage, &task).await, Vec::new());
+}
+
+pub async fn a_failed_landed_event_keeps_the_task_landing(storage: &(impl Storage + RawStatement)) {
+    let (_, task) = landing_task(storage).await;
+    // Without its action in the lookup table the append fails, after the
+    // task's row was written in the same transaction.
+    refuse_action(storage, AuditAction::Landed).await;
+    let landing = landing();
+    let change = TaskChange {
+        state: Some(TaskState::Landed),
+        workspace: None,
+        landing: Some(&landing),
+    };
+    let error = storage
+        .update_task(TENANT, task.id, &change, at(400))
+        .await
+        .unwrap_err();
+    assert!(matches!(error, StorageError::Query(_)), "{error}");
+    assert_eq!(
+        storage.task(TENANT, task.id).await.unwrap(),
+        Some(task.clone())
+    );
+    assert_eq!(events_of(storage, &task).await, Vec::new());
 }
 
 pub async fn tasks_survive_reopen(fixture: &impl Fixture) {

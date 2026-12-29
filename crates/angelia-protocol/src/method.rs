@@ -879,6 +879,7 @@ mod tests {
         let report = TaskReport {
             task: "ta-1".into(),
             state: crate::task::TaskState::Review,
+            landed: None,
         };
         assert_eq!(notification_round_trip::<TaskReportNotice>(&report), report);
         let archived = TaskArchived {
@@ -1154,9 +1155,10 @@ mod tests {
             "TaskCreateParams = {agent, daemon, repository}",
             "TaskEnvironment = {approval?, environment?, error?, log?, phase, shell?, source?, task}",
             "TaskId = string",
+            "TaskLanded = {commit, repository, signer, target}",
             "TaskListParams = {subscribe?}",
             "TaskListResult = {tasks}",
-            "TaskReport = {state, task}",
+            "TaskReport = {landed?, state, task}",
             "TaskState = created | preparing | running | waiting | review | landing | landed | failed | archived",
             "TaskUpdateParams = {state?, task, workspace?}",
             "TenantId = string",

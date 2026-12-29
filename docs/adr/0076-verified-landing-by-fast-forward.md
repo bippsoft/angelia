@@ -3,6 +3,7 @@
 - Status: Accepted
 - Date: 2026-12-28
 - Amended: 2026-12-29, the committer email must be a user ID of the signing key under #169
+- Amended: 2026-12-29, the landing that a report of `landed` carries
 
 ## Context
 
@@ -41,7 +42,7 @@ No other tool's source was studied, so ADR 0003 calls for no specification step.
 
 The pushes use the git credentials of the user the daemon runs as, under ADR 0022, and the GitHub token serves the API alone.
 
-**Task state.** The daemon reports the task with `task/report` as `landing` when it accepts the answer, as `landed` once the target holds the commit, and as `review` when the landing stops. A task has one landing at a time, and `landing/start` for a task whose landing runs is refused with `error_code::WORKSPACE_REFUSED`.
+**Task state.** The daemon reports the task with `task/report` as `landing` when it accepts the answer, as `landed` once the target holds the commit, and as `review` when the landing stops. The report of `landed` carries the repository and target of the binding, the landed commit and the primary key fingerprint the verification returned, and the coordinator writes them to its `landed` audit event under ADR 0054. A task has one landing at a time, and `landing/start` for a task whose landing runs is refused with `error_code::WORKSPACE_REFUSED`.
 
 **Configuration.** `angelia-daemon run` gains `--signers-file` with `ANGELIA_DAEMON_SIGNERS_FILE`, and `--github-token-file` with `ANGELIA_DAEMON_GITHUB_TOKEN_FILE`, read through the loader of ADR 0012 with the credential `githubToken` winning. The shared module options gain `signersFile`, which may sit in the Nix store since it holds public keys, and `githubTokenFile`, which may not. Under systemd the token reaches the daemon through `LoadCredential`, and under launchd as `--github-token-file`. `daemon-tools` gains GnuPG for `gpg` and `gpgv`, with 2.4.9 as its floor.
 
@@ -53,7 +54,7 @@ GitHub shows the landed commit as verified only when the signing key is on the c
 
 The protocol gains `SigningRequestParams.committer` and `error_code::COMMITTER_REFUSED`. `just codegen` carries the field into `packages/protocol`, and `packages/client` gains `errorCode.committerRefused`.
 
-The reason a landing stopped reaches the daemon's log, while a client sees only the task return to `review`. A notification that carries the reason is left to a later issue. The coordinator does not yet write the `landed` audit action of ADR 0054.
+The reason a landing stopped reaches the daemon's log, while a client sees only the task return to `review`. A notification that carries the reason is left to a later issue.
 
 A landing lives in the daemon's memory. A restart during one loses it and leaves the task `landing`, which the client can move back to `review`. The signed commit may then already be on the task branch, and a new landing needs a new signature.
 

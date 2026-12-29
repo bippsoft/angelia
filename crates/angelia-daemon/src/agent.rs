@@ -497,8 +497,11 @@ impl Supervisor {
     pub fn report_again(&self) {
         let reported = self.shared.lock().reported.clone();
         for (task, state) in reported {
-            self.shared
-                .notify::<TaskReportNotice>(&TaskReport { task, state });
+            self.shared.notify::<TaskReportNotice>(&TaskReport {
+                task,
+                state,
+                landed: None,
+            });
         }
     }
 }
@@ -514,6 +517,7 @@ impl Shared {
         self.notify::<TaskReportNotice>(&TaskReport {
             task: task.clone(),
             state,
+            landed: None,
         });
     }
 

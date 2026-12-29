@@ -1095,6 +1095,21 @@ export interface TaskEnvironment {
 /** A task, which the coordinator names when it creates it. */
 export type TaskId = string;
 
+/** A landing the target branch holds, as the daemon of ADR 0076 made it. */
+export interface TaskLanded {
+  /** The full id of the landed commit. */
+  commit: string;
+  /** The registered repository whose remote received the commit. */
+  repository: RepositoryId;
+  /**
+   * The fingerprint of the primary key whose signature `gpgv` verified
+   * against the signers file.
+   */
+  signer: string;
+  /** The branch the landing fast-forwarded, as a full ref. */
+  target: string;
+}
+
 /** The params of `task/list`. */
 export interface TaskListParams {
   /**
@@ -1112,6 +1127,11 @@ export interface TaskListResult {
 
 /** The params of `task/report`. */
 export interface TaskReport {
+  /**
+   * What the daemon landed. A report of `landed` needs it, and the
+   * coordinator drops one without it.
+   */
+  landed?: TaskLanded | null;
   /**
    * The state the daemon sees the task in. A state equal to the stored
    * one changes nothing.

@@ -6,7 +6,9 @@
 //! when the process starts and when it exits. The coordinator receives
 //! `task/report` with a [`TaskReport`], which moves the task along the
 //! transition table of ADR 0054 once the coordinator has checked that the
-//! task belongs to the daemon. When a task is archived, the coordinator
+//! task belongs to the daemon. A report of `landed` carries a
+//! [`TaskLanded`], which the coordinator writes to the audit log with the
+//! move. When a task is archived, the coordinator
 //! sends `task/archived` with a [`TaskArchived`] to its daemon, which stops
 //! the agent. None of these concern a thread, so their envelopes leave
 //! `routing.thread` out.
@@ -14,6 +16,7 @@
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
+use crate::repository::RepositoryId;
 use crate::task::{TaskId, TaskState};
 
 /// Whether the agent process of a task runs.
@@ -70,6 +73,24 @@ pub struct TaskReport {
     /// The state the daemon sees the task in. A state equal to the stored
     /// one changes nothing.
     pub state: TaskState,
+    /// What the daemon landed. A report of `landed` needs it, and the
+    /// coordinator drops one without it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub landed: Option<TaskLanded>,
+}
+
+/// A landing the target branch holds, as the daemon of ADR 0076 made it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct TaskLanded {
+    /// The registered repository whose remote received the commit.
+    pub repository: RepositoryId,
+    /// The branch the landing fast-forwarded, as a full ref.
+    pub target: String,
+    /// The full id of the landed commit.
+    pub commit: String,
+    /// The fingerprint of the primary key whose signature `gpgv` verified
+    /// against the signers file.
+    pub signer: String,
 }
 
 /// The params of `task/archived`.
@@ -84,6 +105,32 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+
+    #[test]
+    fn only_a_report_of_a_landing_carries_it() {
+        let report = TaskReport {
+            task: "ta-1".into(),
+            state: TaskState::Review,
+            landed: None,
+        };
+        assert_eq!(
+            serde_json::to_value(&report).unwrap(),
+            json!({"task": "ta-1", "state": "review"})
+        );
+        let landed = TaskReport {
+            state: TaskState::Landed,
+            landed: Some(TaskLanded {
+                repository: "re-1".into(),
+                target: "refs/heads/main".into(),
+                commit: "c".repeat(40),
+                signer: "F".repeat(40),
+            }),
+            ..report
+        };
+        let value = serde_json::to_value(&landed).unwrap();
+        assert_eq!(value["landed"]["target"], "refs/heads/main");
+        assert_eq!(serde_json::from_value::<TaskReport>(value).unwrap(), landed);
+    }
 
     #[test]
     fn a_running_status_leaves_out_what_only_an_exit_has() {

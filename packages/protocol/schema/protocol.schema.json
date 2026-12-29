@@ -2203,6 +2203,34 @@
       "description": "A task, which the coordinator names when it creates it.",
       "type": "string"
     },
+    "TaskLanded": {
+      "description": "A landing the target branch holds, as the daemon of ADR 0076 made it.",
+      "properties": {
+        "commit": {
+          "description": "The full id of the landed commit.",
+          "type": "string"
+        },
+        "repository": {
+          "$ref": "#/$defs/RepositoryId",
+          "description": "The registered repository whose remote received the commit."
+        },
+        "signer": {
+          "description": "The fingerprint of the primary key whose signature `gpgv` verified\nagainst the signers file.",
+          "type": "string"
+        },
+        "target": {
+          "description": "The branch the landing fast-forwarded, as a full ref.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "repository",
+        "target",
+        "commit",
+        "signer"
+      ],
+      "type": "object"
+    },
     "TaskListParams": {
       "description": "The params of `task/list`.",
       "properties": {
@@ -2232,6 +2260,17 @@
     "TaskReport": {
       "description": "The params of `task/report`.",
       "properties": {
+        "landed": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TaskLanded"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "What the daemon landed. A report of `landed` needs it, and the\ncoordinator drops one without it."
+        },
         "state": {
           "$ref": "#/$defs/TaskState",
           "description": "The state the daemon sees the task in. A state equal to the stored\none changes nothing."

@@ -18,7 +18,7 @@ use angelia_coordinator::server::daemon::{
 use angelia_coordinator::server::signing::SIGNING_REQUESTS;
 use angelia_coordinator::server::{self, Server};
 use angelia_coordinator::storage::{
-    AuditAction, AuditActor, AuditSubject, DaemonId, SqliteStorage, Storage,
+    AuditAction, AuditActor, AuditLanding, AuditSubject, DaemonId, SqliteStorage, Storage,
 };
 use angelia_protocol::error_code;
 use futures_util::{SinkExt as _, StreamExt as _};
@@ -1035,6 +1035,93 @@ async fn a_daemon_reports_its_own_tasks_and_learns_of_their_archive() {
         "task/archived"
     );
     drop((daemon, other, client));
+    server.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_daemon_report_of_landed_writes_one_landed_audit_event() {
+    let server = start().await;
+    let (id, token) = server.enrolled().await;
+    let mut daemon = server.daemon(id, &token).await;
+    let mut client = server.client().await;
+
+    send(
+        &mut client,
+        &coordinator_request("task/list", 1, json!({"subscribe": true})),
+    )
+    .await;
+    receive(&mut client).await;
+    let create = json!({"daemon": id.to_string(), "repository": "re-1", "agent": "claude"});
+    send(&mut client, &coordinator_request("task/create", 2, create)).await;
+    let task_id = receive(&mut client).await["payload"]["result"]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    receive(&mut client).await;
+    for (request, state) in [
+        (3, "preparing"),
+        (4, "running"),
+        (5, "review"),
+        (6, "landing"),
+    ] {
+        let update = json!({"task": task_id, "state": state});
+        send(
+            &mut client,
+            &coordinator_request("task/update", request, update),
+        )
+        .await;
+        receive(&mut client).await;
+        receive(&mut client).await;
+    }
+
+    // A client holds no landing, so it cannot record one.
+    let update = json!({"task": task_id, "state": "landed"});
+    send(&mut client, &coordinator_request("task/update", 7, update)).await;
+    assert_eq!(
+        error_of(&receive(&mut client).await),
+        error_code::INVALID_PARAMS
+    );
+
+    // A report of `landed` without its landing is dropped, and the one with
+    // it moves the task.
+    send(&mut daemon, &report(&task_id, "landed")).await;
+    let commit = "5e".repeat(20);
+    let signer = "0123456789ABCDEF0123456789ABCDEF01234567";
+    let landed = json!({
+        "version": 1,
+        "routing": {"tenant": "default", "kind": "task/report"},
+        "payload": {"jsonrpc": "2.0", "method": "task/report", "params": {
+            "task": task_id,
+            "state": "landed",
+            "landed": {"repository": "re-1", "target": "refs/heads/main", "commit": commit, "signer": signer},
+        }},
+    });
+    send(&mut daemon, &landed).await;
+    let note = receive(&mut client).await;
+    assert_eq!(
+        note["payload"]["params"]["task"]["state"], "landed",
+        "{note}"
+    );
+    assert_eq!(note["payload"]["params"]["task"]["revision"], 6, "{note}");
+
+    let events = server
+        .storage
+        .audit_events_for_subject(&AuditSubject::Task(task_id.clone()))
+        .await
+        .unwrap();
+    assert_eq!(events.len(), 1, "{events:?}");
+    assert_eq!(events[0].action, AuditAction::Landed);
+    assert_eq!(events[0].actor, AuditActor::Daemon(id));
+    assert_eq!(
+        events[0].landing,
+        Some(AuditLanding {
+            repository: "re-1".to_owned(),
+            target: "refs/heads/main".to_owned(),
+            commit,
+            signer: signer.to_owned(),
+        })
+    );
+    drop((daemon, client));
     server.stop().await;
 }
 

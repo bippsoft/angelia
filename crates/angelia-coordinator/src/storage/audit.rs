@@ -206,6 +206,22 @@ pub struct AuditEvent {
     /// The client address of the request the event came from, after the
     /// trusted proxy rules of ADR 0043. A client actor always has one.
     pub client: Option<IpAddr>,
+    /// What a `landed` event landed. No other action carries one.
+    pub landing: Option<AuditLanding>,
+}
+
+/// A landing as its daemon reported it under ADR 0076, which a `landed`
+/// event records beside its task.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct AuditLanding {
+    /// The daemon's id of the repository whose remote received the commit.
+    pub repository: String,
+    /// The branch the landing fast-forwarded, as a full ref.
+    pub target: String,
+    /// The full id of the landed commit.
+    pub commit: String,
+    /// The fingerprint of the primary key whose signature the daemon verified.
+    pub signer: String,
 }
 
 /// Appends audit events and reads them back. Nothing here changes or removes an event.
@@ -361,6 +377,29 @@ impl<'a> From<&'a AuditSubject> for SubjectColumns<'a> {
     }
 }
 
+impl AuditLanding {
+    /// The columns `landing_repository`, `landing_target`, `landing_commit`
+    /// and `landing_signer` of an event with `landing`, all NULL without one.
+    pub(super) fn columns(
+        landing: Option<&AuditLanding>,
+    ) -> (
+        Option<String>,
+        Option<String>,
+        Option<String>,
+        Option<String>,
+    ) {
+        match landing {
+            Some(landing) => (
+                Some(landing.repository.clone()),
+                Some(landing.target.clone()),
+                Some(landing.commit.clone()),
+                Some(landing.signer.clone()),
+            ),
+            None => (None, None, None, None),
+        }
+    }
+}
+
 /// The columns every backend selects for an event, in this order, once the
 /// user id is decoded from the backend's representation.
 pub(super) type AuditRow = (
@@ -374,6 +413,10 @@ pub(super) type AuditRow = (
     String,
     Option<String>,
     Option<Uuid>,
+    Option<String>,
+    Option<String>,
+    Option<String>,
+    Option<String>,
     Option<String>,
 );
 
@@ -390,8 +433,27 @@ pub(super) fn audit_event_from_row(
         thread,
         daemon,
         client,
+        landing_repository,
+        landing_target,
+        landing_commit,
+        landing_signer,
     ): AuditRow,
 ) -> Result<AuditEvent, StorageError> {
+    let landing = match (
+        landing_repository,
+        landing_target,
+        landing_commit,
+        landing_signer,
+    ) {
+        (Some(repository), Some(target), Some(commit), Some(signer)) => Some(AuditLanding {
+            repository,
+            target,
+            commit,
+            signer,
+        }),
+        (None, None, None, None) => None,
+        _ => return Err(undecodable("landing of a partial audit row".to_owned())),
+    };
     let daemon = daemon.map(DaemonId::from_uuid);
     let client = match client {
         Some(text) => Some(
@@ -447,6 +509,7 @@ pub(super) fn audit_event_from_row(
         subject,
         daemon,
         client,
+        landing,
     })
 }
 

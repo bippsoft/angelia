@@ -11,8 +11,10 @@ use std::time::SystemTime;
 use async_trait::async_trait;
 
 use super::PostgresStorage;
+use super::audit::insert_landing_event;
+use crate::storage::audit::AuditAction;
 use crate::storage::audit::{micros_at_or_after, time_from_micros};
-use crate::storage::task::{TASK_COLUMNS, TaskRow, task_from_row, task_write_error};
+use crate::storage::task::{TASK_COLUMNS, TaskRow, landed_event, task_from_row, task_write_error};
 use crate::storage::{
     NewTask, StorageError, Task, TaskChange, TaskId, TaskStorage, UpdateOutcome, can_move,
 };
@@ -107,6 +109,7 @@ impl TaskStorage for PostgresStorage {
             }
             task.state = to;
         }
+        let landing = change.landing()?;
         if let Some(workspace) = change.workspace {
             task.workspace = Some(workspace.to_owned());
         }
@@ -125,6 +128,19 @@ impl TaskStorage for PostgresStorage {
         .execute(&mut *tx)
         .await
         .map_err(task_write_error)?;
+        if let Some(landing) = landing {
+            // A failed append drops the transaction, which undoes the move.
+            let (actor, subject) = landed_event(&task);
+            insert_landing_event(
+                &mut *tx,
+                &actor,
+                AuditAction::Landed,
+                &subject,
+                None,
+                Some(landing),
+            )
+            .await?;
+        }
         tx.commit().await?;
         Ok(UpdateOutcome::Updated(task))
     }

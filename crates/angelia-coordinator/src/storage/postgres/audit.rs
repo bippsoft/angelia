@@ -15,8 +15,8 @@ use sqlx::PgExecutor;
 
 use super::PostgresStorage;
 use crate::storage::audit::{
-    ActorColumns, AuditAction, AuditActor, AuditEvent, AuditEventId, AuditLog, AuditRow,
-    AuditSubject, SubjectColumns, audit_event_from_row, event_daemon, micros_at_or_after,
+    ActorColumns, AuditAction, AuditActor, AuditEvent, AuditEventId, AuditLanding, AuditLog,
+    AuditRow, AuditSubject, SubjectColumns, audit_event_from_row, event_daemon, micros_at_or_after,
     now_micros, time_from_micros,
 };
 use crate::storage::{DaemonId, StorageError};
@@ -26,7 +26,8 @@ macro_rules! select_events {
     ($rest:literal) => {
         concat!(
             "SELECT id, recorded_at, actor_kind, actor_user_id, actor_rule_id, ",
-            "action, subject_kind, subject_id, subject_thread, daemon_id, client_address ",
+            "action, subject_kind, subject_id, subject_thread, daemon_id, client_address, ",
+            "landing_repository, landing_target, landing_commit, landing_signer ",
             "FROM audit_events ",
             $rest
         )
@@ -47,15 +48,30 @@ pub(super) async fn insert_event<'e>(
     subject: &AuditSubject,
     client: Option<IpAddr>,
 ) -> Result<AuditEvent, StorageError> {
+    insert_landing_event(executor, actor, action, subject, client, None).await
+}
+
+/// Appends an event as [`insert_event`] does, with the landing a `landed`
+/// event records.
+pub(super) async fn insert_landing_event<'e>(
+    executor: impl PgExecutor<'e>,
+    actor: &AuditActor,
+    action: AuditAction,
+    subject: &AuditSubject,
+    client: Option<IpAddr>,
+    landing: Option<&AuditLanding>,
+) -> Result<AuditEvent, StorageError> {
     let recorded_at = now_micros();
     let client = client.map(|address| address.to_canonical());
     let actor_columns = ActorColumns::from(actor);
     let subject_columns = SubjectColumns::from(subject);
     let daemon = event_daemon(actor, subject);
+    let (repository, target, commit, signer) = AuditLanding::columns(landing);
     let id: i64 = sqlx::query_scalar(
         "INSERT INTO audit_events (recorded_at, actor_kind, actor_user_id, actor_rule_id, \
-         action, subject_kind, subject_id, subject_thread, daemon_id, client_address) \
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING id",
+         action, subject_kind, subject_id, subject_thread, daemon_id, client_address, \
+         landing_repository, landing_target, landing_commit, landing_signer) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14) RETURNING id",
     )
     .bind(recorded_at)
     .bind(actor_columns.kind)
@@ -67,6 +83,10 @@ pub(super) async fn insert_event<'e>(
     .bind(subject_columns.thread)
     .bind(daemon.map(|daemon| daemon.as_uuid()))
     .bind(client.map(|address| address.to_string()))
+    .bind(repository)
+    .bind(target)
+    .bind(commit)
+    .bind(signer)
     .fetch_one(executor)
     .await?;
     Ok(AuditEvent {
@@ -77,6 +97,7 @@ pub(super) async fn insert_event<'e>(
         subject: subject.clone(),
         daemon,
         client,
+        landing: landing.cloned(),
     })
 }
 

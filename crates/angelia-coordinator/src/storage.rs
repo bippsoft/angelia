@@ -27,7 +27,9 @@ pub use sqlite::SqliteStorage;
 
 // The audit log of ADR 0014 has its own trait and module under ADR 0038.
 mod audit;
-pub use audit::{AuditAction, AuditActor, AuditEvent, AuditEventId, AuditLog, AuditSubject};
+pub use audit::{
+    AuditAction, AuditActor, AuditEvent, AuditEventId, AuditLanding, AuditLog, AuditSubject,
+};
 
 /// The issuer of the local owner account, which ADR 0011 reserves.
 ///
@@ -174,6 +176,9 @@ pub enum StorageError {
 
     #[error("a task's repository, agent and workspace must not be empty")]
     InvalidTask,
+
+    #[error("a move to `landed` needs the landing it records, and no other change takes one")]
+    InvalidLanding,
 
     #[error("cannot create the state directory {}: {source}", path.display())]
     CreateDirectory {

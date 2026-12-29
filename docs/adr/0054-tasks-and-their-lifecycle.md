@@ -2,6 +2,7 @@
 
 - Status: Accepted
 - Date: 2026-12-24
+- Amended: 2026-12-29, the `landed` audit event in the transaction of the move to `landed`
 
 ## Context
 
@@ -39,6 +40,8 @@ A task carries its id, daemon, repository, agent, optional workspace, state, a r
 
 **Delivery.** The connection marks a client that calls `task/list` with `subscribe` before it reads the list, so a change committed after the read is pushed. After each create and each stored update the coordinator sends `task/changed` to every marked client of the tenant on its replica, the caller included. A change and a listing can cross, and two changes can be pushed out of commit order, so a client keeps the task with the higher revision. The TypeScript client replays a subscription after a reconnect, which lists the tasks again.
 
+**Landed.** A move to `landed` is the one task change the audit log records. The daemon of [ADR 0076](0076-verified-landing-by-fast-forward.md) reports it with `task/report`, whose optional `landed` names the registered repository, the target ref, the full id of the landed commit and the fingerprint of the primary key whose signature `gpgv` verified. `TaskChange` carries that landing to `update_task`, which checks `can_move` first, then refuses with `StorageError::InvalidLanding` a move to `landed` without a landing and any other change with one. After it writes the task's row it appends a `landed` event in the same transaction. The event's actor is the task's daemon, its subject is the task, and migration `0010_landing_audit.sql` adds the four landing columns it fills. An append that fails rolls the move back, so the task stays `landing` at its revision and the error is logged. A report of `landed` without its landing is dropped. A client holds no landing, so its `task/update` to `landed` from `landing` is invalid params, while a move the table refuses is still `TASK_TRANSITION_REFUSED`.
+
 **Errors.** An unknown task, or a task id that is not one, is the new `error_code::TASK_NOT_FOUND`, -32003. A move the table refuses is `TASK_TRANSITION_REFUSED`, -32004, whose data names the current and the requested state. An unknown daemon, an empty repository, agent or workspace, and an update that names neither a state nor a workspace are invalid params. Sessions need the new `Permission::ManageTasks`, which every session holds until M2.
 
 ## Consequences
@@ -47,6 +50,6 @@ Issues #54 and #55 build on `task/list` and `task/create`, and the VM test creat
 
 `task/changed` reaches subscribers on the replica that stored the change. A router across replicas publishes it as ADR 0051 plans for daemon messages, and a deployment runs one replica until M5.
 
-Task changes are not audited. The audit log of ADR 0038 already has the `task` subject kind and the `landed` action, which the landing flow fills. A task stores no prompt, title, thread or branch. The prompt goes to the daemon as the first turn, and the sidebar's branch and pull request state arrive with the issues that produce them.
+Task changes other than the move to `landed` are not audited. The `landed` event uses the `task` subject kind and the `landed` action that the audit log of ADR 0038 already had. A landing whose report is lost, such as while the daemon is disconnected, leaves the task `landing` with no event, and the user can only return it to `review` or fail it. A task stores no prompt, title, thread or branch. The prompt goes to the daemon as the first turn, and the sidebar's branch and pull request state arrive with the issues that produce them.
 
-The protocol gains `TaskId`, `TaskState`, `Task`, `TaskCreateParams`, `TaskListParams`, `TaskListResult`, `TaskUpdateParams`, `TaskChanged`, `TaskTransitionRefused`, `Direction::CoordinatorToClient` and two error codes, and `just codegen` carries them into `packages/protocol`. `packages/client` gains `errorCode.taskNotFound` and `errorCode.taskTransitionRefused`, and its incoming notification type admits `coordinator_to_client` methods.
+The protocol gains `TaskId`, `TaskState`, `Task`, `TaskCreateParams`, `TaskListParams`, `TaskListResult`, `TaskUpdateParams`, `TaskChanged`, `TaskTransitionRefused`, `Direction::CoordinatorToClient` and two error codes, and `just codegen` carries them into `packages/protocol`. `packages/client` gains `errorCode.taskNotFound` and `errorCode.taskTransitionRefused`, and its incoming notification type admits `coordinator_to_client` methods. The amendment adds `TaskLanded` and the `landed` field of `TaskReport`.

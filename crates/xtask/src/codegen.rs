@@ -6,7 +6,9 @@ use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use angelia_protocol::agent::{AgentState, AgentStatus, AgentStop, TaskArchived, TaskReport};
+use angelia_protocol::agent::{
+    AgentState, AgentStatus, AgentStop, TaskArchived, TaskLanded, TaskReport,
+};
 use angelia_protocol::approval::{
     ApprovalOption, ApprovalOptionKind, ApprovalParams, ApprovalPrompt, ApprovalResponse,
     ApprovalScope, RuleId, RuleTarget,
@@ -246,7 +248,7 @@ fn definitions(generator: &mut SchemaGenerator) -> Result<(), String> {
         EnvrcApproveParams, EnvironmentState, EnvironmentStatus, FlakeShell, EnvironmentPhase,
         TaskEnvironment, EnvironmentListParams, EnvironmentListResult,
         // Agent processes on a daemon and the task reports of a daemon.
-        AgentState, AgentStop, AgentStatus, TaskReport, TaskArchived,
+        AgentState, AgentStop, AgentStatus, TaskReport, TaskLanded, TaskArchived,
         // The signing requests of a landing.
         CommitPerson, LandingStartParams, SigningBinding, SignatureHeader, SigningRequestParams,
         SigningResult, SigningOutcome, SigningReport,

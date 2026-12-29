@@ -13,7 +13,7 @@ use angelia_protocol::approval::RuleId;
 use angelia_protocol::session::ItemId;
 use angelia_protocol::{TenantId, ThreadId};
 
-use super::{AuditAction, AuditActor, AuditEvent, AuditLog as _, AuditSubject};
+use super::{AuditAction, AuditActor, AuditEvent, AuditLanding, AuditLog as _, AuditSubject};
 use crate::storage::conformance::Fixture;
 use crate::storage::daemon::conformance::{enrolled, mint};
 use crate::storage::{DaemonId, Identity, Storage, StorageError, UserId};
@@ -56,6 +56,7 @@ macro_rules! audit_tests {
                 daemon_actor_and_subject_name_one_known_daemon,
                 client_addresses_are_stored_and_a_client_actor_needs_one,
                 database_rejects_update_and_delete_of_audit_rows,
+                landing_columns_are_whole_and_only_on_a_landed_event,
             );
             $crate::storage::audit::conformance::audit_tests!(
                 @fixture $fixture [$(#[$meta])*];
@@ -609,6 +610,59 @@ pub async fn database_rejects_update_and_delete_of_audit_rows(
         assert!(error.as_database_error().is_some(), "{sql}: {error}");
     }
     assert_eq!(all_events(storage).await, vec![event]);
+}
+
+pub async fn landing_columns_are_whole_and_only_on_a_landed_event(
+    storage: &(impl Storage + RawStatement),
+) {
+    let insert = |action: &str, landing: &str| {
+        format!(
+            "INSERT INTO audit_events (recorded_at, actor_kind, action, subject_kind, subject_id, \
+             landing_repository, landing_target, landing_commit, landing_signer) \
+             VALUES (0, 'coordinator', '{action}', 'task', 'task-1', {landing})"
+        )
+    };
+    let whole = "'re-1', 'refs/heads/main', 'abc', 'F00D'";
+    for sql in [
+        insert("signing_completed", whole),
+        insert("landed", "'re-1', 'refs/heads/main', 'abc', NULL"),
+        insert("landed", "NULL, NULL, 'abc', NULL"),
+        insert("landed", "'re-1', 'refs/heads/main', '', 'F00D'"),
+        insert("landed", "'re-1', '', 'abc', 'F00D'"),
+    ] {
+        let error = storage.execute_raw(&sql).await.unwrap_err();
+        assert!(error.as_database_error().is_some(), "{sql}: {error}");
+    }
+    assert_eq!(all_events(storage).await, Vec::new());
+
+    assert_eq!(
+        storage.execute_raw(&insert("landed", whole)).await.unwrap(),
+        1
+    );
+    let events = all_events(storage).await;
+    assert_eq!(
+        events
+            .iter()
+            .map(|event| event.landing.clone())
+            .collect::<Vec<_>>(),
+        vec![Some(AuditLanding {
+            repository: "re-1".to_owned(),
+            target: "refs/heads/main".to_owned(),
+            commit: "abc".to_owned(),
+            signer: "F00D".to_owned(),
+        })]
+    );
+    // An event appended through the trait carries no landing.
+    let event = storage
+        .append_audit_event(
+            &AuditActor::Coordinator,
+            AuditAction::Landed,
+            &task("task-2"),
+        )
+        .await
+        .unwrap();
+    assert_eq!(event.landing, None);
+    assert_eq!(all_events(storage).await.last(), Some(&event));
 }
 
 pub async fn audit_events_survive_reopen(fixture: &impl Fixture) {

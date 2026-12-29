@@ -34,7 +34,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
-use angelia_protocol::agent::TaskReport;
+use angelia_protocol::agent::{TaskLanded, TaskReport};
 use angelia_protocol::method::{
     NotificationMethod as _, RequestMethod as _, SigningReportNotice, SigningRequest,
     TaskReportNotice,
@@ -316,7 +316,7 @@ impl Signings {
             eprintln!("The task {task} is landing already, so this answer lands nothing.");
             return;
         }
-        report_task(&self.notices, &routing, &task, TaskState::Landing);
+        report_task(&self.notices, &routing, &task, TaskState::Landing, None);
         let job = Job {
             tools: registry.tools().clone(),
             state: self.state.clone(),
@@ -336,21 +336,29 @@ impl Signings {
                 Ok(forge) => landing::run(&job, forge).await,
                 Err(error) => Err(error),
             };
-            let state = match landed {
+            let (state, landed) = match landed {
                 Ok(landed) => {
                     println!(
                         "Landed task {task} as {} on {}.",
                         landed.commit, job.binding.target
                     );
-                    TaskState::Landed
+                    (
+                        TaskState::Landed,
+                        Some(TaskLanded {
+                            repository: job.binding.repository.clone(),
+                            target: job.binding.target.clone(),
+                            commit: landed.commit,
+                            signer: job.signer.clone(),
+                        }),
+                    )
                 }
                 Err(error) => {
                     eprintln!("The landing of task {task} stopped: {error}.");
-                    TaskState::Review
+                    (TaskState::Review, None)
                 }
             };
             lock(&landing).remove(&task);
-            report_task(&notices, &routing, &task, state);
+            report_task(&notices, &routing, &task, state, landed);
         });
     }
 
@@ -369,16 +377,19 @@ fn send(notices: &broadcast::Sender<String>, routing: Routing, message: &Message
     }
 }
 
-/// Sends `task/report` for `task` in `state` under `routing`.
+/// Sends `task/report` for `task` in `state` under `routing`, with what
+/// landed for a report of `landed`.
 fn report_task(
     notices: &broadcast::Sender<String>,
     routing: &Routing,
     task: &TaskId,
     state: TaskState,
+    landed: Option<TaskLanded>,
 ) {
     let report = TaskReport {
         task: task.clone(),
         state,
+        landed,
     };
     if let Ok(frame) = TaskReportNotice::notification(&report) {
         send(notices, routing.clone(), &Message::Notification(frame));

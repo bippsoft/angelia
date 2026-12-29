@@ -1125,6 +1125,85 @@ async fn a_daemon_report_of_landed_writes_one_landed_audit_event() {
     server.stop().await;
 }
 
+/// A `task/report` of `review` from a daemon for `task`, whose landing
+/// stopped with `code`.
+fn stopped(task: &str, code: &str) -> Value {
+    json!({
+        "version": 1,
+        "routing": {"tenant": "default", "kind": "task/report"},
+        "payload": {"jsonrpc": "2.0", "method": "task/report", "params": {
+            "task": task,
+            "state": "review",
+            "stopped": {"code": code, "message": format!("the landing stopped with {code}")},
+        }},
+    })
+}
+
+/// Moves `task` to `state` as a client and returns the task of the
+/// `task/changed` that follows the answer.
+async fn moved(client: &mut WebSocketStream<TcpStream>, task: &str, state: &str) -> Value {
+    let update = json!({"task": task, "state": state});
+    send(client, &coordinator_request("task/update", 3, update)).await;
+    receive(client).await;
+    receive(client).await["payload"]["params"]["task"].clone()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_stopped_landing_reaches_subscribers_until_the_next_landing() {
+    let server = start().await;
+    let (id, token) = server.enrolled().await;
+    let mut daemon = server.daemon(id, &token).await;
+    let mut client = server.client().await;
+    send(
+        &mut client,
+        &coordinator_request("task/list", 1, json!({"subscribe": true})),
+    )
+    .await;
+    receive(&mut client).await;
+    let create = json!({"daemon": id.to_string(), "repository": "angelia", "agent": "claude"});
+    send(&mut client, &coordinator_request("task/create", 2, create)).await;
+    let task_id = receive(&mut client).await["payload"]["result"]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    receive(&mut client).await;
+    for state in ["preparing", "running", "review", "landing"] {
+        moved(&mut client, &task_id, state).await;
+    }
+
+    // The stop ends the landing, and every subscriber reads its reason.
+    send(&mut daemon, &stopped(&task_id, "target_moved")).await;
+    let task = receive(&mut client).await["payload"]["params"]["task"].clone();
+    assert_eq!(task["state"], "review", "{task}");
+    assert_eq!(task["revision"], 6, "{task}");
+    assert_eq!(
+        task["landing_stopped"],
+        json!({"code": "target_moved", "message": "the landing stopped with target_moved"})
+    );
+
+    // A rejected signature leaves the task in `review` with a new reason.
+    send(&mut daemon, &stopped(&task_id, "signature_rejected")).await;
+    let task = receive(&mut client).await["payload"]["params"]["task"].clone();
+    assert_eq!(task["revision"], 7, "{task}");
+    assert_eq!(task["landing_stopped"]["code"], "signature_rejected");
+
+    // A stop for a running task is dropped, and the reason stays until the
+    // next landing starts. The daemon's reports are taken in order, so its
+    // report of `review` comes after the dropped stop.
+    let task = moved(&mut client, &task_id, "running").await;
+    assert_eq!(task["landing_stopped"]["code"], "signature_rejected");
+    send(&mut daemon, &stopped(&task_id, "push_refused")).await;
+    send(&mut daemon, &report(&task_id, "review")).await;
+    let task = receive(&mut client).await["payload"]["params"]["task"].clone();
+    assert_eq!(task["state"], "review", "{task}");
+    assert_eq!(task["revision"], 9, "{task}");
+    assert_eq!(task["landing_stopped"]["code"], "signature_rejected");
+    let task = moved(&mut client, &task_id, "landing").await;
+    assert!(task.get("landing_stopped").is_none(), "{task}");
+    drop((daemon, client));
+    server.stop().await;
+}
+
 /// An `approval/declined` from a daemon for the approval `item` of `task`,
 /// which Plan only declined.
 fn approval_declined(task: &str, item: &str) -> Value {

@@ -11,11 +11,15 @@
 //! backend appends the `landed` audit event of ADR 0054 in the transaction
 //! that stores the move. A failed append rolls the move back, so the task
 //! stays in `landing`.
+//!
+//! A task keeps the stop of its last landing under ADR 0085. A change that
+//! carries a stop must leave the task in `review`, and the next move to
+//! `landing` clears it.
 
 use std::fmt;
 use std::time::SystemTime;
 
-use angelia_protocol::task::TaskState;
+use angelia_protocol::task::{LandingStopCode, LandingStopped, TaskState};
 use async_trait::async_trait;
 use uuid::Uuid;
 
@@ -86,6 +90,8 @@ pub struct Task {
     pub created_by: UserId,
     pub created_at: SystemTime,
     pub updated_at: SystemTime,
+    /// Why the last landing stopped, until the next move to `landing`.
+    pub landing_stopped: Option<LandingStopped>,
 }
 
 /// A task about to be created in the `created` state.
@@ -107,6 +113,9 @@ pub struct TaskChange<'a> {
     /// The landing a move to `landed` records. That move needs it, and no
     /// other change takes one.
     pub landing: Option<&'a AuditLanding>,
+    /// Why a landing stopped. Only a change that leaves the task in `review`
+    /// takes one, and a move to `landing` without one clears the stored one.
+    pub stopped: Option<&'a LandingStopped>,
 }
 
 impl<'a> TaskChange<'a> {
@@ -118,6 +127,24 @@ impl<'a> TaskChange<'a> {
             (Some(TaskState::Landed), Some(landing)) => Ok(Some(landing)),
             (Some(TaskState::Landed), None) | (_, Some(_)) => Err(StorageError::InvalidLanding),
             (_, None) => Ok(None),
+        }
+    }
+
+    /// Applies the stop of a change that passed [`can_move`] to `task`, which
+    /// is already in its new state, or fails with
+    /// [`StorageError::InvalidLanding`] when that state is not `review`.
+    pub(super) fn apply_stop(&self, task: &mut Task) -> Result<(), StorageError> {
+        match self.stopped {
+            Some(_) if task.state != TaskState::Review => Err(StorageError::InvalidLanding),
+            Some(stopped) => {
+                task.landing_stopped = Some(stopped.clone());
+                Ok(())
+            }
+            None if self.state == Some(TaskState::Landing) => {
+                task.landing_stopped = None;
+                Ok(())
+            }
+            None => Ok(()),
         }
     }
 }
@@ -183,7 +210,7 @@ pub trait TaskStorage: Send + Sync {
 
 /// The task columns in the order of [`TaskRow`].
 pub(super) const TASK_COLUMNS: &str = "id, tenant, daemon_id, repository, agent, workspace, \
-     state, revision, created_by, created_at, updated_at";
+     state, revision, created_by, created_at, updated_at, landing_stop_code, landing_stop_message";
 
 /// The columns every backend selects for a task, in this order, once the
 /// ids are decoded from the backend's representation.
@@ -199,6 +226,8 @@ pub(super) type TaskRow = (
     Uuid,
     i64,
     i64,
+    Option<String>,
+    Option<String>,
 );
 
 pub(super) fn task_from_row(
@@ -214,8 +243,18 @@ pub(super) fn task_from_row(
         created_by,
         created_at,
         updated_at,
+        stop_code,
+        stop_message,
     ): TaskRow,
 ) -> Result<Task, StorageError> {
+    let landing_stopped = match (stop_code, stop_message) {
+        (Some(code), Some(message)) => Some(LandingStopped {
+            code: LandingStopCode::from_name(&code)
+                .ok_or_else(|| undecodable(format!("landing stop code `{code}`")))?,
+            message,
+        }),
+        _ => None,
+    };
     Ok(Task {
         id: TaskId(id),
         tenant,
@@ -230,7 +269,20 @@ pub(super) fn task_from_row(
         created_by: UserId::from_uuid(created_by),
         created_at: time_from_micros(created_at),
         updated_at: time_from_micros(updated_at),
+        landing_stopped,
     })
+}
+
+/// The stored code of the stop `task` keeps, if any.
+pub(super) fn stop_code(task: &Task) -> Option<&'static str> {
+    task.landing_stopped
+        .as_ref()
+        .map(|stopped| stopped.code.as_str())
+}
+
+/// The stored message of the stop `task` keeps, if any.
+pub(super) fn stop_message(task: &Task) -> Option<&str> {
+    (task.landing_stopped.as_ref()).map(|stopped| stopped.message.as_str())
 }
 
 /// Maps the constraint errors of a task insert or update to the trait's errors.

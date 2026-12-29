@@ -21,7 +21,9 @@ use super::SqliteStorage;
 use super::audit::insert_landing_event;
 use crate::storage::audit::AuditAction;
 use crate::storage::audit::{micros_at_or_after, time_from_micros};
-use crate::storage::task::{TASK_COLUMNS, TaskRow, landed_event, task_from_row, task_write_error};
+use crate::storage::task::{
+    TASK_COLUMNS, TaskRow, landed_event, stop_code, stop_message, task_from_row, task_write_error,
+};
 use crate::storage::{
     NewTask, StorageError, Task, TaskChange, TaskId, TaskStorage, UpdateOutcome, can_move,
 };
@@ -40,11 +42,26 @@ type SqliteTaskRow = (
     Hyphenated,
     i64,
     i64,
+    Option<String>,
+    Option<String>,
 );
 
 fn decode(row: SqliteTaskRow) -> Result<Task, StorageError> {
-    let (id, tenant, daemon, repository, agent, workspace, state, revision, by, created, updated) =
-        row;
+    let (
+        id,
+        tenant,
+        daemon,
+        repository,
+        agent,
+        workspace,
+        state,
+        revision,
+        by,
+        created,
+        updated,
+        stop_code,
+        stop_message,
+    ) = row;
     let row: TaskRow = (
         id.into_uuid(),
         tenant,
@@ -57,6 +74,8 @@ fn decode(row: SqliteTaskRow) -> Result<Task, StorageError> {
         by.into_uuid(),
         created,
         updated,
+        stop_code,
+        stop_message,
     );
     task_from_row(row)
 }
@@ -122,6 +141,7 @@ impl TaskStorage for SqliteStorage {
             created_by: task.created_by,
             created_at: time_from_micros(now),
             updated_at: time_from_micros(now),
+            landing_stopped: None,
         })
     }
 
@@ -162,6 +182,7 @@ impl TaskStorage for SqliteStorage {
             task.state = to;
         }
         let landing = change.landing()?;
+        change.apply_stop(&mut task)?;
         if let Some(workspace) = change.workspace {
             task.workspace = Some(workspace.to_owned());
         }
@@ -170,12 +191,14 @@ impl TaskStorage for SqliteStorage {
         let updated_at = micros_at_or_after(now).max(micros_at_or_after(task.updated_at));
         task.updated_at = time_from_micros(updated_at);
         sqlx::query(
-            "UPDATE tasks SET state = ?, workspace = ?, revision = revision + 1, updated_at = ? \
-             WHERE id = ?",
+            "UPDATE tasks SET state = ?, workspace = ?, revision = revision + 1, updated_at = ?, \
+             landing_stop_code = ?, landing_stop_message = ? WHERE id = ?",
         )
         .bind(task.state.as_str())
         .bind(task.workspace.as_deref())
         .bind(updated_at)
+        .bind(stop_code(&task))
+        .bind(stop_message(&task))
         .bind(id.as_uuid().hyphenated())
         .execute(&mut *tx)
         .await

@@ -550,6 +550,7 @@ impl Supervisor {
                 task,
                 state,
                 landed: None,
+                stopped: None,
             });
         }
     }
@@ -567,6 +568,7 @@ impl Shared {
             task: task.clone(),
             state,
             landed: None,
+            stopped: None,
         });
     }
 

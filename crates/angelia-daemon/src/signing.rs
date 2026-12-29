@@ -26,8 +26,10 @@
 //! The daemon then reports the task as `landing` and lands the signed
 //! commit in the background with [`landing::run`]. The task moves on to
 //! `landed` once the target holds the commit, or back to `review` when the
-//! landing stops. A task has one landing at a time, and `landing/start` is
-//! refused while it runs.
+//! landing stops. The report of a stop carries its code and message under
+//! ADR 0085, and so does a report of `review` after an answer that was
+//! rejected or declined. A task has one landing at a time, and
+//! `landing/start` is refused while it runs.
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
@@ -43,7 +45,7 @@ use angelia_protocol::signing::{
     CommitPerson, LandingStartParams, SignatureHeader, SigningBinding, SigningOutcome,
     SigningReport, SigningRequestParams, SigningResult,
 };
-use angelia_protocol::task::{TaskId, TaskState};
+use angelia_protocol::task::{LandingStopCode, LandingStopped, TaskId, TaskState};
 use angelia_protocol::{
     Envelope, ErrorObject, Id, Message, Outcome, Response, Routing, error_code,
 };
@@ -236,6 +238,7 @@ impl Signings {
         let held = lock(&self.pending)
             .remove(&nonce)
             .filter(|held| held.sent.elapsed() < LIFETIME);
+        let task = held.as_ref().map(|held| held.binding.task.clone());
         let judged = match held {
             None => Err(rejected(
                 "the nonce is not pending, since it was answered, replaced, expired or never sent",
@@ -266,6 +269,7 @@ impl Signings {
             Some(reason) => println!("The signing request {nonce} is {outcome:?}: {reason}."),
             None => println!("The signing request {nonce} is {outcome:?}."),
         }
+        let stop = task.map(|task| (task, reason.clone()));
         let report = SigningReport {
             nonce,
             outcome,
@@ -277,6 +281,9 @@ impl Signings {
                 ..Routing::new(routing.tenant.clone(), SigningReportNotice::NAME)
             };
             self.send(routing, Message::Notification(frame));
+        }
+        if let Some((task, reason)) = stop {
+            self.stopped(routing, &task, outcome, reason.as_deref());
         }
         if let Some((accepted, signer)) = accepted {
             self.land(registry, workspaces, routing, accepted, signer)
@@ -298,25 +305,36 @@ impl Signings {
         let task = binding.task.clone();
         let workspace = workspaces.get(&task).await;
         let repository = registry.get(&binding.repository);
+        let routing = Routing {
+            daemon: routing.daemon.clone(),
+            ..Routing::new(routing.tenant.clone(), TaskReportNotice::NAME)
+        };
         let (Some(workspace), Some(repository)) = (workspace, repository) else {
-            eprintln!("The task {task} lost its workspace or repository, so it does not land.");
+            let reason = format!("the task {task} lost its workspace or repository");
+            eprintln!("The landing of task {task} stopped: {reason}.");
+            let stopped = landing::stop(LandingStopCode::Failed, &reason);
+            let state = TaskState::Review;
+            report_task(&self.notices, &routing, &task, state, None, Some(stopped));
             return;
         };
         println!(
             "Landing task {task} with the signature of the key {signer} onto {} of {}.",
             binding.parent, binding.target
         );
-        let routing = Routing {
-            daemon: routing.daemon.clone(),
-            ..Routing::new(routing.tenant.clone(), TaskReportNotice::NAME)
-        };
         // A start that raced an answer under verification may have sent a
         // second request, and its answer lands nothing while this runs.
         if !lock(&self.landing).insert(task.clone()) {
             eprintln!("The task {task} is landing already, so this answer lands nothing.");
             return;
         }
-        report_task(&self.notices, &routing, &task, TaskState::Landing, None);
+        report_task(
+            &self.notices,
+            &routing,
+            &task,
+            TaskState::Landing,
+            None,
+            None,
+        );
         let job = Job {
             tools: registry.tools().clone(),
             state: self.state.clone(),
@@ -336,7 +354,7 @@ impl Signings {
                 Ok(forge) => landing::run(&job, forge).await,
                 Err(error) => Err(error),
             };
-            let (state, landed) = match landed {
+            let (state, landed, stopped) = match landed {
                 Ok(landed) => {
                     println!(
                         "Landed task {task} as {} on {}.",
@@ -350,16 +368,50 @@ impl Signings {
                             commit: landed.commit,
                             signer: job.signer.clone(),
                         }),
+                        None,
                     )
                 }
                 Err(error) => {
                     eprintln!("The landing of task {task} stopped: {error}.");
-                    (TaskState::Review, None)
+                    (TaskState::Review, None, Some(error.stopped()))
                 }
             };
             lock(&landing).remove(&task);
-            report_task(&notices, &routing, &task, state, landed);
+            report_task(&notices, &routing, &task, state, landed, stopped);
         });
+    }
+
+    /// Reports the landing of `task` as stopped when its signing request
+    /// ended in `outcome` without a signature that verified. A task whose
+    /// landing runs keeps it, since this answer lands nothing.
+    fn stopped(
+        &self,
+        routing: &Routing,
+        task: &TaskId,
+        outcome: SigningOutcome,
+        reason: Option<&str>,
+    ) {
+        let code = match outcome {
+            SigningOutcome::Signed => return,
+            SigningOutcome::Declined => LandingStopCode::SigningDeclined,
+            SigningOutcome::Rejected => LandingStopCode::SignatureRejected,
+        };
+        if lock(&self.landing).contains(task) {
+            return;
+        }
+        let routing = Routing {
+            daemon: routing.daemon.clone(),
+            ..Routing::new(routing.tenant.clone(), TaskReportNotice::NAME)
+        };
+        let stopped = landing::stop(code, reason.unwrap_or(""));
+        report_task(
+            &self.notices,
+            &routing,
+            task,
+            TaskState::Review,
+            None,
+            Some(stopped),
+        );
     }
 
     fn send(&self, routing: Routing, message: Message) {
@@ -378,18 +430,21 @@ fn send(notices: &broadcast::Sender<String>, routing: Routing, message: &Message
 }
 
 /// Sends `task/report` for `task` in `state` under `routing`, with what
-/// landed for a report of `landed`.
+/// landed for a report of `landed` and why a landing stopped for a report of
+/// `review` that ends one.
 fn report_task(
     notices: &broadcast::Sender<String>,
     routing: &Routing,
     task: &TaskId,
     state: TaskState,
     landed: Option<TaskLanded>,
+    stopped: Option<LandingStopped>,
 ) {
     let report = TaskReport {
         task: task.clone(),
         state,
         landed,
+        stopped,
     };
     if let Ok(frame) = TaskReportNotice::notification(&report) {
         send(notices, routing.clone(), &Message::Notification(frame));

@@ -416,6 +416,9 @@ fn a_moved_target_aborts_the_landing_before_any_push() {
         matches!(&error, LandingError::Moved { found: Some(found), .. } if *found == moved),
         "{error}"
     );
+    let stopped = error.stopped();
+    assert_eq!(stopped.code, LandingStopCode::TargetMoved);
+    assert!(stopped.message.contains(&moved), "{stopped:?}");
     assert_eq!(fixture.remote_ref("refs/heads/main"), Some(moved));
     assert_eq!(fixture.remote_ref("refs/heads/angelia/ta-1"), None);
 }
@@ -481,6 +484,9 @@ fn a_failed_check_stops_the_landing_and_a_passed_one_lands_it() {
         matches!(&error, LandingError::ChecksFailed(names) if names == &["ci"]),
         "{error}"
     );
+    let stopped = error.stopped();
+    assert_eq!(stopped.code, LandingStopCode::ChecksFailed);
+    assert!(stopped.message.contains("ci"), "{stopped:?}");
     assert_eq!(fixture.remote_ref("refs/heads/main"), Some(parent));
 
     let passing = FakeForge::new(CheckState::Passed, || {});
@@ -490,6 +496,59 @@ fn a_failed_check_stops_the_landing_and_a_passed_one_lands_it() {
         Some("https://forge.example/o/r/pull/1")
     );
     assert_eq!(fixture.remote_ref("refs/heads/main"), Some(landed.commit));
+}
+
+#[test]
+fn checks_that_never_pass_stop_the_landing_in_time() {
+    let fixture = Fixture::new();
+    let mut job = fixture.job("lib", Vcs::Git, "ta-1");
+    job.timing.checks = Duration::from_millis(30);
+    let pending = FakeForge::new(CheckState::Pending, || {});
+    let error = block_on(run(&job, on_forge(&pending))).unwrap_err();
+    assert!(matches!(error, LandingError::ChecksTimedOut(_)), "{error}");
+    assert_eq!(error.stopped().code, LandingStopCode::ChecksTimedOut);
+    assert_eq!(
+        fixture.remote_ref("refs/heads/main"),
+        Some(job.binding.parent.clone())
+    );
+}
+
+#[test]
+fn a_push_the_remote_refuses_stops_the_landing_with_its_output() {
+    let fixture = Fixture::new();
+    let job = fixture.job("lib", Vcs::Git, "ta-1");
+    let hook = fixture.remote.join("hooks/pre-receive");
+    std::fs::write(
+        &hook,
+        "#!/bin/sh\necho \"protected by policy\" >&2\nexit 1\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(&hook, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    let error = block_on(run(&job, None)).unwrap_err();
+    let stopped = error.stopped();
+    assert_eq!(stopped.code, LandingStopCode::PushRefused, "{error}");
+    assert!(
+        stopped.message.contains("refs/heads/angelia/ta-1"),
+        "{stopped:?}"
+    );
+    assert!(
+        stopped.message.contains("protected by policy"),
+        "{stopped:?}"
+    );
+    assert_eq!(fixture.remote_ref("refs/heads/angelia/ta-1"), None);
+}
+
+#[test]
+fn a_stop_message_is_cut_on_a_character_and_never_empty() {
+    // Each euro sign takes three bytes, so the cut falls inside one.
+    let long = "\u{20ac}".repeat(STOP_MESSAGE);
+    let stopped = stop(LandingStopCode::Failed, &long);
+    assert_eq!(stopped.message.len(), STOP_MESSAGE - STOP_MESSAGE % 3);
+    assert!(stopped.message.chars().all(|c| c == '\u{20ac}'));
+    assert_eq!(
+        stop(LandingStopCode::SigningDeclined, "  ").message,
+        "the landing stopped"
+    );
 }
 
 #[test]

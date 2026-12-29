@@ -16,6 +16,10 @@
 //! then pushes the same commit to the target with
 //! `--force-with-lease=<target>:<parent>`, so a target that moved in the
 //! meantime refuses the push. A jj repository runs `jj git import` last.
+//!
+//! A landing that stops returns a [`LandingError`], whose
+//! [`LandingError::stopped`] names the code and message that clients
+//! receive under ADR 0085.
 
 use std::os::unix::fs::DirBuilderExt as _;
 use std::path::{Path, PathBuf};
@@ -24,6 +28,7 @@ use std::time::{Duration, Instant};
 
 use angelia_protocol::repository::Vcs;
 use angelia_protocol::signing::SigningBinding;
+use angelia_protocol::task::{LandingStopCode, LandingStopped};
 
 use crate::enroll::EnrollError;
 use crate::forge::{
@@ -103,6 +108,12 @@ pub enum LandingError {
     #[error("the required checks did not pass within {} minutes", .0.as_secs() / 60)]
     ChecksTimedOut(Duration),
 
+    #[error("the remote `{REMOTE}` refused the push to {reference}: {source}")]
+    PushRefused {
+        reference: String,
+        source: RegisterError,
+    },
+
     #[error(transparent)]
     Forge(#[from] ForgeError),
 
@@ -111,6 +122,41 @@ pub enum LandingError {
 
     #[error(transparent)]
     State(#[from] EnrollError),
+}
+
+impl LandingError {
+    /// The stop a client receives for this error, with its code and the
+    /// error as the message.
+    pub fn stopped(&self) -> LandingStopped {
+        let code = match self {
+            LandingError::Moved { .. } => LandingStopCode::TargetMoved,
+            LandingError::NoForge(_) => LandingStopCode::NoForge,
+            LandingError::ChecksFailed(_) => LandingStopCode::ChecksFailed,
+            LandingError::ChecksTimedOut(_) => LandingStopCode::ChecksTimedOut,
+            LandingError::PushRefused { .. } => LandingStopCode::PushRefused,
+            LandingError::Forge(_) => LandingStopCode::ForgeFailed,
+            LandingError::Tool(_) | LandingError::State(_) => LandingStopCode::Failed,
+        };
+        stop(code, &self.to_string())
+    }
+}
+
+/// The longest message of a stop, in bytes, since a refused push can carry
+/// the whole output of a remote hook.
+const STOP_MESSAGE: usize = 2000;
+
+/// A stop with `code` and `message`, which is cut at [`STOP_MESSAGE`] bytes
+/// and never left empty.
+pub fn stop(code: LandingStopCode, message: &str) -> LandingStopped {
+    let mut end = message.len().min(STOP_MESSAGE);
+    while !message.is_char_boundary(end) {
+        end -= 1;
+    }
+    let message = match message[..end].trim() {
+        "" => "the landing stopped".to_owned(),
+        cut => cut.to_owned(),
+    };
+    LandingStopped { code, message }
 }
 
 /// A directory in the state directory, mode 0700, that goes when dropped.
@@ -371,7 +417,7 @@ pub async fn run(job: &Job, forge: Option<ForgeTarget>) -> Result<Landed, Landin
     if let Err(error) = push(tools, root, &commit, target, Some(parent)).await {
         // A lease that failed means the target moved since the last read.
         check_tip(job).await?;
-        return Err(error.into());
+        return Err(error);
     }
     println!(
         "Fast-forwarded {target} to {commit} for task {}.",
@@ -511,11 +557,17 @@ async fn push(
     commit: &str,
     reference: &str,
     expected: Option<&str>,
-) -> Result<(), RegisterError> {
+) -> Result<(), LandingError> {
     let lease = format!("--force-with-lease={reference}:{}", expected.unwrap_or(""));
     let refspec = format!("{commit}:{reference}");
     let args = ["push", "--porcelain", &lease, REMOTE, &refspec];
-    git(tools, dir, &args, NETWORK_TIMEOUT).await.map(drop)
+    git(tools, dir, &args, NETWORK_TIMEOUT)
+        .await
+        .map(drop)
+        .map_err(|source| LandingError::PushRefused {
+            reference: reference.to_owned(),
+            source,
+        })
 }
 
 pub mod identity;

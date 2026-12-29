@@ -8,7 +8,9 @@
 //! transition table of ADR 0054 once the coordinator has checked that the
 //! task belongs to the daemon. A report of `landed` carries a
 //! [`TaskLanded`], which the coordinator writes to the audit log with the
-//! move. When a task is archived, the coordinator
+//! move, and a report of a landing that stopped carries a
+//! [`LandingStopped`], which the coordinator keeps on the task until the
+//! next landing starts. When a task is archived, the coordinator
 //! sends `task/archived` with a [`TaskArchived`] to its daemon, which stops
 //! the agent. None of these concern a thread, so their envelopes leave
 //! `routing.thread` out.
@@ -17,7 +19,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::repository::RepositoryId;
-use crate::task::{TaskId, TaskState};
+use crate::task::{LandingStopped, TaskId, TaskState};
 
 /// Whether the agent process of a task runs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
@@ -77,6 +79,11 @@ pub struct TaskReport {
     /// coordinator drops one without it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub landed: Option<TaskLanded>,
+    /// Why a landing of the task stopped. A report with it names `review`,
+    /// and the coordinator keeps it on a task in `landing`, which moves to
+    /// `review`, or in `review`, and drops it in any other state.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stopped: Option<LandingStopped>,
 }
 
 /// A landing the target branch holds, as the daemon of ADR 0076 made it.
@@ -112,10 +119,24 @@ mod tests {
             task: "ta-1".into(),
             state: TaskState::Review,
             landed: None,
+            stopped: None,
         };
         assert_eq!(
             serde_json::to_value(&report).unwrap(),
             json!({"task": "ta-1", "state": "review"})
+        );
+        let stopped = TaskReport {
+            stopped: Some(LandingStopped {
+                code: crate::task::LandingStopCode::ChecksFailed,
+                message: "the required checks build failed on the commit".into(),
+            }),
+            ..report.clone()
+        };
+        let value = serde_json::to_value(&stopped).unwrap();
+        assert_eq!(value["stopped"]["code"], "checks_failed");
+        assert_eq!(
+            serde_json::from_value::<TaskReport>(value).unwrap(),
+            stopped
         );
         let landed = TaskReport {
             state: TaskState::Landed,

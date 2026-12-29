@@ -62,11 +62,12 @@
 # moves to `landed`. The coordinator's `landed` audit event names the
 # repository, `main`, the commit and that key's fingerprint. A second
 # landing names the old tip as its parent and finds `main` moved, so the
-# daemon pushes nothing, the task returns to `review` and no `landed` event
-# is written. A second key joins the signers file. A landing whose committer
-# email only that key holds, signed with the first key, is rejected and
-# pushes nothing, and a committer email no key holds is refused at
-# `landing/start` with -32011.
+# daemon pushes nothing, the task returns to `review` with the stop
+# `target_moved` of ADR 0085 in `task/list`, and no `landed` event is
+# written. A second key joins the signers file. A landing whose committer
+# email only that key holds, signed with the first key, is rejected with the
+# stop `signature_rejected` and pushes nothing, and a committer email no key
+# holds is refused at `landing/start` with -32011.
 #
 # Last, the daemon switches to the `developer` specialisation, which runs it
 # as the developer user `alice` under ADR 0036. The state directory passes to
@@ -898,6 +899,19 @@ pkgs.testers.runNixOSTest {
                   machine.sleep(1)
               raise AssertionError(f"the task {task_id} is {task_state(request_id, task_id)}, not {state}")
 
+          def task_of(request_id, task_id):
+              answer = call(coordinator("task/list", request_id, {}))
+              return next(t for t in answer["payload"]["result"]["tasks"] if t["id"] == task_id)
+
+          def wait_for_stop(request_id, task_id, code):
+              """The stop of ADR 0085 the task carries once its code is `code`."""
+              for _ in range(120):
+                  stopped = task_of(request_id, task_id).get("landing_stopped")
+                  if stopped is not None and stopped["code"] == code:
+                      return stopped
+                  machine.sleep(1)
+              raise AssertionError(f"the task {task_id} has the stop {task_of(request_id, task_id)}, not {code}")
+
           def reviewed_task(first_id):
               task_id = new_task(first_id, land["id"])
               for offset, state in enumerate(["preparing", "running", "review"], 1):
@@ -1004,6 +1018,11 @@ pkgs.testers.runNixOSTest {
           assert remote_ref(f"refs/heads/angelia/{moved_task}") == ""
           wait_for_state(97, moved_task, "review")
           assert landed_events(moved_task) == "", landed_events(moved_task)
+          # Every client of the tenant reads why the landing stopped, and the
+          # task that landed carries no stop.
+          stopped = wait_for_stop(98, moved_task, "target_moved")
+          assert landed in stopped["message"], stopped
+          assert "landing_stopped" not in task_of(99, land_task)
 
           # A second listed key holds an email the reviewer's key lacks. A
           # landing with that committer email passes `landing/start`, and the
@@ -1023,6 +1042,8 @@ pkgs.testers.runNixOSTest {
           assert remote_ref(f"refs/heads/angelia/{other_task}") == ""
           assert task_state(107, other_task) == "review"
           assert landed_events(other_task) == "", landed_events(other_task)
+          stopped = wait_for_stop(108, other_task, "signature_rejected")
+          assert "other@example.com" in stopped["message"], stopped
 
           # An email no listed key holds is refused at the start with
           # `COMMITTER_REFUSED`, so no signing request goes out.

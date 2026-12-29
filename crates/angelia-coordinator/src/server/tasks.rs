@@ -14,6 +14,9 @@
 //! reports after a reconnect. A report of `landed` carries the landing,
 //! which the coordinator writes as a `landed` audit event in the
 //! transaction of the move, and a client cannot make that move. A report
+//! of `review` with a stop under ADR 0085 moves a task in `landing` back to
+//! `review` and keeps the stop on it, or keeps the stop on a task already
+//! in `review`, and the next move to `landing` clears it. A report
 //! for a task of another daemon or tenant is dropped. When a task is
 //! archived, by a client or before a daemon's report arrives, the
 //! coordinator sends `task/archived` to the task's daemon, which stops its
@@ -151,6 +154,7 @@ async fn update(
         state: params.state,
         workspace: params.workspace.as_deref(),
         landing: None,
+        stopped: None,
     };
     let outcome = server
         .storage
@@ -235,9 +239,32 @@ pub(super) async fn report(
         archived(server, &task).await;
         return;
     }
-    if task.state == report.state {
-        return;
-    }
+    // A stop counts only on a report of `review`. It ends the landing of a
+    // task in `landing`, and it is kept on a task in `review`, whose signer
+    // declined or whose answer was rejected.
+    // Storage refuses an empty message, so the code stands in for one.
+    let stopped = (report.stopped)
+        .filter(|_| report.state == TaskState::Review)
+        .map(|mut stopped| {
+            if stopped.message.trim().is_empty() {
+                stopped.message = stopped.code.as_str().to_owned();
+            }
+            stopped
+        });
+    let state = match (&stopped, task.state) {
+        (Some(_), TaskState::Review) => None,
+        (Some(_), TaskState::Landing) => Some(TaskState::Review),
+        (Some(_), from) => {
+            tracing::info!(
+                task = %id,
+                from = from.as_str(),
+                "dropped the stop of a landing for a task that is neither landing nor in review",
+            );
+            return;
+        }
+        (None, from) if from == report.state => return,
+        (None, _) => Some(report.state),
+    };
     // Only a report of `landed` records a landing, and it needs one.
     let landing = report
         .landed
@@ -249,9 +276,10 @@ pub(super) async fn report(
             signer: landed.signer,
         });
     let change = TaskChange {
-        state: Some(report.state),
+        state,
         workspace: None,
         landing: landing.as_ref(),
+        stopped: stopped.as_ref(),
     };
     match server
         .storage
@@ -273,7 +301,10 @@ pub(super) async fn report(
         ),
         Ok(UpdateOutcome::Unknown) => {}
         Err(StorageError::InvalidLanding) => {
-            tracing::warn!(task = %id, "dropped a report of `landed` without its landing");
+            tracing::warn!(
+                task = %id,
+                "dropped a report of `landed` without its landing, or a stop for a task that left `review`",
+            );
         }
         Err(error) => tracing::error!(%error, "cannot store a task report"),
     }
@@ -335,6 +366,7 @@ fn wire(task: storage::Task) -> Task {
         revision: task.revision,
         created_at: millis(task.created_at),
         updated_at: millis(task.updated_at),
+        landing_stopped: task.landing_stopped,
     }
 }
 

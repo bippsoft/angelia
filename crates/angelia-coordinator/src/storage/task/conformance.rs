@@ -6,7 +6,7 @@
 
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use angelia_protocol::task::TaskState;
+use angelia_protocol::task::{LandingStopCode, LandingStopped, TaskState};
 
 use crate::storage::audit::conformance::{RawStatement, refuse_action};
 use crate::storage::conformance::Fixture;
@@ -35,6 +35,7 @@ macro_rules! task_tests {
                 a_move_to_landed_appends_one_landed_event,
                 a_move_to_landed_needs_its_landing_and_only_it_takes_one,
                 a_failed_landed_event_keeps_the_task_landing,
+                a_stopped_landing_stays_on_the_task_until_the_next_landing,
             );
             $crate::storage::task::conformance::task_tests!(
                 @fixture $fixture [$(#[$meta])*];
@@ -113,6 +114,7 @@ async fn move_to(storage: &dyn Storage, id: TaskId, to: TaskState, now: u64) -> 
         state: Some(to),
         workspace: None,
         landing: (to == TaskState::Landed).then_some(&landing),
+        stopped: None,
     };
     storage
         .update_task(TENANT, id, &change, at(now))
@@ -224,6 +226,7 @@ pub async fn empty_repository_agent_or_workspace_is_refused(storage: &dyn Storag
         state: Some(TaskState::Preparing),
         workspace: Some(""),
         landing: None,
+        stopped: None,
     };
     let error = storage
         .update_task(TENANT, task.id, &change, at(200))
@@ -276,6 +279,7 @@ pub async fn a_task_walks_the_lifecycle_to_archived(storage: &dyn Storage) {
         state: Some(TaskState::Preparing),
         workspace: Some("/var/lib/angelia-daemon/workspaces/t1"),
         landing: None,
+        stopped: None,
     };
     let UpdateOutcome::Updated(preparing) = storage
         .update_task(TENANT, task.id, &change, at(200))
@@ -327,6 +331,7 @@ pub async fn unknown_task_or_another_tenant_is_unknown(storage: &dyn Storage) {
         state: Some(TaskState::Preparing),
         workspace: None,
         landing: None,
+        stopped: None,
     };
 
     assert_eq!(
@@ -429,6 +434,7 @@ pub async fn a_move_to_landed_appends_one_landed_event(storage: &dyn Storage) {
         state: Some(TaskState::Landed),
         workspace: None,
         landing: Some(&landing),
+        stopped: None,
     };
     let UpdateOutcome::Updated(landed) = storage
         .update_task(TENANT, task.id, &change, at(400))
@@ -476,6 +482,7 @@ pub async fn a_move_to_landed_needs_its_landing_and_only_it_takes_one(storage: &
             state: Some(state),
             workspace: None,
             landing,
+            stopped: None,
         };
         let error = storage
             .update_task(TENANT, task.id, &change, at(400))
@@ -490,6 +497,7 @@ pub async fn a_move_to_landed_needs_its_landing_and_only_it_takes_one(storage: &
         state: None,
         workspace: Some("/srv/ws/1"),
         landing: Some(&landing),
+        stopped: None,
     };
     let error = storage
         .update_task(TENANT, task.id, &workspace, at(400))
@@ -509,6 +517,7 @@ pub async fn a_move_to_landed_needs_its_landing_and_only_it_takes_one(storage: &
         state: Some(TaskState::Landed),
         workspace: None,
         landing: None,
+        stopped: None,
     };
     let outcome = storage
         .update_task(TENANT, task.id, &change, at(400))
@@ -537,6 +546,7 @@ pub async fn a_failed_landed_event_keeps_the_task_landing(storage: &(impl Storag
         state: Some(TaskState::Landed),
         workspace: None,
         landing: Some(&landing),
+        stopped: None,
     };
     let error = storage
         .update_task(TENANT, task.id, &change, at(400))
@@ -548,6 +558,79 @@ pub async fn a_failed_landed_event_keeps_the_task_landing(storage: &(impl Storag
         Some(task.clone())
     );
     assert_eq!(events_of(storage, &task).await, Vec::new());
+}
+
+fn stop(code: LandingStopCode, message: &str) -> LandingStopped {
+    LandingStopped {
+        code,
+        message: message.to_owned(),
+    }
+}
+
+async fn stop_task(
+    storage: &dyn Storage,
+    id: TaskId,
+    state: Option<TaskState>,
+    stopped: &LandingStopped,
+    now: u64,
+) -> Result<UpdateOutcome, StorageError> {
+    let change = TaskChange {
+        state,
+        stopped: Some(stopped),
+        ..TaskChange::default()
+    };
+    storage.update_task(TENANT, id, &change, at(now)).await
+}
+
+pub async fn a_stopped_landing_stays_on_the_task_until_the_next_landing(storage: &dyn Storage) {
+    let (_, task) = landing_task(storage).await;
+    assert_eq!(task.landing_stopped, None);
+    let moved = stop(LandingStopCode::TargetMoved, "the target moved");
+    let outcome = stop_task(storage, task.id, Some(TaskState::Review), &moved, 400);
+    let UpdateOutcome::Updated(stopped) = outcome.await.unwrap() else {
+        panic!("the landing did not stop");
+    };
+    assert_eq!(stopped.state, TaskState::Review);
+    assert_eq!(stopped.revision, task.revision + 1);
+    assert_eq!(stopped.landing_stopped.as_ref(), Some(&moved));
+    assert_eq!(storage.tasks(TENANT).await.unwrap(), vec![stopped.clone()]);
+
+    // A rejected answer stops a landing of a task that stays in `review`.
+    let rejected = stop(LandingStopCode::SignatureRejected, "`gpgv` reported BADSIG");
+    let outcome = stop_task(storage, task.id, None, &rejected, 410);
+    let UpdateOutcome::Updated(again) = outcome.await.unwrap() else {
+        panic!("the stop was not kept");
+    };
+    assert_eq!(again.state, TaskState::Review);
+    assert_eq!(again.revision, stopped.revision + 1);
+    assert_eq!(again.landing_stopped.as_ref(), Some(&rejected));
+
+    // Other moves keep it, and the next landing clears it.
+    move_to(storage, task.id, TaskState::Running, 420).await;
+    move_to(storage, task.id, TaskState::Review, 430).await;
+    let kept = storage.task(TENANT, task.id).await.unwrap().unwrap();
+    assert_eq!(kept.landing_stopped.as_ref(), Some(&rejected));
+    let UpdateOutcome::Updated(landing) = move_to(storage, task.id, TaskState::Landing, 440).await
+    else {
+        panic!("the task did not start landing");
+    };
+    assert_eq!(landing.landing_stopped, None);
+    assert_eq!(
+        storage.task(TENANT, task.id).await.unwrap(),
+        Some(landing.clone())
+    );
+
+    // Only a change that leaves the task in `review` takes a stop.
+    for state in [None, Some(TaskState::Failed)] {
+        let error = stop_task(storage, task.id, state, &moved, 450)
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(error, StorageError::InvalidLanding),
+            "{state:?}: {error}"
+        );
+    }
+    assert_eq!(storage.task(TENANT, task.id).await.unwrap(), Some(landing));
 }
 
 pub async fn tasks_survive_reopen(fixture: &impl Fixture) {

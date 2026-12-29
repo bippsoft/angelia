@@ -3,6 +3,7 @@
 - Status: Accepted
 - Date: 2026-12-24
 - Amended: 2026-12-29, the `landed` audit event in the transaction of the move to `landed`
+- Amended: 2026-12-29, the stop of the last landing that a task carries under ADR 0085
 
 ## Context
 
@@ -23,7 +24,7 @@ Two updates of one task can arrive at once, from two clients or later from a cli
 
 `Direction` gains `coordinator_to_client`. The router routes only `client_to_daemon` and `daemon_to_client`, so it drops a `task/changed` from a daemon, and the coordinator ignores one from a client as it ignores every notification addressed to it. The daemon is named in the params of `task/create` and not in `routing.daemon`, since the coordinator answers the request itself.
 
-A task carries its id, daemon, repository, agent, optional workspace, state, a revision, and its creation and last change times in milliseconds since the Unix epoch. The revision is 1 at creation and grows by one with each change. Repository and agent are strings. The daemon decides which repositories and agents it offers, and an ACP agent of M2 has a name the protocol cannot list ahead of time.
+A task carries its id, daemon, repository, agent, optional workspace, state, a revision, and its creation and last change times in milliseconds since the Unix epoch. Under [ADR 0085](0085-reasons-a-landing-stopped.md) it also carries `landing_stopped`, the code and message of the last landing that stopped, from the report of `review` that ended it until the next move to `landing`. The revision is 1 at creation and grows by one with each change. Repository and agent are strings. The daemon decides which repositories and agents it offers, and an ACP agent of M2 has a name the protocol cannot list ahead of time.
 
 **Transitions.** `storage::can_move` is the one transition table. A task moves from created to preparing, from preparing to running, between running and waiting, from running or waiting to review, from review back to running or on to landing, and from landing to landed or back to review. Every state before landed may fail. Every state but landing and archived may be archived, so a landing in progress has to land, return to review or fail first. Archived has no successor, and no state moves to itself. A unit test reads the table in the function's documentation and compares it with the function.
 

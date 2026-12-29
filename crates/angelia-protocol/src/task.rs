@@ -97,6 +97,78 @@ pub struct Task {
     pub created_at: u64,
     /// When the task last changed, in milliseconds since the Unix epoch.
     pub updated_at: u64,
+    /// Why the last landing stopped, kept until the next landing starts.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub landing_stopped: Option<LandingStopped>,
+}
+
+/// Why a landing stopped before its target held the signed commit, under
+/// ADR 0085.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum LandingStopCode {
+    /// The target no longer held the parent the signer saw.
+    TargetMoved,
+    /// A required check failed on the commit.
+    ChecksFailed,
+    /// The required checks did not pass in time.
+    ChecksTimedOut,
+    /// The remote refused a push of the commit.
+    PushRefused,
+    /// The answer to the signing request failed the daemon's judgment, such
+    /// as a signature that did not verify.
+    SignatureRejected,
+    /// The signer declined the signing request.
+    SigningDeclined,
+    /// The remote is on GitHub and the daemon has no GitHub token.
+    NoForge,
+    /// A call to the forge failed.
+    ForgeFailed,
+    /// Any other failure on the daemon, such as a local command.
+    Failed,
+}
+
+impl LandingStopCode {
+    /// Every code, in the order above.
+    pub const ALL: [LandingStopCode; 9] = [
+        LandingStopCode::TargetMoved,
+        LandingStopCode::ChecksFailed,
+        LandingStopCode::ChecksTimedOut,
+        LandingStopCode::PushRefused,
+        LandingStopCode::SignatureRejected,
+        LandingStopCode::SigningDeclined,
+        LandingStopCode::NoForge,
+        LandingStopCode::ForgeFailed,
+        LandingStopCode::Failed,
+    ];
+
+    /// The name on the wire and in storage.
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            LandingStopCode::TargetMoved => "target_moved",
+            LandingStopCode::ChecksFailed => "checks_failed",
+            LandingStopCode::ChecksTimedOut => "checks_timed_out",
+            LandingStopCode::PushRefused => "push_refused",
+            LandingStopCode::SignatureRejected => "signature_rejected",
+            LandingStopCode::SigningDeclined => "signing_declined",
+            LandingStopCode::NoForge => "no_forge",
+            LandingStopCode::ForgeFailed => "forge_failed",
+            LandingStopCode::Failed => "failed",
+        }
+    }
+
+    /// The code named `name`, or `None` for a name this build does not know.
+    pub fn from_name(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|code| code.as_str() == name)
+    }
+}
+
+/// A landing that stopped, with its stable code and the daemon's message.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct LandingStopped {
+    pub code: LandingStopCode,
+    /// What the daemon saw, for a person to read. It is never empty.
+    pub message: String,
 }
 
 /// The params of `task/create`.
@@ -171,6 +243,49 @@ mod tests {
             assert_eq!(TaskState::from_name(state.as_str()), Some(state));
         }
         assert_eq!(TaskState::from_name("paused"), None);
+    }
+
+    #[test]
+    fn stop_codes_match_their_serialization() {
+        for code in LandingStopCode::ALL {
+            assert_eq!(
+                serde_json::to_value(code).unwrap(),
+                serde_json::Value::from(code.as_str())
+            );
+            assert_eq!(LandingStopCode::from_name(code.as_str()), Some(code));
+        }
+        assert_eq!(LandingStopCode::from_name("moved"), None);
+    }
+
+    #[test]
+    fn a_task_names_its_stopped_landing_only_when_it_has_one() {
+        let task = Task {
+            id: "ta-1".into(),
+            daemon: "d-1".into(),
+            repository: "angelia".into(),
+            agent: "claude".into(),
+            workspace: None,
+            state: TaskState::Review,
+            revision: 4,
+            created_at: 1,
+            updated_at: 2,
+            landing_stopped: None,
+        };
+        let value = serde_json::to_value(&task).unwrap();
+        assert!(value.get("landing_stopped").is_none(), "{value}");
+        let stopped = Task {
+            landing_stopped: Some(LandingStopped {
+                code: LandingStopCode::TargetMoved,
+                message: "the target moved".into(),
+            }),
+            ..task
+        };
+        let value = serde_json::to_value(&stopped).unwrap();
+        assert_eq!(
+            value["landing_stopped"],
+            serde_json::json!({"code": "target_moved", "message": "the target moved"})
+        );
+        assert_eq!(serde_json::from_value::<Task>(value).unwrap(), stopped);
     }
 
     #[test]

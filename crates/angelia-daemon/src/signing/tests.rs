@@ -185,6 +185,16 @@ impl Fixture {
             params["reason"].clone(),
         )
     }
+
+    /// The stop of the next `task/report`, which returns the task to `review`.
+    fn stopped(&mut self) -> Value {
+        let report = self.sent();
+        assert_eq!(report["routing"]["kind"], "task/report", "{report}");
+        let params = &report["payload"]["params"];
+        assert_eq!(params["task"], "ta-1", "{report}");
+        assert_eq!(params["state"], "review", "{report}");
+        params["stopped"].clone()
+    }
 }
 
 fn run(temp: &TempDir, dir: &Path, args: &[&str]) {
@@ -298,6 +308,10 @@ fn an_altered_binding_is_rejected_and_consumes_the_nonce() {
             reason, "the binding of the answer differs from the request",
             "{binding:?}"
         );
+        assert_eq!(
+            fixture.stopped(),
+            json!({"code": "signature_rejected", "message": "the binding of the answer differs from the request"})
+        );
         // The true answer comes too late.
         fixture.sign(&binding);
         assert_eq!(fixture.report().0, "rejected");
@@ -317,6 +331,9 @@ fn a_good_signature_from_a_key_outside_the_signers_file_is_rejected() {
     let (outcome, reason) = fixture.report();
     assert_eq!(outcome, "rejected");
     assert!(reason.as_str().unwrap().contains("not good"), "{reason}");
+    let stopped = fixture.stopped();
+    assert_eq!(stopped["code"], "signature_rejected");
+    assert_eq!(stopped["message"], reason);
     assert!(fixture.sent.try_recv().is_err());
     assert!(lock(&fixture.signings.landing).is_empty());
     // The request was consumed, so the reviewer's own answer is too late.
@@ -359,6 +376,7 @@ fn a_committer_email_outside_the_signing_key_lands_nothing() {
         "{reason}"
     );
     assert!(reason.contains(&fixture.signer.fingerprint), "{reason}");
+    assert_eq!(fixture.stopped()["message"], reason);
     assert!(fixture.sent.try_recv().is_err());
     assert!(lock(&fixture.signings.landing).is_empty());
 }
@@ -382,6 +400,7 @@ fn an_answer_must_name_its_nonce_in_the_routing_and_carry_a_signature() {
         let outcome = Outcome::Result(serde_json::to_value(result).unwrap());
         fixture.answer(&binding.nonce, request, outcome);
         assert_eq!(fixture.report().0, "rejected");
+        assert_eq!(fixture.stopped()["code"], "signature_rejected");
     }
 }
 
@@ -402,8 +421,23 @@ fn a_decline_ends_the_request_and_a_new_start_replaces_it() {
         fixture.report(),
         ("declined".into(), json!("the user declined"))
     );
+    assert_eq!(
+        fixture.stopped(),
+        json!({"code": "signing_declined", "message": "the user declined"})
+    );
     fixture.sign(&second);
     assert_eq!(fixture.report().0, "rejected");
+
+    // An answer that raced a landing of the same task reports no stop, since
+    // that landing still runs.
+    let third = fixture.start("refs/heads/main").unwrap();
+    fixture.sent();
+    lock(&fixture.signings.landing).insert(third.task.clone());
+    let declined = Outcome::Error(ErrorObject::new(1, "the user declined"));
+    let nonce = third.nonce.as_str();
+    fixture.answer(nonce, Some(Id::from(nonce)), declined);
+    assert_eq!(fixture.report().0, "declined");
+    assert!(fixture.sent.try_recv().is_err());
 }
 
 #[test]

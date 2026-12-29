@@ -943,6 +943,7 @@ mod tests {
                 revision: 3,
                 created_at: 1_800_000_000_000,
                 updated_at: 1_800_000_001_000,
+                landing_stopped: None,
             },
         };
         assert_eq!(
@@ -1019,6 +1020,7 @@ mod tests {
             task: "ta-1".into(),
             state: crate::task::TaskState::Review,
             landed: None,
+            stopped: None,
         };
         assert_eq!(notification_round_trip::<TaskReportNotice>(&report), report);
         let archived = TaskArchived {
@@ -1278,6 +1280,8 @@ mod tests {
             "ItemNotification = {item, turn}",
             "ItemStatus = pending | in_progress | completed | failed",
             "LandingStartParams = {author, committer, message, parent, target, task, tree}",
+            "LandingStopCode = target_moved | checks_failed | checks_timed_out | push_refused | signature_rejected | signing_declined | no_forge | forge_failed | failed",
+            "LandingStopped = {code, message}",
             "Mode = build | plan",
             "Question = {choices?, free_text?, header?, id, multiple?, recommended?, text}",
             "Repository = {id, packages?, path, shell?, vcs}",
@@ -1300,7 +1304,7 @@ mod tests {
             "SigningReport = {nonce, outcome, reason?}",
             "SigningRequestParams = {binding, committer, header, payload}",
             "SigningResult = {binding, signature}",
-            "Task = {agent, created_at, daemon, id, repository, revision, state, updated_at, workspace?}",
+            "Task = {agent, created_at, daemon, id, landing_stopped?, repository, revision, state, updated_at, workspace?}",
             "TaskArchived = {task}",
             "TaskChanged = {task}",
             "TaskCreateParams = {agent, daemon, repository}",
@@ -1309,7 +1313,7 @@ mod tests {
             "TaskLanded = {commit, repository, signer, target}",
             "TaskListParams = {subscribe?}",
             "TaskListResult = {tasks}",
-            "TaskReport = {landed?, state, task}",
+            "TaskReport = {landed?, state, stopped?, task}",
             "TaskState = created | preparing | running | waiting | review | landing | landed | failed | archived",
             "TaskUpdateParams = {state?, task, workspace?}",
             "TenantId = string",

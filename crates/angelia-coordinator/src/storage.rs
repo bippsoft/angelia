@@ -192,7 +192,9 @@ pub enum StorageError {
     #[error("a task's repository, agent and workspace must not be empty")]
     InvalidTask,
 
-    #[error("a move to `landed` needs the landing it records, and no other change takes one")]
+    #[error(
+        "a move to `landed` needs the landing it records, no other change takes one, and only a task left in `review` takes a stopped landing"
+    )]
     InvalidLanding,
 
     #[error("cannot create the state directory {}: {source}", path.display())]

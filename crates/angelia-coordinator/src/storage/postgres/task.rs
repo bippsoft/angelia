@@ -14,7 +14,9 @@ use super::PostgresStorage;
 use super::audit::insert_landing_event;
 use crate::storage::audit::AuditAction;
 use crate::storage::audit::{micros_at_or_after, time_from_micros};
-use crate::storage::task::{TASK_COLUMNS, TaskRow, landed_event, task_from_row, task_write_error};
+use crate::storage::task::{
+    TASK_COLUMNS, TaskRow, landed_event, stop_code, stop_message, task_from_row, task_write_error,
+};
 use crate::storage::{
     NewTask, StorageError, Task, TaskChange, TaskId, TaskStorage, UpdateOutcome, can_move,
 };
@@ -75,6 +77,7 @@ impl TaskStorage for PostgresStorage {
             created_by: task.created_by,
             created_at: time_from_micros(now),
             updated_at: time_from_micros(now),
+            landing_stopped: None,
         })
     }
 
@@ -110,6 +113,7 @@ impl TaskStorage for PostgresStorage {
             task.state = to;
         }
         let landing = change.landing()?;
+        change.apply_stop(&mut task)?;
         if let Some(workspace) = change.workspace {
             task.workspace = Some(workspace.to_owned());
         }
@@ -119,11 +123,13 @@ impl TaskStorage for PostgresStorage {
         task.updated_at = time_from_micros(updated_at);
         sqlx::query(
             "UPDATE tasks SET state = $1, workspace = $2, revision = revision + 1, \
-             updated_at = $3 WHERE id = $4",
+             updated_at = $3, landing_stop_code = $4, landing_stop_message = $5 WHERE id = $6",
         )
         .bind(task.state.as_str())
         .bind(task.workspace.as_deref())
         .bind(updated_at)
+        .bind(stop_code(&task))
+        .bind(stop_message(&task))
         .bind(id.as_uuid())
         .execute(&mut *tx)
         .await

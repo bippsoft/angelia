@@ -54,8 +54,8 @@ use angelia_protocol::signing::{
     SigningReport, SigningRequestParams, SigningResult,
 };
 use angelia_protocol::task::{
-    Task, TaskChanged, TaskCreateParams, TaskId, TaskListParams, TaskListResult, TaskState,
-    TaskTransitionRefused, TaskUpdateParams,
+    LandingStopCode, LandingStopped, Task, TaskChanged, TaskCreateParams, TaskId, TaskListParams,
+    TaskListResult, TaskState, TaskTransitionRefused, TaskUpdateParams,
 };
 use angelia_protocol::workspace::{
     Whitespace, Workspace, WorkspaceCreateParams, WorkspaceDiff, WorkspaceDiffParams,
@@ -256,6 +256,7 @@ fn definitions(generator: &mut SchemaGenerator) -> Result<(), String> {
         // Tasks.
         TaskId, TaskState, Task, TaskCreateParams, TaskListParams, TaskListResult,
         TaskUpdateParams, TaskChanged, TaskTransitionRefused,
+        LandingStopCode, LandingStopped,
         // Task workspaces on a daemon.
         Workspace, WorkspaceCreateParams, WorkspaceRemoveParams, WorkspaceRemoveResult,
         WorkspaceDiffParams, Whitespace, WorkspaceDiff, WorkspaceFileChange,

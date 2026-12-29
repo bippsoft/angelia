@@ -4,6 +4,7 @@
 - Date: 2026-12-28
 - Amended: 2026-12-29, the committer email must be a user ID of the signing key under #169
 - Amended: 2026-12-29, the landing that a report of `landed` carries
+- Amended: 2026-12-29, the reason a landing stopped reaches clients under ADR 0085
 
 ## Context
 
@@ -50,11 +51,11 @@ The pushes use the git credentials of the user the daemon runs as, under ADR 002
 
 A native client that answers first with its own key consumes the nonce and lands nothing, and the user starts the landing again. A `signing_completed` row in the audit log of ADR 0072 now means the signature verified against a key of the daemon's signers file.
 
-GitHub shows the landed commit as verified only when the signing key is on the committer's GitHub account and the committer's email is verified there. The daemon checks that the email is a user ID of the key and cannot see the account, so the manual check of issue #47 still confirms the result on GitHub. Whether GitHub ignores case when it compares the email is not confirmed. A rejection at verification reaches the audit log through `signing/report` and not the client, while a refusal of `landing/start` reaches the client that started the landing. A signers file whose keys lack the owner's committer email refuses every landing until the operator adds a key that holds it.
+GitHub shows the landed commit as verified only when the signing key is on the committer's GitHub account and the committer's email is verified there. The daemon checks that the email is a user ID of the key and cannot see the account, so the manual check of issue #47 still confirms the result on GitHub. Whether GitHub ignores case when it compares the email is not confirmed. A rejection at verification reaches the audit log through `signing/report`, and every client of the tenant as the stop `signature_rejected` of [ADR 0085](0085-reasons-a-landing-stopped.md), while a refusal of `landing/start` reaches the client that started the landing. A signers file whose keys lack the owner's committer email refuses every landing until the operator adds a key that holds it.
 
 The protocol gains `SigningRequestParams.committer` and `error_code::COMMITTER_REFUSED`. `just codegen` carries the field into `packages/protocol`, and `packages/client` gains `errorCode.committerRefused`.
 
-The reason a landing stopped reaches the daemon's log, while a client sees only the task return to `review`. A notification that carries the reason is left to a later issue.
+The reason a landing stopped reaches the daemon's log. Under ADR 0085 the report of `review` that ends a landing also carries a stable code and a message, which the coordinator keeps on the task for every client of the tenant until the next landing starts.
 
 A landing lives in the daemon's memory. A restart during one loses it and leaves the task `landing`, which the client can move back to `review`. The signed commit may then already be on the task branch, and a new landing needs a new signature.
 

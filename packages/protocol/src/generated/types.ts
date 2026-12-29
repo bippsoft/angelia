@@ -767,6 +767,40 @@ export interface LandingStartParams {
   tree: string;
 }
 
+/**
+ * Why a landing stopped before its target held the signed commit, under
+ * ADR 0085.
+ */
+export type LandingStopCode =
+  /** The target no longer held the parent the signer saw. */
+  | "target_moved"
+  /** A required check failed on the commit. */
+  | "checks_failed"
+  /** The required checks did not pass in time. */
+  | "checks_timed_out"
+  /** The remote refused a push of the commit. */
+  | "push_refused"
+  /**
+   * The answer to the signing request failed the daemon's judgment, such
+   * as a signature that did not verify.
+   */
+  | "signature_rejected"
+  /** The signer declined the signing request. */
+  | "signing_declined"
+  /** The remote is on GitHub and the daemon has no GitHub token. */
+  | "no_forge"
+  /** A call to the forge failed. */
+  | "forge_failed"
+  /** Any other failure on the daemon, such as a local command. */
+  | "failed";
+
+/** A landing that stopped, with its stable code and the daemon's message. */
+export interface LandingStopped {
+  code: LandingStopCode;
+  /** What the daemon saw, for a person to read. It is never empty. */
+  message: string;
+}
+
 /** Any JSON-RPC 2.0 frame. */
 export type Message =
   /** A call that expects a response. */
@@ -1247,6 +1281,8 @@ export interface Task {
   /** The daemon that holds the repository. */
   daemon: DaemonId;
   id: TaskId;
+  /** Why the last landing stopped, kept until the next landing starts. */
+  landing_stopped?: LandingStopped | null;
   /** The repository on that daemon. */
   repository: string;
   /** 1 when the task is created, and one more after each change. */
@@ -1350,6 +1386,12 @@ export interface TaskReport {
    * one changes nothing.
    */
   state: TaskState;
+  /**
+   * Why a landing of the task stopped. A report with it names `review`,
+   * and the coordinator keeps it on a task in `landing`, which moves to
+   * `review`, or in `review`, and drops it in any other state.
+   */
+  stopped?: LandingStopped | null;
   /** A task of the daemon that sends the report. */
   task: TaskId;
 }

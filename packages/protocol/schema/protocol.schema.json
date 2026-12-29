@@ -1494,6 +1494,73 @@
       ],
       "type": "object"
     },
+    "LandingStopCode": {
+      "description": "Why a landing stopped before its target held the signed commit, under\nADR 0085.",
+      "oneOf": [
+        {
+          "const": "target_moved",
+          "description": "The target no longer held the parent the signer saw.",
+          "type": "string"
+        },
+        {
+          "const": "checks_failed",
+          "description": "A required check failed on the commit.",
+          "type": "string"
+        },
+        {
+          "const": "checks_timed_out",
+          "description": "The required checks did not pass in time.",
+          "type": "string"
+        },
+        {
+          "const": "push_refused",
+          "description": "The remote refused a push of the commit.",
+          "type": "string"
+        },
+        {
+          "const": "signature_rejected",
+          "description": "The answer to the signing request failed the daemon's judgment, such\nas a signature that did not verify.",
+          "type": "string"
+        },
+        {
+          "const": "signing_declined",
+          "description": "The signer declined the signing request.",
+          "type": "string"
+        },
+        {
+          "const": "no_forge",
+          "description": "The remote is on GitHub and the daemon has no GitHub token.",
+          "type": "string"
+        },
+        {
+          "const": "forge_failed",
+          "description": "A call to the forge failed.",
+          "type": "string"
+        },
+        {
+          "const": "failed",
+          "description": "Any other failure on the daemon, such as a local command.",
+          "type": "string"
+        }
+      ]
+    },
+    "LandingStopped": {
+      "description": "A landing that stopped, with its stable code and the daemon's message.",
+      "properties": {
+        "code": {
+          "$ref": "#/$defs/LandingStopCode"
+        },
+        "message": {
+          "description": "What the daemon saw, for a person to read. It is never empty.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "code",
+        "message"
+      ],
+      "type": "object"
+    },
     "Message": {
       "anyOf": [
         {
@@ -2408,6 +2475,17 @@
         "id": {
           "$ref": "#/$defs/TaskId"
         },
+        "landing_stopped": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/LandingStopped"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Why the last landing stopped, kept until the next landing starts."
+        },
         "repository": {
           "description": "The repository on that daemon.",
           "type": "string"
@@ -2642,6 +2720,17 @@
         "state": {
           "$ref": "#/$defs/TaskState",
           "description": "The state the daemon sees the task in. A state equal to the stored\none changes nothing."
+        },
+        "stopped": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/LandingStopped"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Why a landing of the task stopped. A report with it names `review`,\nand the coordinator keeps it on a task in `landing`, which moves to\n`review`, or in `review`, and drops it in any other state."
         },
         "task": {
           "$ref": "#/$defs/TaskId",

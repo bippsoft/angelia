@@ -7,7 +7,13 @@
 import type { Page } from "@playwright/test";
 
 import { FakeDaemon, type Received } from "./daemon.ts";
-import { deliver, installDesktop, sent } from "./desktop.ts";
+import {
+  deliver,
+  installDesktop,
+  type SignerStandIn,
+  sent,
+  signs,
+} from "./desktop.ts";
 import { expect, logIn, test as base } from "./fixtures.ts";
 import { TaskDriver } from "./tasks.ts";
 
@@ -107,6 +113,16 @@ async function request(page: Page, daemon: FakeDaemon, parent = PARENT) {
   return page.getByRole("region", { name: /^Sign and land on main/ });
 }
 
+/** The page's answer to the request, once it sent one. */
+async function answer(page: Page) {
+  const frame = async () =>
+    (await sent(page))
+      .map(({ payload: frame }) => frame)
+      .find((frame) => frame.id === NONCE);
+  await expect.poll(frame).toBeDefined();
+  return frame();
+}
+
 function fact(screen: ReturnType<Page["getByRole"]>, label: string) {
   return screen.locator(".fact").filter({ hasText: new RegExp(`^${label}`) });
 }
@@ -142,8 +158,25 @@ test.describe("desktop", () => {
       ["ta-1", TREE],
     ]);
     await expect(screen.getByRole("alert")).toHaveCount(0);
-    // The signer arrives with #64, so Sign stays disabled.
-    await expect(screen.getByRole("button", { name: "Sign" })).toBeDisabled();
+    await expect(
+      screen.getByRole("region", { name: "Signing key" }),
+    ).toContainText("GnuPG's default key signs");
+
+    // The signer gets the payload the screen parsed, and the answer carries
+    // the binding unchanged with the signature.
+    await screen.getByRole("button", { name: "Sign" }).click();
+    await expect(
+      page.getByRole("region", { name: "Signing", exact: true }),
+    ).toContainText("Signed.");
+    expect(await signs(page)).toEqual([{ nonce: NONCE, payload: payload() }]);
+    expect(await answer(page)).toEqual({
+      jsonrpc: "2.0",
+      id: NONCE,
+      result: {
+        binding: params(daemon).binding,
+        signature: expect.stringContaining("BEGIN PGP SIGNATURE"),
+      },
+    });
   });
 
   test("a payload whose parent differs from the binding blocks signing", async ({
@@ -180,6 +213,94 @@ test.describe("desktop", () => {
           message: expect.stringMatching(/differs from the binding/),
         },
       });
+  });
+});
+
+test.describe("desktop signer", () => {
+  const signer = (sign?: SignerStandIn["sign"]): SignerStandIn => ({
+    key: {
+      fingerprint: "1897ED065EA6A0F5846DC5A5A6983054003A60D8",
+      userIds: ["Ada Lovelace <ada@example.org>"],
+    },
+    sign,
+  });
+
+  test("a refusal by gpg ends the request with the signer's error", async ({
+    page,
+    daemon,
+  }) => {
+    const message =
+      "gpg did not sign, since the PIN entry was cancelled (gpg: signing failed: Operation cancelled)";
+    await installDesktop(
+      page,
+      signer({ failure: { kind: "refused", message } }),
+    );
+    await logIn(page);
+    const screen = await request(page, daemon);
+    await expect(
+      screen.getByRole("region", { name: "Signing key" }),
+    ).toContainText("1897ED065EA6A0F5846DC5A5A6983054003A60D8");
+
+    await screen.getByRole("button", { name: "Sign" }).click();
+    expect(await answer(page)).toEqual({
+      jsonrpc: "2.0",
+      id: NONCE,
+      error: { code: -32013, message },
+    });
+    await expect(
+      page.getByRole("region", { name: "Signing", exact: true }),
+    ).toContainText(`ended without a signature. ${message}.`);
+    await expect(
+      page.getByRole("list", { name: "Signing requests" }),
+    ).toHaveCount(0);
+  });
+
+  test("the wait for gpg asks for the touch and a cancel keeps the request", async ({
+    page,
+    daemon,
+  }) => {
+    await installDesktop(page, signer());
+    await logIn(page);
+    const screen = await request(page, daemon);
+
+    await screen.getByRole("button", { name: "Sign" }).click();
+    await expect(screen.getByRole("status")).toHaveText("Waiting for gpg");
+    const wait = screen.getByRole("region", { name: "Waiting for gpg" });
+    await expect(wait).toContainText("touch the YubiKey when it blinks");
+    await expect(wait).toContainText("The request expires at");
+    await expect(screen.getByRole("button", { name: "Decline" })).toHaveCount(
+      0,
+    );
+
+    await screen.getByRole("button", { name: "Cancel" }).click();
+    await expect(screen.getByRole("status")).toHaveText("Ready to sign");
+    await expect(screen).toContainText(
+      "No signature was made, since the signature was stopped in the app.",
+    );
+    await expect(screen.getByRole("button", { name: "Sign" })).toBeEnabled();
+    // The request stays open, so the page has not answered it.
+    expect(
+      (await sent(page)).some(({ payload: frame }) => frame.id === NONCE),
+    ).toBe(false);
+  });
+
+  test("a key without the committer email warns before signing", async ({
+    page,
+    daemon,
+  }) => {
+    await installDesktop(page, {
+      key: {
+        fingerprint: "1897ED065EA6A0F5846DC5A5A6983054003A60D8",
+        userIds: ["Ada <ada@work.example>"],
+      },
+    });
+    await logIn(page);
+    const screen = await request(page, daemon);
+    await expect(
+      screen.getByRole("region", { name: "Signing key" }),
+    ).toContainText(
+      "This key has no user ID with the committer email ada@example.org",
+    );
   });
 });
 

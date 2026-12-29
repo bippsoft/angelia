@@ -8,6 +8,9 @@
     "allow-coordinator-connect",
     "allow-coordinator-send",
     "allow-coordinator-close",
-    "allow-notify"
+    "allow-notify",
+    "allow-gpg-key",
+    "allow-gpg-sign",
+    "allow-gpg-cancel"
   ]
 }

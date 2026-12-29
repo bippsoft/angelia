@@ -9,8 +9,27 @@ import type { Page } from "@playwright/test";
 
 interface DesktopStandIn {
   sent: string[];
+  /** The arguments of each `gpg_sign` the page invoked. */
+  signs: { nonce: string; payload: string }[];
   deliver(text: string): void;
 }
+
+/**
+ * What the stand-in for the `gpg` signer of ADR 0082 answers. Without
+ * `sign`, a signature waits until the page cancels it.
+ */
+export interface SignerStandIn {
+  key: { fingerprint: string | null; userIds: string[] };
+  sign?: { signature: string } | { failure: { kind: string; message: string } };
+}
+
+const DEFAULT_SIGNER: SignerStandIn = {
+  key: { fingerprint: null, userIds: [] },
+  sign: {
+    signature:
+      "-----BEGIN PGP SIGNATURE-----\n\nstand-in\n-----END PGP SIGNATURE-----\n",
+  },
+};
 
 declare global {
   interface Window {
@@ -19,8 +38,11 @@ declare global {
 }
 
 /** Installs the stand-in before the page's own script runs. */
-export async function installDesktop(page: Page): Promise<void> {
-  await page.addInitScript(() => {
+export async function installDesktop(
+  page: Page,
+  signer: SignerStandIn = DEFAULT_SIGNER,
+): Promise<void> {
+  await page.addInitScript((signer) => {
     interface Socket {
       ws: WebSocket;
       channel: number;
@@ -31,6 +53,8 @@ export async function installDesktop(page: Page): Promise<void> {
     let nextCallback = 1;
     const sockets: Socket[] = [];
     const sent: string[] = [];
+    const signs: { nonce: string; payload: string }[] = [];
+    const cancels = new Map<string, () => void>();
     const emit = (socket: Socket, message: unknown) =>
       callbacks.get(socket.channel)?.({ index: socket.index++, message });
     const target = window as unknown as Record<string, unknown>;
@@ -91,6 +115,32 @@ export async function installDesktop(page: Page): Promise<void> {
             return null;
           case "notify":
             return null;
+          case "gpg_key":
+            return signer.key;
+          case "gpg_sign": {
+            const nonce = String(args.nonce);
+            signs.push({ nonce, payload: String(args.payload) });
+            const answer = signer.sign;
+            // Tauri rejects a command with the error value the app
+            // serialized, which is a plain object and not an Error.
+            if (answer === undefined)
+              return new Promise((_resolve, reject) =>
+                cancels.set(nonce, () =>
+                  // eslint-disable-next-line @typescript-eslint/prefer-promise-reject-errors
+                  reject({
+                    kind: "canceled",
+                    message: "the signature was stopped in the app",
+                  }),
+                ),
+              );
+            // eslint-disable-next-line @typescript-eslint/only-throw-error
+            if ("failure" in answer) throw answer.failure;
+            return answer.signature;
+          }
+          case "gpg_cancel":
+            cancels.get(String(args.nonce))?.();
+            cancels.delete(String(args.nonce));
+            return null;
           default:
             throw new Error(`the stand-in has no command ${command}`);
         }
@@ -98,12 +148,13 @@ export async function installDesktop(page: Page): Promise<void> {
     };
     window.__desktop = {
       sent,
+      signs,
       deliver(text) {
         const socket = sockets[sockets.length - 1];
         if (socket !== undefined) emit(socket, { kind: "message", text });
       },
     };
-  });
+  }, signer);
 }
 
 /** Hands the page an envelope as if the coordinator had relayed it. */
@@ -122,4 +173,11 @@ export async function sent(
 > {
   const texts = await page.evaluate(() => window.__desktop.sent);
   return texts.map((text) => JSON.parse(text) as never);
+}
+
+/** The arguments of each `gpg_sign` the page invoked. */
+export async function signs(
+  page: Page,
+): Promise<{ nonce: string; payload: string }[]> {
+  return page.evaluate(() => window.__desktop.signs);
 }

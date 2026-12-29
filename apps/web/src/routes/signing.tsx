@@ -1,12 +1,22 @@
-import { type LandingDiff, signingFields } from "@angelia/client";
+import {
+  type LandingDiff,
+  signingFields,
+  userIdsHoldEmail,
+} from "@angelia/client";
 import { Icon } from "@angelia/ui";
 import { Link, useNavigate, useParams } from "@tanstack/react-router";
 
 import { platform } from "../platform.ts";
 import {
+  cancelSigning,
   declineSigning,
   type DiffView,
-  type SigningView,
+  EXPIRY_MS,
+  type KeyView,
+  signable,
+  signingBlockers,
+  signRequest,
+  useSettledSigning,
   useSigningRequest,
   useSigningRequests,
 } from "../signing.ts";
@@ -36,25 +46,16 @@ export function SigningRequests() {
   );
 }
 
-function blockers(view: SigningView): readonly string[] {
-  const { diff } = view;
-  return [
-    ...view.review.problems,
-    ...(diff.status === "loaded" ? diff.diff.problems : []),
-    ...(diff.status === "failed"
-      ? [`The diff did not load, since ${diff.error}`]
-      : []),
-  ];
-}
-
 /**
  * The signing screen of ADR 0079, after the Sign mockup. Every commit field
  * is parsed from the payload on this device, and the repository, task and
- * target come from the binding the daemon compares with the answer.
+ * target come from the binding the daemon compares with the answer. Sign
+ * hands that payload to the local `gpg` under ADR 0082.
  */
 export function SigningPage() {
   const { nonce } = useParams({ strict: false });
   const view = useSigningRequest(nonce);
+  const settled = useSettledSigning(nonce);
   const navigate = useNavigate();
 
   if (!platform.signing)
@@ -69,15 +70,27 @@ export function SigningPage() {
   if (view === undefined)
     return (
       <section className="signing" aria-label="Signing">
-        <p className="hint padded">
-          No signing request {nonce} waits on this device.
-        </p>
+        {settled === undefined ? (
+          <p className="hint padded">
+            No signing request {nonce} waits on this device.
+          </p>
+        ) : (
+          <p
+            className={settled.signed ? "hint padded" : "error padded"}
+            role="status"
+          >
+            {settled.signed
+              ? settled.message
+              : `The request ended without a signature. ${settled.message}.`}
+          </p>
+        )}
       </section>
     );
 
-  const { review, diff } = view;
-  const blocked = blockers(view);
-  const ready = blocked.length === 0 && diff.status === "loaded";
+  const { review, diff, signature } = view;
+  const blocked = signingBlockers(view);
+  const ready = signable(view);
+  const waiting = signature.status === "waiting";
   const branch = review.binding.target.replace(/^refs\/heads\//, "");
   const bytes = new TextEncoder().encode(review.payload).length;
 
@@ -94,9 +107,11 @@ export function SigningPage() {
           <span className="phase" role="status">
             {blocked.length > 0
               ? "Signing blocked"
-              : ready
-                ? "Ready to sign"
-                : "Loading the diff"}
+              : waiting
+                ? "Waiting for gpg"
+                : ready
+                  ? "Ready to sign"
+                  : "Loading the diff"}
           </span>
         </h2>
         <span className="hint">
@@ -153,34 +168,70 @@ export function SigningPage() {
           <pre aria-label="Raw payload">{review.payload}</pre>
         </details>
 
+        <KeyPanel
+          keyView={view.key}
+          committer={review.commit?.committer.email}
+        />
+
+        {waiting && (
+          <section className="panel signing-wait" aria-labelledby="wait-title">
+            <h3 id="wait-title">
+              <Icon name="lock" />
+              Waiting for gpg
+            </h3>
+            <p>
+              Enter the PIN in GnuPG&apos;s own prompt if it asks, then touch
+              the YubiKey when it blinks. Angelia never sees the PIN.
+            </p>
+            <p className="hint">
+              The request expires at{" "}
+              {new Date(view.received + EXPIRY_MS).toLocaleTimeString()}.
+            </p>
+          </section>
+        )}
+        {signature.status === "idle" && signature.note !== undefined && (
+          <p className="notice">
+            No signature was made, since {signature.note}.
+          </p>
+        )}
+
         <div className="actions">
-          <button
-            type="button"
-            disabled
-            title={
-              ready
-                ? "This build has no signer yet"
-                : "Signing is blocked until every check passes"
-            }
-          >
-            <Icon name="lock" />
-            Sign
-          </button>
-          <button
-            type="button"
-            className="secondary"
-            onClick={() => {
-              declineSigning(review.binding.nonce);
-              void navigate({ to: "/" });
-            }}
-          >
-            <Icon name="x" />
-            Decline
-          </button>
-          {ready && (
-            <span className="hint">
-              This build has no signer yet, so the request can only be declined.
-            </span>
+          {waiting ? (
+            <button
+              type="button"
+              className="secondary"
+              onClick={() => cancelSigning(review.binding.nonce)}
+            >
+              <Icon name="x" />
+              Cancel
+            </button>
+          ) : (
+            <>
+              <button
+                type="button"
+                disabled={!ready}
+                title={
+                  ready
+                    ? "Sign the payload with the local gpg"
+                    : "Signing is blocked until every check passes"
+                }
+                onClick={() => signRequest(review.binding.nonce)}
+              >
+                <Icon name="lock" />
+                Sign
+              </button>
+              <button
+                type="button"
+                className="secondary"
+                onClick={() => {
+                  declineSigning(review.binding.nonce);
+                  void navigate({ to: "/" });
+                }}
+              >
+                <Icon name="x" />
+                Decline
+              </button>
+            </>
           )}
         </div>
       </div>
@@ -254,5 +305,52 @@ function Files({ diff, parent }: { diff: LandingDiff; parent: string }) {
         );
       })}
     </>
+  );
+}
+
+/**
+ * The key `gpg` signs with, which the app reads from `client.json`. The
+ * daemon refuses a signature from a key without the committer's email under
+ * ADR 0076, so the panel warns before the user signs with one.
+ */
+function KeyPanel({
+  keyView,
+  committer,
+}: {
+  keyView: KeyView;
+  committer: string | undefined;
+}) {
+  return (
+    <section className="panel" aria-labelledby="key-title">
+      <h3 id="key-title">Signing key</h3>
+      {keyView.status === "loading" && (
+        <p className="hint">Reading the signing key from gpg.</p>
+      )}
+      {keyView.status === "failed" && (
+        <p className="notice">The key did not load, since {keyView.error}.</p>
+      )}
+      {keyView.status === "loaded" &&
+        (keyView.key.fingerprint === null ? (
+          <p>
+            GnuPG&apos;s default key signs, since <code>signing_key</code> in{" "}
+            <code>client.json</code> names none.
+          </p>
+        ) : (
+          <>
+            <p>
+              Key <code>{keyView.key.fingerprint}</code>, which{" "}
+              <code>signing_key</code> in <code>client.json</code> names.
+            </p>
+            {committer !== undefined &&
+              !userIdsHoldEmail(keyView.key.userIds, committer) && (
+                <p className="notice">
+                  This key has no user ID with the committer email{" "}
+                  <code>{committer}</code>, so the daemon will refuse its
+                  signature.
+                </p>
+              )}
+          </>
+        ))}
+    </section>
   );
 }

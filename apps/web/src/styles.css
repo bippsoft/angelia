@@ -1554,3 +1554,11 @@ dialog::backdrop {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+
+/*
+ * The wait for the local `gpg` of ADR 0082, while GnuPG's pinentry takes
+ * the PIN and the YubiKey waits for a touch.
+ */
+.signing .panel.signing-wait {
+  border-color: var(--color-accent);
+}

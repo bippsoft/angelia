@@ -46,6 +46,10 @@
           pkgs.wrapGAppsHook4
         ];
 
+        # The signer's unit tests make keys and signatures with the `gpg` of
+        # `daemon-tools`, under ADR 0082.
+        nativeCheckInputs = [ config.packages.daemon-tools.tools.gpg ];
+
         buildInputs = lib.optionals isLinux [
           pkgs.glib-networking
           pkgs.webkitgtk_4_1

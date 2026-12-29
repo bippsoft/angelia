@@ -31,6 +31,8 @@ export const errorCode = {
   ruleUnknown: -32010,
   /** The daemon refused a landing whose committer email is a user ID of no key that may sign it. */
   committerRefused: -32011,
+  /** The desktop signer did not sign, since `gpg` refused or gave no signature in time. */
+  signerFailed: -32013,
 } as const;
 
 /**

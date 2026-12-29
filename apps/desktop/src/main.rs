@@ -1,9 +1,11 @@
 // The Angelia desktop app under ADR 0053. It shows the web build of
 // `apps/web` in a Tauri 2 webview, carries its requests to the configured
-// coordinator, and raises native notifications.
+// coordinator, raises native notifications, and signs landings through the
+// local `gpg`.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod coordinator;
+mod signer;
 
 use std::sync::Arc;
 
@@ -32,6 +34,7 @@ fn main() {
         .plugin(tauri_plugin_notification::init())
         .setup(|app| {
             app.manage(Arc::new(coordinator::Coordinator::new(app.handle())));
+            app.manage(Arc::new(signer::Signer::new(app.handle())));
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -40,6 +43,9 @@ fn main() {
             coordinator::coordinator_send,
             coordinator::coordinator_close,
             notify,
+            signer::gpg_key,
+            signer::gpg_sign,
+            signer::gpg_cancel,
         ])
         .run(tauri::generate_context!())
         .expect("the desktop app failed to start");

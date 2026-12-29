@@ -9,6 +9,9 @@ fn main() {
             "coordinator_send",
             "coordinator_close",
             "notify",
+            "gpg_key",
+            "gpg_sign",
+            "gpg_cancel",
         ]),
     ))
     .expect("the Tauri build script failed");

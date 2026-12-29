@@ -2,6 +2,7 @@
 
 - Status: Accepted
 - Date: 2026-12-29
+- Amended: 2026-12-29, Sign hands the payload to the local `gpg` and the wait shows the expiry under ADR 0082
 
 ## Context
 
@@ -39,11 +40,11 @@ The checks of the binding and those of the payload are two lists in that file, s
 
 **Diff.** The screen reads every page of `workspace/diff` for the binding's task with the payload's tree, from the daemon in the request's routing. A page that names another tree or task, a file count that differs from the files sent, and a diff that fails to load each block signing. When the diff's base differs from the payload's parent, the screen says that the diff also holds the target's changes since the base. Binary files and files the daemon left out for size show as notes.
 
-**Screen.** The desktop app registers the handler of `signing/request`, holds each request until the user acts, and shows a banner above the open view for each one. The banner links to `/signing/$nonce`, which draws the Sign mockup in the center column. The mockup puts the signer choice and the landing steps in the inspector, and no view supplies an inspector section yet under [ADR 0059](0059-interface-design.md), so Sign and Decline sit below the diff and the request's expiry is not shown. The window raises a native notification for a request while it is in the background. A request leaves the list after the daemon's 15 minutes without an answer. Decline answers with an error, as ADR 0072 asks, under code -32602 with the problems that blocked the request, since ADR 0072 names no code and the daemon reads any error as a decline.
+**Screen.** The desktop app registers the handler of `signing/request`, holds each request until the user acts, and shows a banner above the open view for each one. The banner links to `/signing/$nonce`, which draws the Sign mockup in the center column. The mockup puts the signer choice and the landing steps in the inspector, and no view supplies an inspector section yet under [ADR 0059](0059-interface-design.md), so Sign and Decline sit below the diff and the request's expiry shows only while `gpg` runs, under ADR 0082. The window raises a native notification for a request while it is in the background. A request leaves the list after the daemon's 15 minutes without an answer. Decline answers with an error, as ADR 0072 asks, under code -32602 with the problems that blocked the request, since ADR 0072 names no code and the daemon reads any error as a decline.
 
 **Web client.** `platform.signing` is false in a browser, so the web client registers no handler and answers a `signing/request` with method not found. Its `/signing/$nonce` route says that signing happens in the desktop app and offers no action.
 
-**Signing.** The Sign button is enabled only when no check blocks the request and the diff has loaded. Until #64 adds a signer it stays disabled. #64 hands the signer the payload of the reviewed request.
+**Signing.** The Sign button is enabled only when no check blocks the request and the diff has loaded. It hands the local `gpg` the payload of the reviewed request, and while `gpg` runs the screen shows the request's expiry, as [ADR 0082](0082-signing-through-the-local-gpg.md) records.
 
 ## Consequences
 

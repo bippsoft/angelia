@@ -15,6 +15,7 @@ import {
   reviewSigningRequest,
   signingFields,
   type SigningRouting,
+  userIdsHoldEmail,
 } from "./signing.ts";
 
 const TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
@@ -345,5 +346,17 @@ describe("landing diff", () => {
       `The daemon's diff compares tree ${"c".repeat(40)} of task ta-1, and the payload lands tree ${TREE} of task ta-1.`,
       "The daemon counted 3 changed files and sent 1.",
     ]);
+  });
+});
+
+describe("userIdsHoldEmail", () => {
+  test("compares the email of each user ID without ASCII case", () => {
+    const ids = ["Ada <Ada@Example.org>", "ada@work.example"];
+    assert.equal(userIdsHoldEmail(ids, "ada@example.org"), true);
+    assert.equal(userIdsHoldEmail(ids, "ADA@WORK.EXAMPLE"), true);
+    assert.equal(userIdsHoldEmail(ids, "ada@other.example"), false);
+    assert.equal(userIdsHoldEmail(["Ada <a@x> <b@y>"], "b@y"), true);
+    assert.equal(userIdsHoldEmail(["Ada <a@x> <b@y>"], "a@x"), false);
+    assert.equal(userIdsHoldEmail([], "ada@example.org"), false);
   });
 });

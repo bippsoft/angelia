@@ -357,3 +357,23 @@ export async function readLandingDiff(
     problems: [...problems],
   };
 }
+
+/**
+ * Whether a key's user IDs hold `email`, by the rule the daemon applies
+ * under ADR 0076. The email of a user ID is the text inside its last pair
+ * of angle brackets, or the whole user ID without one, and the comparison
+ * ignores ASCII case.
+ */
+export function userIdsHoldEmail(
+  userIds: readonly string[],
+  email: string,
+): boolean {
+  const fold = (text: string) =>
+    text.replace(/[A-Z]/g, (letter) => letter.toLowerCase());
+  const wanted = fold(email);
+  return userIds.some((id) => {
+    const open = id.lastIndexOf("<");
+    const close = open < 0 ? -1 : id.indexOf(">", open);
+    return fold(close < 0 ? id : id.slice(open + 1, close)) === wanted;
+  });
+}

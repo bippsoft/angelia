@@ -23,8 +23,35 @@ export interface Platform {
    * signing screen and no signing action.
    */
   signing: boolean;
+  /** Signs through the local `gpg` under ADR 0082, in the desktop app. */
+  signer?: Signer;
   /** Shows a native notification, where the platform has them. */
   notify?: (title: string, body: string) => void;
+}
+
+/** The key the app signs with, from `signing_key` in its `client.json`. */
+export interface SigningKey {
+  /** The fingerprint, or null for GnuPG's default key. */
+  fingerprint: string | null;
+  /** The user IDs of that key that are not revoked, expired or invalid. */
+  userIds: string[];
+}
+
+/**
+ * Why no signature came. `unavailable` and `canceled` leave the request
+ * open, while `timeout` and `refused` end it with an error to the daemon.
+ */
+export interface SignFailure {
+  kind: "unavailable" | "canceled" | "timeout" | "refused";
+  message: string;
+}
+
+export interface Signer {
+  key(): Promise<SigningKey>;
+  /** Signs exactly `payload`, or rejects with a `SignFailure`. */
+  sign(nonce: string, payload: string): Promise<string>;
+  /** Stops the `gpg` that signs for `nonce`. */
+  cancel(nonce: string): void;
 }
 
 /** The answer of the `coordinator_request` command. */
@@ -98,6 +125,15 @@ function desktop(): Platform {
     connect: desktopConnect,
     passkeys: false,
     signing: true,
+    signer: {
+      key: () => invoke<SigningKey>("gpg_key"),
+      sign: (nonce, payload) => invoke<string>("gpg_sign", { nonce, payload }),
+      cancel: (nonce) => {
+        invoke("gpg_cancel", { nonce }).catch((error: unknown) =>
+          console.warn("the cancel failed:", error),
+        );
+      },
+    },
     notify: (title, body) => {
       invoke("notify", { title, body }).catch((error: unknown) =>
         console.warn("the notification failed:", error),

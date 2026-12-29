@@ -80,6 +80,10 @@ pub mod error_code {
     /// since the committer email is a user ID of no key in its signers file,
     /// or that file cannot be read.
     pub const COMMITTER_REFUSED: i64 = -32011;
+    /// The client's signer made no signature for a `signing/request`, since
+    /// `gpg` refused, such as at a cancelled PIN entry, or gave none in time.
+    /// The message says why, and the daemon reads the answer as a decline.
+    pub const SIGNER_FAILED: i64 = -32013;
 }
 
 /// The `"jsonrpc": "2.0"` member every frame carries.

@@ -1425,9 +1425,26 @@ async fn an_answer_makes_a_rule_that_answers_later_calls_until_it_is_revoked() {
     assert_eq!(events[0].0, AuditAction::ApprovalAllowed);
     assert!(matches!(events[0].1, AuditActor::User(_)), "{events:?}");
 
-    // The rule is listed for the tenant.
-    send(&mut client, &coordinator_request("rule/list", 2, json!({}))).await;
-    let rules = receive(&mut client).await["payload"]["result"]["rules"].clone();
+    // The rule is listed for the tenant. The coordinator stores it after it
+    // audits the answer, so the list is read until the rule appears.
+    let listed = async {
+        for request in 100.. {
+            send(
+                &mut client,
+                &coordinator_request("rule/list", request, json!({})),
+            )
+            .await;
+            let rules = receive(&mut client).await["payload"]["result"]["rules"].clone();
+            if !rules.as_array().unwrap().is_empty() {
+                return rules;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        unreachable!()
+    };
+    let rules = tokio::time::timeout(Duration::from_secs(10), listed)
+        .await
+        .expect("the rule was never listed");
     assert_eq!(rules.as_array().unwrap().len(), 1, "{rules}");
     let rule = rules[0].clone();
     assert_eq!(rule["scope"], scope);

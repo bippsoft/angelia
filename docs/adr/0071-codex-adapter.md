@@ -2,6 +2,7 @@
 
 - Status: Accepted
 - Date: 2026-12-28
+- Amended: 2026-12-29, the scopes of approval rules under ADR 0081
 
 ## Context
 
@@ -46,7 +47,7 @@ A command whose parsed actions all read is of kind `read`, one whose actions all
 | `decline` | `reject_once` | commands and file changes |
 | `cancel` | `reject_once` | commands and file changes, which also ends the turn |
 
-The only scope offered is `once`, since the coordinator stores no approval rules yet. An answer that names an option or a scope the request did not offer, or an error from the client, fails the approval item, and Codex hears `decline`.
+The scopes are those of [ADR 0081](0081-approval-rules-on-the-coordinator.md), with a command offered as its call and a file change as its files, and a matching approval rule answers before any request is sent. An answer that names an option or a scope the request did not offer, or an error from the client, fails the approval item, and Codex hears `decline`.
 
 **Questions.** `item/tool/requestUserInput` becomes an `ask_form` item and an `ask/request`. Each option becomes a choice whose id is its label, which is how Codex reads an answer. A question allows free text when Codex marks it `isOther` or offers no options. Each answer goes back as the chosen labels followed by the user's text.
 

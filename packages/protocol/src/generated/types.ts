@@ -95,7 +95,7 @@ export interface ApprovalDecision {
   option: string;
   /** The rule that answered without asking, absent when a user answered. */
   rule?: RuleId | null;
-  /** The scope chosen. */
+  /** The scope chosen, or for an answer by a rule the scope of the rule. */
   scope: ApprovalScope;
 }
 
@@ -164,12 +164,67 @@ export interface ApprovalPrompt {
   tool: string;
 }
 
+/**
+ * The params of `approval/report`, which the daemon sends for each answer
+ * a user gave to one of its approval requests.
+ */
+export interface ApprovalReport {
+  /**
+   * The client connection the answer came from, as the coordinator named
+   * it in `routing.client`.
+   */
+  client?: ClientId | null;
+  /** Whether the chosen option allows or rejects. */
+  effect: RuleEffect;
+  /** The approval item that records the answer. */
+  item: ItemId;
+  /** The id of the `approval/request` the user answered. */
+  request: Id;
+  /**
+   * The scope the user chose. A scope other than `once` asks the
+   * coordinator to store a rule.
+   */
+  scope: ApprovalScope;
+  /** The task, whose id is also the thread id. */
+  task: TaskId;
+}
+
 /** The result of `approval/request`, sent from the client to the daemon. */
 export interface ApprovalResponse {
   /** The [`ApprovalOption::id`] the user chose. */
   option: string;
   /** One of the scopes the request offered, unchanged. */
   scope: ApprovalScope;
+}
+
+/** An approval rule as the coordinator stores it under ADR 0019. */
+export interface ApprovalRule {
+  /**
+   * When the coordinator stored the rule, in milliseconds since the Unix
+   * epoch.
+   */
+  created_at: number;
+  /** The daemon of that task. */
+  daemon: DaemonId;
+  effect: RuleEffect;
+  id: RuleId;
+  /**
+   * The repository of that task. A `repository` rule answers in every
+   * task of this repository that its user created.
+   */
+  repository: string;
+  /**
+   * The scope the user chose, which is `task` or `repository` and holds
+   * the target.
+   */
+  scope: ApprovalScope;
+  /**
+   * The task whose approval made the rule. A `task` rule answers in this
+   * task alone.
+   */
+  task: TaskId;
+  /** The coordinator's id for the user the rule answers for. */
+  user: string;
 }
 
 /**
@@ -919,8 +974,72 @@ export interface Routing {
   thread?: ThreadId | null;
 }
 
+/**
+ * What a call acts on, which the daemon builds for each approval and a
+ * rule's target is compared with.
+ */
+export interface RuleCall {
+  /** The tool arguments that name the call, such as the command line. */
+  input: unknown;
+  /**
+   * The files the call acts on, relative to the workspace root, or none
+   * when the call names no file inside the workspace.
+   */
+  paths?: string[];
+  /** The tool name as the vendor reports it. */
+  tool: string;
+}
+
+/** Whether a rule allows or rejects the calls it answers. */
+export type RuleEffect =
+  /** The rule answers with the first option of kind `allow_once`. */
+  | "allow"
+  /** The rule answers with the first option of kind `reject_once`. */
+  | "reject";
+
 /** An approval rule stored in the coordinator. */
 export type RuleId = string;
+
+/** The params of `rule/list`. */
+export type RuleListParams = Record<string, unknown>;
+
+/** The result of `rule/list`. */
+export interface RuleListResult {
+  /** Every rule of the tenant, oldest first. */
+  rules: ApprovalRule[];
+}
+
+/**
+ * The params of `rule/match`, which the daemon sends before it asks the
+ * user.
+ */
+export interface RuleMatchParams {
+  /** What the call acts on. */
+  call: RuleCall;
+  /** The approval item that records the prompt. */
+  item: ItemId;
+  /** The task the agent works on, whose id is also the thread id. */
+  task: TaskId;
+}
+
+/** The result of `rule/match`. */
+export interface RuleMatchResult {
+  /**
+   * The rule that answers the call, absent when the user is to be asked.
+   * The coordinator has written the answer to the audit log before it
+   * sends a rule.
+   */
+  rule?: ApprovalRule | null;
+}
+
+/** The params of `rule/revoke`. */
+export interface RuleRevokeParams {
+  /**
+   * The rule to remove. A rule the tenant does not hold is
+   * [`RULE_UNKNOWN`](crate::error_code::RULE_UNKNOWN).
+   */
+  rule: RuleId;
+}
 
 /** Which calls an approval rule answers, tagged by `type`. */
 export type RuleTarget =

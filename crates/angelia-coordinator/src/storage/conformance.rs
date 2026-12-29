@@ -39,6 +39,8 @@ macro_rules! storage_tests {
             $crate::storage::passkey::conformance::passkey_tests!($fixture $(, #[$meta])*);
             // The cases for `TaskStorage` under ADR 0054, in a nested `task` module.
             $crate::storage::task::conformance::task_tests!($fixture $(, #[$meta])*);
+            // The cases for `RuleStorage` under ADR 0081, in a nested `rule` module.
+            $crate::storage::rule::conformance::rule_tests!($fixture $(, #[$meta])*);
 
             $crate::storage::conformance::storage_tests!(
                 @storage $fixture [$(#[$meta])*];

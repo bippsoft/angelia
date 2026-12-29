@@ -67,6 +67,26 @@
               "scopes": [
                 {
                   "type": "once"
+                },
+                {
+                  "type": "task",
+                  "target": {
+                    "type": "call",
+                    "tool": "Bash",
+                    "input": {
+                      "command": "ls"
+                    }
+                  }
+                },
+                {
+                  "type": "repository",
+                  "target": {
+                    "type": "call",
+                    "tool": "Bash",
+                    "input": {
+                      "command": "ls"
+                    }
+                  }
                 }
               ]
             },

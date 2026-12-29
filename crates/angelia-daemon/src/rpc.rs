@@ -200,7 +200,7 @@ pub async fn answer(host: Arc<Host>, text: String) -> Option<String> {
                     )
                     .await;
             } else {
-                host.sessions.respond(response);
+                host.sessions.respond_from(&envelope.routing, response);
             }
             return None;
         }

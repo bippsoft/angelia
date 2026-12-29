@@ -28,11 +28,10 @@ use std::time::Duration;
 
 use angelia_protocol::ErrorObject;
 use angelia_protocol::approval::{
-    ApprovalDecision, ApprovalOption, ApprovalOptionKind, ApprovalParams, ApprovalPrompt,
-    ApprovalScope,
+    ApprovalOption, ApprovalOptionKind, ApprovalParams, ApprovalPrompt,
 };
 use angelia_protocol::ask::{AskParams, Choice, Question};
-use angelia_protocol::method::{ApprovalRequest, AskRequest, RequestMethod};
+use angelia_protocol::method::{AskRequest, RequestMethod};
 use angelia_protocol::session::{Approval, AskForm, Item, ItemContent, ItemStatus, TurnId};
 use angelia_protocol::task::TaskState;
 use serde_json::{Map, Value, json};
@@ -43,6 +42,7 @@ use tokio::task::AbortHandle;
 
 use super::stream::{self, Mapper};
 use crate::agent::Supervisor;
+use crate::approval::{self, Refused};
 use crate::session::Recorder;
 
 /// The name of the MCP server in `--mcp-config`.
@@ -55,8 +55,8 @@ pub const TOOL: &str = "approve";
 /// none.
 const PROTOCOL_VERSION: &str = "2025-11-25";
 
-/// The options an approval offers. ADR 0019 rules arrive with their own
-/// issue, so the only scope is `once`.
+/// The options an approval offers. Its scopes come from the approval rules
+/// of ADR 0081.
 const ALLOW: &str = "allow";
 const DENY: &str = "deny";
 const STOP: &str = "deny_and_stop";
@@ -319,14 +319,15 @@ async fn decide(context: &Context, arguments: &Value) -> Value {
         .and_then(Value::as_str)
         .unwrap_or_default()
         .to_owned();
-    let (turn, call, title) = {
+    let (turn, call, title, rule) = {
         let mut mapper = context.mapper();
         let Some(turn) = mapper.turn.as_ref().map(|turn| turn.id.clone()) else {
             return deny("No turn of this task is running.");
         };
         let call = mapper.tool_item(&tool_use_id, &tool, &input);
         mapper.tool_status(&tool_use_id, ItemStatus::Pending);
-        (turn, call, mapper.title(&tool, &input))
+        let rule = mapper.rule_call(&tool, &input);
+        (turn, call, mapper.title(&tool, &input), rule)
     };
     if tool == "AskUserQuestion" {
         return ask(context, turn, &input).await;
@@ -354,7 +355,7 @@ async fn decide(context: &Context, arguments: &Value) -> Value {
                 kind: ApprovalOptionKind::RejectOnce,
             },
         ],
-        scopes: vec![ApprovalScope::Once],
+        scopes: approval::scopes(&rule),
     };
     let item = Item {
         id: context.recorder.item_id(),
@@ -370,40 +371,33 @@ async fn decide(context: &Context, arguments: &Value) -> Value {
         prompt: prompt.clone(),
     };
     let open = Open::new(context, turn, item);
-    let response = match wait::<ApprovalRequest>(context, &params).await {
-        Some(response) => response,
-        None => return expired(),
-    };
-    let response = match response {
-        Ok(response)
-            if response.scope == ApprovalScope::Once
-                && [ALLOW, DENY, STOP].contains(&response.option.as_str()) =>
-        {
-            response
-        }
-        Ok(_) => {
+    let answer = approval::approve(&context.recorder, &params, &rule);
+    let response = match tokio::time::timeout(context.timeout, answer).await {
+        Ok(Ok(response)) => response,
+        Ok(Err(Refused::NotOffered)) => {
             return deny("The answer named an option or scope the request did not offer.");
         }
-        Err(error) => return deny(&format!("No answer reached the agent: {}", error.message)),
+        Ok(Err(Refused::Failed(error))) => {
+            return deny(&format!("No answer reached the agent: {}", error.message));
+        }
+        Err(_) => return expired(),
     };
-    let decision = match response.option.as_str() {
-        ALLOW => json!({"behavior": "allow", "updatedInput": input}),
-        DENY => deny("The user denied this tool call."),
+    let decision = match (response.option.as_str(), &response.rule) {
+        (ALLOW, _) => json!({"behavior": "allow", "updatedInput": input}),
+        (DENY, None) => deny("The user denied this tool call."),
+        (DENY, Some(_)) => deny("An approval rule denied this tool call."),
         _ => json!({
             "behavior": "deny",
             "message": "The user denied this tool call and stopped the turn.",
             "interrupt": true,
         }),
     };
+    let allowed = response.option == ALLOW;
     open.answer(ItemContent::Approval(Approval {
         prompt,
-        decision: Some(ApprovalDecision {
-            option: response.option.clone(),
-            scope: response.scope,
-            rule: None,
-        }),
+        decision: Some(response),
     }));
-    if response.option == ALLOW {
+    if allowed {
         context
             .mapper()
             .tool_status(&tool_use_id, ItemStatus::InProgress);

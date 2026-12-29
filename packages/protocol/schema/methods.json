@@ -339,6 +339,47 @@
       "result": {
         "$ref": "protocol.schema.json#/$defs/ReviewSubmitResult"
       }
+    },
+    {
+      "direction": "daemon_to_coordinator",
+      "frame": "request",
+      "method": "rule/match",
+      "params": {
+        "$ref": "protocol.schema.json#/$defs/RuleMatchParams"
+      },
+      "result": {
+        "$ref": "protocol.schema.json#/$defs/RuleMatchResult"
+      }
+    },
+    {
+      "direction": "daemon_to_coordinator",
+      "frame": "notification",
+      "method": "approval/report",
+      "params": {
+        "$ref": "protocol.schema.json#/$defs/ApprovalReport"
+      }
+    },
+    {
+      "direction": "client_to_coordinator",
+      "frame": "request",
+      "method": "rule/list",
+      "params": {
+        "$ref": "protocol.schema.json#/$defs/RuleListParams"
+      },
+      "result": {
+        "$ref": "protocol.schema.json#/$defs/RuleListResult"
+      }
+    },
+    {
+      "direction": "client_to_coordinator",
+      "frame": "request",
+      "method": "rule/revoke",
+      "params": {
+        "$ref": "protocol.schema.json#/$defs/RuleRevokeParams"
+      },
+      "result": {
+        "type": "null"
+      }
     }
   ]
 }

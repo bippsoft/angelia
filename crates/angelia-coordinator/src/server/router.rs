@@ -14,7 +14,10 @@
 //!
 //! A `signing/request` from a daemon goes to the native clients of the
 //! tenant alone, and an answer to it from a client passes the checks of
-//! [`super::signing`] first, under ADR 0072.
+//! [`super::signing`] first, under ADR 0072. An answer to an
+//! `approval/request` leaves its user with [`super::rules`], which the
+//! daemon's `approval/report` names under ADR 0081, and the coordinator
+//! answers a daemon's `rule/match` itself.
 //!
 //! Every message a client sends names the client's tenant, a daemon and a
 //! session that holds [`Permission::UseDaemons`]. The coordinator writes
@@ -34,7 +37,8 @@
 use std::sync::Arc;
 
 use angelia_protocol::method::{
-    Direction, NotificationMethod as _, RequestMethod as _, SigningReportNotice, SigningRequest,
+    ApprovalReportNotice, ApprovalRequest, Direction, NotificationMethod as _, RequestMethod as _,
+    RuleMatch, SigningReportNotice, SigningRequest,
 };
 use angelia_protocol::{ClientId, DaemonId, Envelope, Message, Response, Routing, error_code};
 use angelia_protocol::{ErrorObject, TenantId, method};
@@ -157,6 +161,9 @@ pub(super) async fn from_client(
         {
             return None;
         }
+        if routing.kind == ApprovalRequest::NAME {
+            super::rules::answered(server, client, user, routing);
+        }
         envelope.routing.client = Some(client.clone());
         match server.router.to_daemon(&envelope).await {
             Ok(()) => None,
@@ -203,6 +210,14 @@ pub(super) async fn from_daemon(
         // The coordinator is the receiver, so it reads this payload.
         Some(Direction::DaemonToCoordinator) if routing.kind == SigningReportNotice::NAME => {
             super::signing::report(server, daemon, &envelope).await;
+            return;
+        }
+        Some(Direction::DaemonToCoordinator) if routing.kind == RuleMatch::NAME => {
+            super::rules::matching(server, daemon, tenant, envelope).await;
+            return;
+        }
+        Some(Direction::DaemonToCoordinator) if routing.kind == ApprovalReportNotice::NAME => {
+            super::rules::report(server, daemon, tenant, &envelope).await;
             return;
         }
         Some(Direction::DaemonToCoordinator) => {

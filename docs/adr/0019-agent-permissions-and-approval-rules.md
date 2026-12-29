@@ -3,6 +3,7 @@
 - Status: Accepted
 - Date: 2026-12-19
 - Amended: 2026-12-26, Plan only allowed before a sandbox tier under ADR 0060
+- Amended: 2026-12-29, the coordinator answers each rule match under ADR 0081
 
 ## Context
 
@@ -25,3 +26,5 @@ Rules are stored in the coordinator. Every automatic answer is written to the au
 ## Consequences
 
 Approval behavior is the same across Claude Code, Codex and later ACP agents, because the rules live in Angelia and not in each vendor. The first slice is slower to drive than an agent in a skip-permissions mode, which is the intended trade until M3. Because the coordinator holds the rules and the daemon applies them, the daemon needs the current rules for its tenant and must re-fetch them on reconnect.
+
+**Amendment under ADR 0081.** [ADR 0081](0081-approval-rules-on-the-coordinator.md) keeps no copy of the rules on the daemon. The daemon asks the coordinator for a match before each prompt, and the coordinator audits the answer before returning the rule, so nothing is fetched on reconnect and a revocation takes effect at once.

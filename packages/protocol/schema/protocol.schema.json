@@ -205,7 +205,7 @@
         },
         "scope": {
           "$ref": "#/$defs/ApprovalScope",
-          "description": "The scope chosen."
+          "description": "The scope chosen, or for an answer by a rule the scope of the rule."
         }
       },
       "required": [
@@ -331,6 +331,50 @@
       ],
       "type": "object"
     },
+    "ApprovalReport": {
+      "description": "The params of `approval/report`, which the daemon sends for each answer\na user gave to one of its approval requests.",
+      "properties": {
+        "client": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ClientId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The client connection the answer came from, as the coordinator named\nit in `routing.client`."
+        },
+        "effect": {
+          "$ref": "#/$defs/RuleEffect",
+          "description": "Whether the chosen option allows or rejects."
+        },
+        "item": {
+          "$ref": "#/$defs/ItemId",
+          "description": "The approval item that records the answer."
+        },
+        "request": {
+          "$ref": "#/$defs/Id",
+          "description": "The id of the `approval/request` the user answered."
+        },
+        "scope": {
+          "$ref": "#/$defs/ApprovalScope",
+          "description": "The scope the user chose. A scope other than `once` asks the\ncoordinator to store a rule."
+        },
+        "task": {
+          "$ref": "#/$defs/TaskId",
+          "description": "The task, whose id is also the thread id."
+        }
+      },
+      "required": [
+        "task",
+        "item",
+        "request",
+        "effect",
+        "scope"
+      ],
+      "type": "object"
+    },
     "ApprovalResponse": {
       "description": "The result of `approval/request`, sent from the client to the daemon.",
       "properties": {
@@ -346,6 +390,54 @@
       "required": [
         "option",
         "scope"
+      ],
+      "type": "object"
+    },
+    "ApprovalRule": {
+      "description": "An approval rule as the coordinator stores it under ADR 0019.",
+      "properties": {
+        "created_at": {
+          "description": "When the coordinator stored the rule, in milliseconds since the Unix\nepoch.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "daemon": {
+          "$ref": "#/$defs/DaemonId",
+          "description": "The daemon of that task."
+        },
+        "effect": {
+          "$ref": "#/$defs/RuleEffect"
+        },
+        "id": {
+          "$ref": "#/$defs/RuleId"
+        },
+        "repository": {
+          "description": "The repository of that task. A `repository` rule answers in every\ntask of this repository that its user created.",
+          "type": "string"
+        },
+        "scope": {
+          "$ref": "#/$defs/ApprovalScope",
+          "description": "The scope the user chose, which is `task` or `repository` and holds\nthe target."
+        },
+        "task": {
+          "$ref": "#/$defs/TaskId",
+          "description": "The task whose approval made the rule. A `task` rule answers in this\ntask alone."
+        },
+        "user": {
+          "description": "The coordinator's id for the user the rule answers for.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "scope",
+        "effect",
+        "task",
+        "daemon",
+        "repository",
+        "user",
+        "created_at"
       ],
       "type": "object"
     },
@@ -1804,9 +1896,121 @@
       ],
       "type": "object"
     },
+    "RuleCall": {
+      "description": "What a call acts on, which the daemon builds for each approval and a\nrule's target is compared with.",
+      "properties": {
+        "input": {
+          "description": "The tool arguments that name the call, such as the command line."
+        },
+        "paths": {
+          "description": "The files the call acts on, relative to the workspace root, or none\nwhen the call names no file inside the workspace.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "tool": {
+          "description": "The tool name as the vendor reports it.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "tool",
+        "input"
+      ],
+      "type": "object"
+    },
+    "RuleEffect": {
+      "description": "Whether a rule allows or rejects the calls it answers.",
+      "oneOf": [
+        {
+          "const": "allow",
+          "description": "The rule answers with the first option of kind `allow_once`.",
+          "type": "string"
+        },
+        {
+          "const": "reject",
+          "description": "The rule answers with the first option of kind `reject_once`.",
+          "type": "string"
+        }
+      ]
+    },
     "RuleId": {
       "description": "An approval rule stored in the coordinator.",
       "type": "string"
+    },
+    "RuleListParams": {
+      "description": "The params of `rule/list`.",
+      "type": "object"
+    },
+    "RuleListResult": {
+      "description": "The result of `rule/list`.",
+      "properties": {
+        "rules": {
+          "description": "Every rule of the tenant, oldest first.",
+          "items": {
+            "$ref": "#/$defs/ApprovalRule"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "rules"
+      ],
+      "type": "object"
+    },
+    "RuleMatchParams": {
+      "description": "The params of `rule/match`, which the daemon sends before it asks the\nuser.",
+      "properties": {
+        "call": {
+          "$ref": "#/$defs/RuleCall",
+          "description": "What the call acts on."
+        },
+        "item": {
+          "$ref": "#/$defs/ItemId",
+          "description": "The approval item that records the prompt."
+        },
+        "task": {
+          "$ref": "#/$defs/TaskId",
+          "description": "The task the agent works on, whose id is also the thread id."
+        }
+      },
+      "required": [
+        "task",
+        "item",
+        "call"
+      ],
+      "type": "object"
+    },
+    "RuleMatchResult": {
+      "description": "The result of `rule/match`.",
+      "properties": {
+        "rule": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ApprovalRule"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The rule that answers the call, absent when the user is to be asked.\nThe coordinator has written the answer to the audit log before it\nsends a rule."
+        }
+      },
+      "type": "object"
+    },
+    "RuleRevokeParams": {
+      "description": "The params of `rule/revoke`.",
+      "properties": {
+        "rule": {
+          "$ref": "#/$defs/RuleId",
+          "description": "The rule to remove. A rule the tenant does not hold is\n[`RULE_UNKNOWN`](crate::error_code::RULE_UNKNOWN)."
+        }
+      },
+      "required": [
+        "rule"
+      ],
+      "type": "object"
     },
     "RuleTarget": {
       "description": "Which calls an approval rule answers, tagged by `type`.",

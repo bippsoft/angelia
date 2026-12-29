@@ -202,6 +202,7 @@ pub async fn every_action_and_subject_kind_is_stored(storage: &dyn Storage) {
         AuditSubject::JoinToken(join),
         AuditSubject::Tenant(TenantId::from("default")),
         AuditSubject::Passkey(vec![0xfb, 0xff, 0x00]),
+        AuditSubject::Rule(RuleId::from("rule-1")),
     ];
 
     let client = IpAddr::V4(Ipv4Addr::new(192, 0, 2, 1));

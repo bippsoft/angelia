@@ -10,8 +10,10 @@
 //! returns, and sends the matching notification to every client of the
 //! tenant under `routing.thread`. The recorder also sends `approval/request`
 //! and `ask/request` and waits for the first answer, which `rpc::answer`
-//! hands to [`Sessions::respond`]. A request whose future is dropped is
-//! withdrawn, and a later answer to it is ignored.
+//! hands to [`Sessions::respond_from`]. A request whose future is dropped is
+//! withdrawn, and a later answer to it is ignored. The recorder sends the
+//! `rule/match` and `approval/report` of ADR 0081 to the coordinator the
+//! same way, and no new connection sends a `rule/match` again.
 //!
 //! The threads live in the daemon's memory. A daemon that restarts reads an
 //! empty thread for every task, while the agent's own session survives and
@@ -29,7 +31,7 @@ use angelia_protocol::session::{Item, ItemContent, ItemId, Thread, Turn, TurnId}
 use angelia_protocol::task::TaskId;
 use angelia_protocol::workspace::Workspace;
 use angelia_protocol::{
-    Envelope, ErrorObject, Id, Message, Outcome, Response, Routing, TenantId, error_code,
+    ClientId, Envelope, ErrorObject, Id, Message, Outcome, Response, Routing, TenantId, error_code,
 };
 use tokio::sync::{broadcast, oneshot};
 
@@ -76,9 +78,21 @@ struct Link {
 }
 
 /// A request that waits for its first answer, with the text that sent it.
+/// A request to the coordinator keeps no text, so no new connection sends
+/// it again.
 struct Pending {
-    text: String,
-    answer: oneshot::Sender<Response>,
+    kind: &'static str,
+    text: Option<String>,
+    answer: oneshot::Sender<(Response, Option<ClientId>)>,
+}
+
+/// A client's answer to a request, with the request's id and the client
+/// connection the coordinator named in `routing.client`.
+#[derive(Debug)]
+pub struct Answered<T> {
+    pub result: T,
+    pub request: Id,
+    pub client: Option<ClientId>,
 }
 
 impl Link {
@@ -213,6 +227,41 @@ impl Recorder {
         &self,
         params: &M::Params,
     ) -> Result<M::Result, ErrorObject> {
+        Ok(self.answered::<M>(params).await?.result)
+    }
+
+    /// Sends a request of `M` to every client of the tenant as
+    /// [`request`](Self::request) does, and returns the answer with the
+    /// request's id and the client that sent it.
+    pub async fn answered<M: RequestMethod>(
+        &self,
+        params: &M::Params,
+    ) -> Result<Answered<M::Result>, ErrorObject> {
+        self.send::<M>(params, true).await
+    }
+
+    /// Sends a request of `M` to the coordinator and waits for its answer.
+    /// With no connection open it fails at once, and a connection that ends
+    /// first leaves it waiting until the caller gives up, since no new
+    /// connection sends it again.
+    pub async fn coordinator<M: RequestMethod>(
+        &self,
+        params: &M::Params,
+    ) -> Result<M::Result, ErrorObject> {
+        Ok(self.send::<M>(params, false).await?.result)
+    }
+
+    /// Sends the notification `N` under the thread, which a method of the
+    /// coordinator receives.
+    pub fn report<N: NotificationMethod>(&self, params: &N::Params) {
+        self.notify::<N>(params);
+    }
+
+    async fn send<M: RequestMethod>(
+        &self,
+        params: &M::Params,
+        again: bool,
+    ) -> Result<Answered<M::Result>, ErrorObject> {
         let internal = |error: serde_json::Error| {
             ErrorObject::new(error_code::INTERNAL_ERROR, error.to_string())
         };
@@ -229,25 +278,36 @@ impl Recorder {
         self.link.pending().insert(
             id.clone(),
             Pending {
-                text: text.clone(),
+                kind: M::NAME,
+                text: again.then(|| text.clone()),
                 answer: sender,
             },
         );
         let _withdraw = Withdraw {
             link: &self.link,
-            id,
+            id: id.clone(),
         };
-        // With no connection open the request waits, and each new
-        // connection sends it again.
-        let _ = self.link.notices.send(text);
-        let response = answer.await.map_err(|_| {
+        // With no connection open a request to the clients waits, and each
+        // new connection sends it again.
+        if self.link.notices.send(text).is_err() && !again {
+            return Err(ErrorObject::new(
+                error_code::DAEMON_UNAVAILABLE,
+                "no connection to the coordinator is open",
+            ));
+        }
+        let (response, client) = answer.await.map_err(|_| {
             ErrorObject::new(error_code::INTERNAL_ERROR, "the request was withdrawn")
         })?;
-        match response.outcome {
+        let result = match response.outcome {
             Outcome::Result(result) => serde_json::from_value(result)
                 .map_err(|error| ErrorObject::new(error_code::INVALID_PARAMS, error.to_string())),
             Outcome::Error(error) => Err(error),
-        }
+        }?;
+        Ok(Answered {
+            result,
+            request: Id::from(id),
+            client,
+        })
     }
 
     fn lock(&self) -> MutexGuard<'_, Thread> {
@@ -432,12 +492,30 @@ impl Sessions {
 
     /// Hands a client's answer to the request it answers. An answer to no
     /// pending request, such as a second answer, is ignored.
+    #[cfg(test)]
     pub fn respond(&self, response: Response) {
         let Some(Id::String(id)) = &response.id else {
             return;
         };
         if let Some(pending) = self.link.pending().remove(id) {
-            let _ = pending.answer.send(response);
+            let _ = pending.answer.send((response, None));
+        }
+    }
+
+    /// Hands an answer that arrived under `routing` to the request it
+    /// answers. The answer counts only under the kind of that request, and
+    /// an answer to a request to the coordinator only when it names no
+    /// client, so a client cannot answer for the coordinator.
+    pub fn respond_from(&self, routing: &Routing, response: Response) {
+        let Some(Id::String(id)) = &response.id else {
+            return;
+        };
+        let mut pending = self.link.pending();
+        let fits = pending.get(id).is_some_and(|waiting| {
+            waiting.kind == routing.kind && (waiting.text.is_some() || routing.client.is_none())
+        });
+        if fits && let Some(waiting) = pending.remove(id) {
+            let _ = waiting.answer.send((response, routing.client.clone()));
         }
     }
 
@@ -449,7 +527,7 @@ impl Sessions {
             .link
             .pending()
             .values()
-            .map(|pending| pending.text.clone())
+            .filter_map(|pending| pending.text.clone())
             .collect();
         for text in texts {
             let _ = self.link.notices.send(text);

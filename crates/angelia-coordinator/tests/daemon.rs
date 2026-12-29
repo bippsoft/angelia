@@ -1255,3 +1255,163 @@ async fn signing_requests_reach_native_clients_once_and_are_audited() {
     drop((daemon, native, browser));
     server.stop().await;
 }
+
+/// A message from a daemon about the task `task`, of kind `kind`, with
+/// `payload` and `request` as `routing.request` when it is a request.
+fn from_daemon(task: &str, kind: &str, request: Option<&str>, payload: Value) -> Value {
+    let mut message = json!({
+        "version": 1,
+        "routing": {"tenant": "default", "thread": task, "kind": kind},
+        "payload": payload,
+    });
+    if let Some(request) = request {
+        message["routing"]["request"] = json!(request);
+    }
+    message
+}
+
+/// The events the audit log holds for the approval item `item` of `task`,
+/// once it holds `count` of them.
+async fn approval_events(
+    storage: &dyn Storage,
+    task: &str,
+    item: &str,
+    count: usize,
+) -> Vec<(AuditAction, AuditActor)> {
+    let subject = AuditSubject::Approval {
+        thread: task.into(),
+        item: item.into(),
+    };
+    let read = async {
+        loop {
+            let events = storage.audit_events_for_subject(&subject).await.unwrap();
+            if events.len() >= count {
+                return events
+                    .into_iter()
+                    .map(|event| (event.action, event.actor))
+                    .collect();
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(10), read)
+        .await
+        .unwrap_or_else(|_| panic!("the audit log never held {count} events for {item}"))
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_answer_makes_a_rule_that_answers_later_calls_until_it_is_revoked() {
+    let server = start().await;
+    let (id, token) = server.enrolled().await;
+    let mut daemon = server.daemon(id, &token).await;
+    let mut client = server.client().await;
+    let create = json!({"daemon": id.to_string(), "repository": "angelia", "agent": "claude"});
+    send(&mut client, &coordinator_request("task/create", 1, create)).await;
+    let task = receive(&mut client).await["payload"]["result"]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+
+    // The client answers an approval for the task, and its daemon reports
+    // the answer with the client the coordinator wrote into the routing.
+    let target = json!({"type": "file", "tool": "Edit", "path": "src/main.rs"});
+    let params = json!({
+        "turn": "tu-1",
+        "item": "it-2",
+        "prompt": {
+            "call": "it-1",
+            "tool": "Edit",
+            "title": "Edit src/main.rs",
+            "options": [{"id": "allow", "label": "Allow", "kind": "allow_once"}],
+            "scopes": [{"type": "once"}, {"type": "task", "target": target}],
+        },
+    });
+    let request =
+        json!({"jsonrpc": "2.0", "id": "da-1", "method": "approval/request", "params": params});
+    send(
+        &mut daemon,
+        &from_daemon(&task, "approval/request", Some("da-1"), request),
+    )
+    .await;
+    let asked = receive(&mut client).await;
+    assert_eq!(asked["payload"]["method"], "approval/request", "{asked}");
+    let scope = json!({"type": "task", "target": target});
+    let answer = json!({
+        "version": 1,
+        "routing": {"tenant": "default", "daemon": id.to_string(), "thread": task, "kind": "approval/request", "request": "da-1"},
+        "payload": {"jsonrpc": "2.0", "id": "da-1", "result": {"option": "allow", "scope": scope}},
+    });
+    send(&mut client, &answer).await;
+    let arrived = receive(&mut daemon).await;
+    let answering = arrived["routing"]["client"].clone();
+    assert!(answering.is_string(), "{arrived}");
+
+    // A report naming another client is not the answer the coordinator saw.
+    let report = |client: &Value| {
+        let params = json!({"task": task, "item": "it-2", "request": "da-1", "client": client, "effect": "allow", "scope": scope});
+        from_daemon(
+            &task,
+            "approval/report",
+            None,
+            json!({"jsonrpc": "2.0", "method": "approval/report", "params": params}),
+        )
+    };
+    send(&mut daemon, &report(&json!("forged"))).await;
+    send(&mut daemon, &report(&answering)).await;
+    let events = approval_events(server.storage.as_ref(), &task, "it-2", 1).await;
+    assert_eq!(events.len(), 1, "{events:?}");
+    assert_eq!(events[0].0, AuditAction::ApprovalAllowed);
+    assert!(matches!(events[0].1, AuditActor::User(_)), "{events:?}");
+
+    // The rule is listed for the tenant.
+    send(&mut client, &coordinator_request("rule/list", 2, json!({}))).await;
+    let rules = receive(&mut client).await["payload"]["result"]["rules"].clone();
+    assert_eq!(rules.as_array().unwrap().len(), 1, "{rules}");
+    let rule = rules[0].clone();
+    assert_eq!(rule["scope"], scope);
+    assert_eq!(rule["effect"], "allow");
+    assert_eq!(rule["task"], task);
+    assert_eq!(rule["repository"], "angelia");
+
+    // A later call on the same file is answered by the rule, and audited
+    // as its answer, while a call on another file is not.
+    let matching = |request: &str, item: &str, path: &str| {
+        let params = json!({"task": task, "item": item, "call": {"tool": "Edit", "input": {"file_path": path}, "paths": [path]}});
+        from_daemon(
+            &task,
+            "rule/match",
+            Some(request),
+            json!({"jsonrpc": "2.0", "id": request, "method": "rule/match", "params": params}),
+        )
+    };
+    send(&mut daemon, &matching("da-2", "it-4", "src/main.rs")).await;
+    let matched = receive(&mut daemon).await;
+    assert_eq!(matched["routing"]["kind"], "rule/match", "{matched}");
+    assert_eq!(matched["routing"]["request"], "da-2");
+    assert!(matched["routing"].get("client").is_none(), "{matched}");
+    assert_eq!(matched["payload"]["id"], "da-2");
+    assert_eq!(matched["payload"]["result"]["rule"], rule);
+    let events = approval_events(server.storage.as_ref(), &task, "it-4", 1).await;
+    assert_eq!(events[0].0, AuditAction::ApprovalAllowed);
+    assert!(matches!(events[0].1, AuditActor::Rule { .. }), "{events:?}");
+    send(&mut daemon, &matching("da-3", "it-6", "src/lib.rs")).await;
+    assert_eq!(receive(&mut daemon).await["payload"]["result"], json!({}));
+
+    // A revoked rule answers nothing, and revoking it again is refused.
+    let revoke = json!({"rule": rule["id"]});
+    send(
+        &mut client,
+        &coordinator_request("rule/revoke", 3, revoke.clone()),
+    )
+    .await;
+    assert_eq!(receive(&mut client).await["payload"]["result"], Value::Null);
+    send(&mut client, &coordinator_request("rule/revoke", 4, revoke)).await;
+    assert_eq!(
+        error_of(&receive(&mut client).await),
+        error_code::RULE_UNKNOWN
+    );
+    send(&mut daemon, &matching("da-4", "it-8", "src/main.rs")).await;
+    assert_eq!(receive(&mut daemon).await["payload"]["result"], json!({}));
+    drop((daemon, client));
+    server.stop().await;
+}

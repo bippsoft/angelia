@@ -5,6 +5,7 @@ import type {
   AccountSessionParams,
   AgentStatus,
   ApprovalParams,
+  ApprovalReport,
   ApprovalResponse,
   AskParams,
   AskResponse,
@@ -26,6 +27,11 @@ import type {
   ReviewSaveParams,
   ReviewSubmitParams,
   ReviewSubmitResult,
+  RuleListParams,
+  RuleListResult,
+  RuleMatchParams,
+  RuleMatchResult,
+  RuleRevokeParams,
   SigningBinding,
   SigningReport,
   SigningRequestParams,
@@ -165,6 +171,21 @@ export interface RequestMethods {
     params: ReviewSubmitParams;
     result: ReviewSubmitResult;
   };
+  "rule/match": {
+    direction: "daemon_to_coordinator";
+    params: RuleMatchParams;
+    result: RuleMatchResult;
+  };
+  "rule/list": {
+    direction: "client_to_coordinator";
+    params: RuleListParams;
+    result: RuleListResult;
+  };
+  "rule/revoke": {
+    direction: "client_to_coordinator";
+    params: RuleRevokeParams;
+    result: null;
+  };
 }
 
 /** The notification methods by name, with their params. */
@@ -217,6 +238,10 @@ export interface NotificationMethods {
     direction: "daemon_to_coordinator";
     params: SigningReport;
   };
+  "approval/report": {
+    direction: "daemon_to_coordinator";
+    params: ApprovalReport;
+  };
 }
 
 /** A request method name, which is also `routing.kind` of its envelope. */
@@ -252,6 +277,9 @@ export const requestMethods = [
   "review/read",
   "review/save",
   "review/submit",
+  "rule/match",
+  "rule/list",
+  "rule/revoke",
 ] as const satisfies readonly RequestMethod[];
 
 /** Every notification method, in the order of `method.rs`. */
@@ -268,6 +296,7 @@ export const notificationMethods = [
   "task/report",
   "task/archived",
   "signing/report",
+  "approval/report",
 ] as const satisfies readonly NotificationMethod[];
 
 /** Every method whose request or notification a client sends to a daemon, in the order of `method.rs`. */
@@ -310,6 +339,8 @@ export const clientToCoordinatorMethods = [
   "task/create",
   "task/list",
   "task/update",
+  "rule/list",
+  "rule/revoke",
 ] as const satisfies readonly Method[];
 
 /** Every method the coordinator sends to clients on its own account, in the order of `method.rs`. */
@@ -321,6 +352,8 @@ export const coordinatorToClientMethods = [
 export const daemonToCoordinatorMethods = [
   "task/report",
   "signing/report",
+  "rule/match",
+  "approval/report",
 ] as const satisfies readonly Method[];
 
 /** Every method the coordinator sends to a daemon on its own account, in the order of `method.rs`. */

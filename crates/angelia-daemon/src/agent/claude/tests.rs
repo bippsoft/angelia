@@ -83,6 +83,10 @@ struct Setup {
     receiver: broadcast::Receiver<String>,
     /// Every envelope the daemon sent, in order.
     log: Vec<Value>,
+    /// The rule the coordinator returns for the next `rule/match`, which
+    /// [`Setup::next`] answers as the coordinator does. Without one it
+    /// returns no rule.
+    rule: Option<Value>,
 }
 
 impl Setup {
@@ -124,6 +128,7 @@ impl Setup {
             sessions,
             receiver,
             log: Vec::new(),
+            rule: None,
         }
     }
 
@@ -170,6 +175,10 @@ impl Setup {
                 .unwrap();
             let envelope: Value = serde_json::from_str(&text).unwrap();
             self.log.push(envelope.clone());
+            if envelope["routing"]["kind"] == "rule/match" {
+                let rule = self.rule.take().unwrap_or(Value::Null);
+                self.answer(&envelope, json!({"rule": rule}));
+            }
             if envelope["routing"]["kind"] == kind {
                 return envelope;
             }
@@ -187,6 +196,17 @@ impl Setup {
         let id = request["payload"]["id"].as_str().unwrap();
         self.sessions
             .respond(Response::result(Id::from(id), result));
+    }
+
+    /// Answers the request `request` with `result` as the coordinator
+    /// passes on the answer of the client connection `client`.
+    fn answer_from(&self, request: &Value, client: &str, result: Value) {
+        let mut routing: angelia_protocol::Routing =
+            serde_json::from_value(request["routing"].clone()).unwrap();
+        routing.client = Some(client.into());
+        let id = request["payload"]["id"].as_str().unwrap();
+        self.sessions
+            .respond_from(&routing, Response::result(Id::from(id), result));
     }
 
     fn allow(&self, request: &Value) {
@@ -366,7 +386,25 @@ async fn an_allowed_command_runs_and_a_failed_one_reports_its_status() {
     assert_eq!(params["turn"], turn.as_str());
     assert_eq!(params["prompt"]["tool"], "Bash");
     assert_eq!(params["prompt"]["title"], "ls");
-    assert_eq!(params["prompt"]["scopes"], json!([{"type": "once"}]));
+    let ls = json!({"type": "call", "tool": "Bash", "input": {"command": "ls"}});
+    assert_eq!(
+        params["prompt"]["scopes"],
+        json!([
+            {"type": "once"},
+            {"type": "task", "target": ls},
+            {"type": "repository", "target": ls},
+        ])
+    );
+    // The coordinator was asked for a rule first.
+    let matched = setup
+        .log
+        .iter()
+        .find(|envelope| envelope["routing"]["kind"] == "rule/match")
+        .expect("a `rule/match` went out before the request");
+    assert_eq!(
+        matched["payload"]["params"],
+        json!({"task": "ta-1", "item": params["item"], "call": {"tool": "Bash", "input": {"command": "ls"}}})
+    );
     let options: Vec<&str> = params["prompt"]["options"]
         .as_array()
         .unwrap()
@@ -423,6 +461,121 @@ async fn an_allowed_command_runs_and_a_failed_one_reports_its_status() {
     assert_eq!(missing.title, "ls missing");
     assert_eq!(missing.exit_code, Some(2));
     assert_eq!(setup.reports(), ["running", "waiting", "running", "review"]);
+    setup.finish().await;
+}
+
+/// A rule as the coordinator returns it from `rule/match`.
+fn rule(effect: &str) -> Value {
+    json!({
+        "id": "0190a8b4-0000-7000-8000-00000000r001",
+        "scope": {"type": "task", "target": {"type": "call", "tool": "Bash", "input": {"command": "ls"}}},
+        "effect": effect,
+        "task": "ta-1",
+        "daemon": "d-1",
+        "repository": "re-1",
+        "user": "0190a8b4-0000-7000-8000-000000000000",
+        "created_at": 1_800_000_000_000_u64,
+    })
+}
+
+#[tokio::test]
+async fn a_rule_answers_the_call_without_asking() {
+    let mut setup = Setup::new();
+    setup.rule = Some(rule("allow"));
+    let transcript = fixture("bash-approval");
+    setup
+        .turn(&transcript, "List the files in the workspace.")
+        .await
+        .unwrap();
+    let completed = setup.completed().await;
+    assert_eq!(completed.status, TurnStatus::Completed);
+    let kinds_sent: Vec<&str> = setup
+        .log
+        .iter()
+        .filter_map(|envelope| envelope["routing"]["kind"].as_str())
+        .collect();
+    assert!(kinds_sent.contains(&"rule/match"), "{kinds_sent:?}");
+    assert!(!kinds_sent.contains(&"approval/request"), "{kinds_sent:?}");
+    assert!(!kinds_sent.contains(&"approval/report"), "{kinds_sent:?}");
+    let items = setup.items(0);
+    let ItemContent::Approval(approval) = &items[2].content else {
+        panic!("{:#?}", items[2]);
+    };
+    assert_eq!(items[2].status, ItemStatus::Completed);
+    let decision = approval.decision.as_ref().unwrap();
+    assert_eq!(decision.option, "allow");
+    assert_eq!(
+        decision.rule.as_ref().map(|rule| rule.as_str()),
+        Some("0190a8b4-0000-7000-8000-00000000r001")
+    );
+    assert_eq!(
+        serde_json::to_value(&decision.scope).unwrap(),
+        rule("allow")["scope"]
+    );
+    assert_eq!(items[1].status, ItemStatus::Completed);
+    setup.finish().await;
+}
+
+#[tokio::test]
+async fn a_rule_that_rejects_denies_the_call() {
+    let mut setup = Setup::new();
+    setup.rule = Some(rule("reject"));
+    setup
+        .turn(
+            &fixture("bash-approval"),
+            "List the files in the workspace.",
+        )
+        .await
+        .unwrap();
+    let completed = setup.completed().await;
+    assert_eq!(completed.status, TurnStatus::Completed);
+    let items = setup.items(0);
+    assert_eq!(items[1].status, ItemStatus::Failed);
+    assert_eq!(
+        tool_call(&items[1]).output.as_deref(),
+        Some("An approval rule denied this tool call.")
+    );
+    setup.finish().await;
+}
+
+#[tokio::test]
+async fn an_answer_is_reported_with_its_client_and_scope() {
+    let mut setup = Setup::new();
+    setup
+        .turn(
+            &fixture("bash-approval"),
+            "List the files in the workspace.",
+        )
+        .await
+        .unwrap();
+    let request = setup.next("approval/request").await;
+    let scope = request["payload"]["params"]["prompt"]["scopes"][2].clone();
+    assert_eq!(scope["type"], "repository");
+    // An answer under another kind is not an answer to this request.
+    let mut forged = request.clone();
+    forged["routing"]["kind"] = json!("rule/match");
+    setup.answer_from(&forged, "c-1", json!({"rule": rule("allow")}));
+    setup.answer_from(&request, "c-7", json!({"option": "allow", "scope": scope}));
+    let report = setup.next("approval/report").await;
+    assert_eq!(
+        report["payload"]["params"],
+        json!({
+            "task": "ta-1",
+            "item": request["payload"]["params"]["item"],
+            "request": request["payload"]["id"],
+            "client": "c-7",
+            "effect": "allow",
+            "scope": scope,
+        })
+    );
+    assert_eq!(setup.completed().await.status, TurnStatus::Completed);
+    let items = setup.items(0);
+    let ItemContent::Approval(approval) = &items[2].content else {
+        panic!("{:#?}", items[2]);
+    };
+    let decision = approval.decision.as_ref().unwrap();
+    assert_eq!(decision.rule, None);
+    assert_eq!(serde_json::to_value(&decision.scope).unwrap(), scope);
     setup.finish().await;
 }
 

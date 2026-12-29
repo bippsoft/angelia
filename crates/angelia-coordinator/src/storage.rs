@@ -66,6 +66,12 @@ mod task;
 
 pub use task::{NewTask, Task, TaskChange, TaskId, TaskStorage, UpdateOutcome, can_move};
 
+// The approval rules of ADR 0019 under ADR 0081, in their own trait beside
+// `TaskStorage`.
+mod rule;
+
+pub use rule::{NewRule, Rule, RuleScope, RuleStorage, choose};
+
 /// The coordinator's own id for a user, which other tables refer to.
 ///
 /// It is a UUIDv7 that the coordinator generates when it creates the user,
@@ -131,10 +137,11 @@ pub struct User {
 /// tests in `conformance` check. The audit log is the supertrait [`AuditLog`],
 /// the local owner account and sessions are the supertrait [`AuthStorage`],
 /// daemon enrollment is the supertrait [`DaemonStorage`], passkeys are the
-/// supertrait [`PasskeyStorage`], and tasks are the supertrait [`TaskStorage`].
+/// supertrait [`PasskeyStorage`], tasks are the supertrait [`TaskStorage`],
+/// and approval rules are the supertrait [`RuleStorage`].
 #[async_trait]
 pub trait Storage:
-    AuditLog + AuthStorage + DaemonStorage + PasskeyStorage + TaskStorage + Send + Sync
+    AuditLog + AuthStorage + DaemonStorage + PasskeyStorage + TaskStorage + RuleStorage + Send + Sync
 {
     /// Creates a user holding `identity` under a newly generated [`UserId`]
     /// and returns the stored user. Fails with [`StorageError::UserExists`]
@@ -173,6 +180,14 @@ pub enum StorageError {
 
     #[error("no daemon of the tenant that is not revoked has this id")]
     UnknownDaemon,
+
+    #[error("no task of the tenant has this id")]
+    UnknownTask,
+
+    #[error(
+        "an approval rule needs a tool, and a path inside the workspace for a file or a directory"
+    )]
+    InvalidRule,
 
     #[error("a task's repository, agent and workspace must not be empty")]
     InvalidTask,

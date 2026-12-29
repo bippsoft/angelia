@@ -10,8 +10,9 @@ use angelia_protocol::agent::{
     AgentState, AgentStatus, AgentStop, TaskArchived, TaskLanded, TaskReport,
 };
 use angelia_protocol::approval::{
-    ApprovalOption, ApprovalOptionKind, ApprovalParams, ApprovalPrompt, ApprovalResponse,
-    ApprovalScope, RuleId, RuleTarget,
+    ApprovalOption, ApprovalOptionKind, ApprovalParams, ApprovalPrompt, ApprovalReport,
+    ApprovalResponse, ApprovalRule, ApprovalScope, RuleCall, RuleEffect, RuleId, RuleListParams,
+    RuleListResult, RuleMatchParams, RuleMatchResult, RuleRevokeParams, RuleTarget,
 };
 use angelia_protocol::ask::{Answer, AskParams, AskResponse, Choice, Question};
 use angelia_protocol::environment::{
@@ -20,15 +21,16 @@ use angelia_protocol::environment::{
     EnvrcApprovalRequest, EnvrcApproveParams, FlakeShell, TaskEnvironment,
 };
 use angelia_protocol::method::{
-    AccountSession, AccountSessionParams, AccountSessionRead, AgentStatusNotice, ApprovalRequest,
-    AskRequest, Direction, EnvironmentChanged, EnvironmentList, EnvironmentResolve,
-    EnvironmentStatusNotice, EnvrcApprove, ItemDelta, ItemDeltaParams, ItemNotification,
-    ItemStarted, ItemUpdated, LandingStart, NotificationMethod, RepositoryList, RepositoryRegister,
-    RequestMethod, ReviewRead, ReviewSave, ReviewSubmit, SigningReportNotice, SigningRequest,
-    TaskArchivedNotice, TaskChangedNotice, TaskCreate, TaskList, TaskReportNotice, TaskUpdate,
-    ThreadRead, ThreadReadParams, TurnCompleted, TurnInterrupt, TurnInterruptParams,
-    TurnNotification, TurnStart, TurnStartParams, TurnStartResult, TurnStarted, WorkspaceCreate,
-    WorkspaceDiffRead, WorkspaceRemove,
+    AccountSession, AccountSessionParams, AccountSessionRead, AgentStatusNotice,
+    ApprovalReportNotice, ApprovalRequest, AskRequest, Direction, EnvironmentChanged,
+    EnvironmentList, EnvironmentResolve, EnvironmentStatusNotice, EnvrcApprove, ItemDelta,
+    ItemDeltaParams, ItemNotification, ItemStarted, ItemUpdated, LandingStart, NotificationMethod,
+    RepositoryList, RepositoryRegister, RequestMethod, ReviewRead, ReviewSave, ReviewSubmit,
+    RuleList, RuleMatch, RuleRevoke, SigningReportNotice, SigningRequest, TaskArchivedNotice,
+    TaskChangedNotice, TaskCreate, TaskList, TaskReportNotice, TaskUpdate, ThreadRead,
+    ThreadReadParams, TurnCompleted, TurnInterrupt, TurnInterruptParams, TurnNotification,
+    TurnStart, TurnStartParams, TurnStartResult, TurnStarted, WorkspaceCreate, WorkspaceDiffRead,
+    WorkspaceRemove,
 };
 use angelia_protocol::repository::{
     Repository, RepositoryId, RepositoryListParams, RepositoryListResult, RepositoryRefusedData,
@@ -200,6 +202,10 @@ fn methods(generator: &mut SchemaGenerator) -> Vec<Method> {
         request::<ReviewRead>(generator),
         request::<ReviewSave>(generator),
         request::<ReviewSubmit>(generator),
+        request::<RuleMatch>(generator),
+        notification::<ApprovalReportNotice>(generator),
+        request::<RuleList>(generator),
+        request::<RuleRevoke>(generator),
     ]
 }
 
@@ -230,6 +236,9 @@ fn definitions(generator: &mut SchemaGenerator) -> Result<(), String> {
         // Approvals and questions.
         ApprovalParams, ApprovalPrompt, ApprovalOption, ApprovalOptionKind, ApprovalScope,
         RuleTarget, ApprovalResponse, RuleId, AskParams, Question, Choice, AskResponse, Answer,
+        // Approval rules on the coordinator.
+        RuleEffect, RuleCall, ApprovalRule, RuleMatchParams, RuleMatchResult, ApprovalReport,
+        RuleListParams, RuleListResult, RuleRevokeParams,
         // Method directions, params and results.
         Direction,
         ThreadReadParams, TurnStartParams, TurnStartResult, TurnInterruptParams, TurnNotification,

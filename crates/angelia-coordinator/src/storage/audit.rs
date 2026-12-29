@@ -97,11 +97,15 @@ pub enum AuditAction {
     /// a nonce, came too often, came from a client that cannot sign, or
     /// altered the binding of ADR 0072.
     SigningRejected,
+    /// A user's answer with a scope other than `once` became an approval rule.
+    RuleCreated,
+    /// A user revoked an approval rule.
+    RuleRevoked,
 }
 
 impl AuditAction {
     /// Every action, so the shared tests can check that each backend stores each one.
-    pub const ALL: [AuditAction; 18] = [
+    pub const ALL: [AuditAction; 20] = [
         AuditAction::ApprovalAllowed,
         AuditAction::ApprovalRejected,
         AuditAction::SigningRequested,
@@ -120,6 +124,8 @@ impl AuditAction {
         AuditAction::PasskeyRegistered,
         AuditAction::PasskeyRemoved,
         AuditAction::SigningRejected,
+        AuditAction::RuleCreated,
+        AuditAction::RuleRevoked,
     ];
 
     /// The name stored in the database.
@@ -143,6 +149,8 @@ impl AuditAction {
             AuditAction::PasskeyRegistered => "passkey_registered",
             AuditAction::PasskeyRemoved => "passkey_removed",
             AuditAction::SigningRejected => "signing_rejected",
+            AuditAction::RuleCreated => "rule_created",
+            AuditAction::RuleRevoked => "rule_revoked",
         }
     }
 
@@ -166,6 +174,8 @@ impl AuditAction {
             "passkey_registered" => AuditAction::PasskeyRegistered,
             "passkey_removed" => AuditAction::PasskeyRemoved,
             "signing_rejected" => AuditAction::SigningRejected,
+            "rule_created" => AuditAction::RuleCreated,
+            "rule_revoked" => AuditAction::RuleRevoked,
             _ => return None,
         })
     }
@@ -189,6 +199,9 @@ pub enum AuditSubject {
     /// A passkey of ADR 0050, by its credential id. The log stores the id
     /// in unpadded base64url, and only for a passkey the coordinator holds.
     Passkey(Vec<u8>),
+    /// An approval rule of ADR 0019, by its id, which stays in the log after
+    /// the rule is revoked.
+    Rule(RuleId),
 }
 
 /// One row of the audit log.
@@ -373,6 +386,11 @@ impl<'a> From<&'a AuditSubject> for SubjectColumns<'a> {
                 id: Cow::Owned(Base64UrlUnpadded::encode_string(id)),
                 thread: None,
             },
+            AuditSubject::Rule(id) => Self {
+                kind: "rule",
+                id: Cow::Borrowed(id.as_str()),
+                thread: None,
+            },
         }
     }
 }
@@ -491,6 +509,7 @@ pub(super) fn audit_event_from_row(
                 .ok_or_else(|| undecodable(format!("audit subject join token `{subject_id}`")))?,
         ),
         ("tenant", None) => AuditSubject::Tenant(TenantId(subject_id)),
+        ("rule", None) => AuditSubject::Rule(RuleId(subject_id)),
         ("passkey", None) => AuditSubject::Passkey(
             Base64UrlUnpadded::decode_vec(&subject_id)
                 .map_err(|_| undecodable(format!("audit subject passkey `{subject_id}`")))?,

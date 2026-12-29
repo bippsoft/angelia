@@ -8,6 +8,7 @@
 
 use std::collections::HashMap;
 
+use angelia_protocol::approval::{RuleCall, is_relative_path};
 use angelia_protocol::session::{
     Diff, FileChange, FileChangeKind, Item, ItemContent, ItemId, ItemStatus, TodoEntry, TodoList,
     TodoStatus, ToolCall, ToolKind, Turn, TurnId, TurnStatus, Usage,
@@ -586,6 +587,37 @@ impl Mapper {
             .find_map(|root| path.strip_prefix(root.as_str())?.strip_prefix('/'))
             .unwrap_or(path)
             .to_owned()
+    }
+
+    /// What a tool call acts on, which approval rules match against. A file
+    /// tool names its file when the file lies in the workspace, `Bash` is
+    /// named by its command line alone, and any other call by its input.
+    pub fn rule_call(&self, name: &str, input: &Value) -> RuleCall {
+        let member = |key: &str| input.get(key).and_then(Value::as_str);
+        let file = match name {
+            "Read" | "Write" | "Edit" | "MultiEdit" => member("file_path"),
+            "NotebookEdit" => member("notebook_path"),
+            _ => None,
+        };
+        let paths = file
+            .and_then(|path| {
+                self.roots
+                    .iter()
+                    .find_map(|root| path.strip_prefix(root.as_str())?.strip_prefix('/'))
+            })
+            .filter(|path| is_relative_path(path))
+            .map(str::to_owned)
+            .into_iter()
+            .collect();
+        let input = match (name, member("command")) {
+            ("Bash", Some(command)) => json!({"command": command}),
+            _ => input.clone(),
+        };
+        RuleCall {
+            tool: name.to_owned(),
+            input,
+            paths,
+        }
     }
 
     /// The one-line target of a tool call.

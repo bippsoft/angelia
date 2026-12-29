@@ -4,15 +4,15 @@
 use std::collections::BTreeMap;
 
 use angelia_codex_protocol as codex;
-use angelia_protocol::approval::{
-    ApprovalOption, ApprovalOptionKind, ApprovalPrompt, ApprovalScope,
-};
+use angelia_protocol::approval::{ApprovalOption, ApprovalOptionKind, ApprovalPrompt, RuleCall};
 use angelia_protocol::ask::{Choice, Question};
 use angelia_protocol::session::{
     Approval, AskForm, Diff, FileChange, FileChangeKind, Item, ItemContent, ItemStatus, ToolCall,
     ToolKind,
 };
 use serde_json::{Value, json};
+
+use crate::approval;
 
 /// The workspace path and its canonical form, since Codex reports paths
 /// with symbolic links resolved.
@@ -80,11 +80,36 @@ pub(super) fn file_change_decision(item: &Item) -> codex::FileChangeApprovalDeci
     }
 }
 
-/// The scopes an answer may take. Approval rules are not stored yet, so
-/// every answer covers the one call.
-fn scopes() -> Vec<ApprovalScope> {
-    vec![ApprovalScope::Once]
+/// What a command that waits for approval acts on, which approval rules
+/// match against. The command line alone names it.
+pub(super) fn command_call(params: &codex::CommandExecutionRequestApprovalParams) -> RuleCall {
+    RuleCall {
+        tool: COMMAND.to_owned(),
+        input: json!({"command": params.command}),
+        paths: Vec::new(),
+    }
 }
+
+/// What a file change that waits for approval acts on, which is the files
+/// of its diff item.
+pub(super) fn file_change_call(call: Option<&Item>) -> RuleCall {
+    let paths = match call.map(|item| &item.content) {
+        Some(ItemContent::Diff(diff)) => diff
+            .changes
+            .iter()
+            .map(|change| change.path.clone())
+            .collect(),
+        _ => Vec::new(),
+    };
+    RuleCall {
+        tool: FILE_CHANGE.to_owned(),
+        input: json!({}),
+        paths,
+    }
+}
+
+const COMMAND: &str = "commandExecution";
+const FILE_CHANGE: &str = "fileChange";
 
 fn option(id: &str, label: impl Into<String>, kind: ApprovalOptionKind) -> ApprovalOption {
     ApprovalOption {
@@ -97,6 +122,7 @@ fn option(id: &str, label: impl Into<String>, kind: ApprovalOptionKind) -> Appro
 pub(super) fn command_prompt(
     params: &codex::CommandExecutionRequestApprovalParams,
     call: Option<&Item>,
+    rule: &RuleCall,
 ) -> ApprovalPrompt {
     let mut options = vec![
         option("accept", "Yes", ApprovalOptionKind::AllowOnce),
@@ -133,17 +159,18 @@ pub(super) fn command_prompt(
         .unwrap_or_else(|| "a command".to_owned());
     ApprovalPrompt {
         call: call.map_or_else(|| params.item_id.as_str().into(), |item| item.id.clone()),
-        tool: "commandExecution".to_owned(),
+        tool: COMMAND.to_owned(),
         title,
         reason: params.reason.clone(),
         options,
-        scopes: scopes(),
+        scopes: approval::scopes(rule),
     }
 }
 
 pub(super) fn file_change_prompt(
     params: &codex::FileChangeRequestApprovalParams,
     call: Option<&Item>,
+    rule: &RuleCall,
 ) -> ApprovalPrompt {
     let options = vec![
         option("accept", "Yes", ApprovalOptionKind::AllowOnce),
@@ -161,13 +188,13 @@ pub(super) fn file_change_prompt(
     ];
     ApprovalPrompt {
         call: call.map_or_else(|| params.item_id.as_str().into(), |item| item.id.clone()),
-        tool: "fileChange".to_owned(),
+        tool: FILE_CHANGE.to_owned(),
         title: call
             .and_then(title)
             .unwrap_or_else(|| "file changes".to_owned()),
         reason: params.reason.clone(),
         options,
-        scopes: scopes(),
+        scopes: approval::scopes(rule),
     }
 }
 

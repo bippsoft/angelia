@@ -65,6 +65,38 @@
               "scopes": [
                 {
                   "type": "once"
+                },
+                {
+                  "type": "task",
+                  "target": {
+                    "type": "file",
+                    "tool": "Write",
+                    "path": "notes.md"
+                  }
+                },
+                {
+                  "type": "task",
+                  "target": {
+                    "type": "directory",
+                    "tool": "Write",
+                    "path": "."
+                  }
+                },
+                {
+                  "type": "repository",
+                  "target": {
+                    "type": "file",
+                    "tool": "Write",
+                    "path": "notes.md"
+                  }
+                },
+                {
+                  "type": "repository",
+                  "target": {
+                    "type": "directory",
+                    "tool": "Write",
+                    "path": "."
+                  }
                 }
               ]
             },
@@ -119,6 +151,38 @@
               "scopes": [
                 {
                   "type": "once"
+                },
+                {
+                  "type": "task",
+                  "target": {
+                    "type": "file",
+                    "tool": "Edit",
+                    "path": "notes.md"
+                  }
+                },
+                {
+                  "type": "task",
+                  "target": {
+                    "type": "directory",
+                    "tool": "Edit",
+                    "path": "."
+                  }
+                },
+                {
+                  "type": "repository",
+                  "target": {
+                    "type": "file",
+                    "tool": "Edit",
+                    "path": "notes.md"
+                  }
+                },
+                {
+                  "type": "repository",
+                  "target": {
+                    "type": "directory",
+                    "tool": "Edit",
+                    "path": "."
+                  }
                 }
               ]
             },

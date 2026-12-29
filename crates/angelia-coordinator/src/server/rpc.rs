@@ -15,10 +15,11 @@
 //!   tenant are invalid requests. Each answer echoes the request id and the
 //!   kind when the text still names them, and `null` and an empty kind when
 //!   it does not.
-//! - **Methods.** The coordinator answers `account/session`. The task
-//!   methods need storage, so they come back as a [`Call`] that the
-//!   connection runs with [`super::tasks`]. A method whose direction is
-//!   `client_to_daemon` or `daemon_to_client` is routed. Every other request
+//! - **Methods.** The coordinator answers `account/session`. The task and
+//!   rule methods need storage, so they come back as a [`Call`] that the
+//!   connection runs with [`super::tasks`] or [`super::rules`]. A method
+//!   whose direction is `client_to_daemon` or `daemon_to_client` is
+//!   routed. Every other request
 //!   is answered with method not found, and other notifications and
 //!   responses from a client are ignored, `task/changed` among them.
 
@@ -156,7 +157,7 @@ fn answer(text: &str, envelope: Envelope, session: &AccountSession) -> Handled {
                 ),
             ),
         )
-    } else if super::tasks::handles(&request.method) {
+    } else if super::tasks::handles(&request.method) || super::rules::handles(&request.method) {
         drop(entered);
         return Handled::Call(Call {
             routing,

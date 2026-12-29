@@ -91,6 +91,12 @@ struct Setup {
     notices: broadcast::Receiver<String>,
     /// The states reported to the coordinator, in order.
     reported: Vec<String>,
+    /// The rule the next `rule/match` finds.
+    rule: Option<Value>,
+    /// The params of each `rule/match`, in order.
+    matched: Vec<Value>,
+    /// The params of each `approval/report`, in order.
+    approvals: Vec<Value>,
 }
 
 impl Setup {
@@ -125,6 +131,9 @@ impl Setup {
             sessions,
             notices,
             reported: Vec::new(),
+            rule: None,
+            matched: Vec::new(),
+            approvals: Vec::new(),
         }
     }
 
@@ -196,6 +205,20 @@ impl Setup {
             return None;
         }
         if method == "agent/status" {
+            return None;
+        }
+        // The coordinator's part under ADR 0081, which finds no rule unless
+        // the test set one.
+        if method == "rule/match" {
+            let id = Id::from(payload["id"].as_str().unwrap());
+            let rule = self.rule.take().unwrap_or(Value::Null);
+            self.matched.push(payload["params"].clone());
+            self.sessions
+                .respond(Response::result(id, json!({"rule": rule})));
+            return None;
+        }
+        if method == "approval/report" {
+            self.approvals.push(payload["params"].clone());
             return None;
         }
         assert_eq!(envelope["routing"]["thread"], "ta-1", "{envelope}");
@@ -357,7 +380,21 @@ async fn a_command_approval_reaches_the_client_and_its_answer_runs_the_command()
     assert_eq!(prompt["tool"], "commandExecution");
     assert_eq!(prompt["title"], "ls");
     assert_eq!(prompt["reason"], "List the workspace");
-    assert_eq!(prompt["scopes"], json!([{"type": "once"}]));
+    let ls = json!({"type": "call", "tool": "commandExecution", "input": {"command": "ls"}});
+    assert_eq!(
+        prompt["scopes"],
+        json!([
+            {"type": "once"},
+            {"type": "task", "target": ls},
+            {"type": "repository", "target": ls},
+        ])
+    );
+    assert_eq!(
+        setup.matched,
+        [
+            json!({"task": "ta-1", "item": params["item"], "call": {"tool": "commandExecution", "input": {"command": "ls"}}})
+        ]
+    );
     let options: Vec<&str> = prompt["options"]
         .as_array()
         .unwrap()
@@ -375,6 +412,7 @@ async fn a_command_approval_reaches_the_client_and_its_answer_runs_the_command()
     assert_eq!(of_type(&pending, "approval")[0]["status"], "pending");
     assert_eq!(params["item"], of_type(&pending, "approval")[0]["id"]);
 
+    let reply_id = reply.id.clone();
     reply.send(once("accept")).unwrap();
     let thread = setup.completed().await;
     assert_eq!(thread.turns[0].status, TurnStatus::Completed);
@@ -395,6 +433,51 @@ async fn a_command_approval_reaches_the_client_and_its_answer_runs_the_command()
     assert_eq!(calls[1]["content"]["kind"], "read");
     assert_eq!(calls[1]["content"]["exit_code"], 1);
     assert_eq!(setup.reports(), ["running", "waiting", "running", "review"]);
+    assert_eq!(
+        setup.approvals,
+        [json!({
+            "task": "ta-1",
+            "item": params["item"],
+            "request": reply_id,
+            "effect": "allow",
+            "scope": {"type": "once"},
+        })]
+    );
+    setup.stop().await;
+}
+
+#[tokio::test]
+async fn a_rule_answers_a_command_without_asking() {
+    let mut setup = Setup::new();
+    let scope = json!({"type": "repository", "target": {"type": "call", "tool": "commandExecution", "input": {"command": "ls"}}});
+    setup.rule = Some(json!({
+        "id": "0190a8b4-0000-7000-8000-00000000r002",
+        "scope": scope,
+        "effect": "allow",
+        "task": "ta-0",
+        "daemon": "d-1",
+        "repository": "re-1",
+        "user": "0190a8b4-0000-7000-8000-000000000000",
+        "created_at": 1_800_000_000_000_u64,
+    }));
+    setup
+        .turn(
+            &fixture("command-approval"),
+            "List the files in the workspace.",
+        )
+        .await;
+    let thread = setup.completed().await;
+    assert_eq!(thread.turns[0].status, TurnStatus::Completed);
+    let items = items(&thread);
+    let approval = &of_type(&items, "approval")[0];
+    assert_eq!(approval["status"], "completed");
+    assert_eq!(
+        approval["content"]["decision"],
+        json!({"option": "accept", "scope": scope, "rule": "0190a8b4-0000-7000-8000-00000000r002"})
+    );
+    assert_eq!(of_type(&items, "tool_call")[0]["status"], "completed");
+    assert_eq!(setup.matched.len(), 1);
+    assert_eq!(setup.approvals, Vec::<Value>::new());
     setup.stop().await;
 }
 
@@ -832,7 +915,7 @@ fn an_amendment_option_names_its_prefix() {
         "command": "cargo test -p x", "proposedExecpolicyAmendment": ["cargo", "test"],
     }))
     .unwrap();
-    let prompt = command_prompt(&params, None);
+    let prompt = command_prompt(&params, None, &command_call(&params));
     let ids: Vec<&str> = prompt.options.iter().map(|o| o.id.as_str()).collect();
     assert_eq!(
         ids,

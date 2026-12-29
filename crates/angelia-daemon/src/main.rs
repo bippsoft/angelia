@@ -7,6 +7,7 @@ use clap::{Args, Parser, Subcommand};
 use url::Url;
 
 mod agent;
+mod approval;
 mod client;
 mod dial;
 mod enroll;

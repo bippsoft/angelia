@@ -34,9 +34,9 @@ use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 
 use angelia_codex_protocol as codex;
 use angelia_protocol::agent::AgentStop;
-use angelia_protocol::approval::{ApprovalDecision, ApprovalParams};
+use angelia_protocol::approval::{ApprovalDecision, ApprovalParams, ApprovalPrompt, RuleCall};
 use angelia_protocol::ask::AskParams;
-use angelia_protocol::method::{ApprovalRequest, AskRequest};
+use angelia_protocol::method::AskRequest;
 use angelia_protocol::session::{
     Approval, AskForm, Item, ItemContent, ItemId, ItemStatus, TodoEntry, TodoList, TodoStatus,
     Turn, TurnId, TurnStatus, Usage,
@@ -52,6 +52,7 @@ use tokio::sync::{oneshot, watch};
 use tokio::task::AbortHandle;
 
 use super::{Agent, Exit, Launch, Supervisor};
+use crate::approval;
 use crate::session::{Adapter, Recorder, TurnContext};
 
 mod map;
@@ -59,8 +60,8 @@ mod map;
 #[cfg(test)]
 use map::relative;
 use map::{
-    changes, command_decision, command_prompt, content, file_change_decision, file_change_prompt,
-    input_answers, item_id, questions, roots,
+    changes, command_call, command_decision, command_prompt, content, file_change_call,
+    file_change_decision, file_change_prompt, input_answers, item_id, questions, roots,
 };
 
 /// The name the daemon gives the App Server in `initialize`.
@@ -903,19 +904,24 @@ fn open(server: &Arc<Server>, id: codex::RequestId, pending: Pending) {
         server.item_status(&mut state, call, ItemStatus::Pending);
     }
     let item_id = server.recorder.item_id();
-    let content = match &pending {
-        Pending::Command(params) => ItemContent::Approval(Approval {
-            prompt: command_prompt(params, call_item.as_ref()),
-            decision: None,
-        }),
-        Pending::FileChange(params) => ItemContent::Approval(Approval {
-            prompt: file_change_prompt(params, call_item.as_ref()),
-            decision: None,
-        }),
-        Pending::Input(params) => ItemContent::AskForm(AskForm {
-            questions: questions(params),
-            answers: None,
-        }),
+    let (content, rule) = match &pending {
+        Pending::Command(params) => {
+            let rule = command_call(params);
+            let prompt = command_prompt(params, call_item.as_ref(), &rule);
+            (approval_content(prompt), Some(rule))
+        }
+        Pending::FileChange(params) => {
+            let rule = file_change_call(call_item.as_ref());
+            let prompt = file_change_prompt(params, call_item.as_ref(), &rule);
+            (approval_content(prompt), Some(rule))
+        }
+        Pending::Input(params) => (
+            ItemContent::AskForm(AskForm {
+                questions: questions(params),
+                answers: None,
+            }),
+            None,
+        ),
     };
     let item = Item {
         id: item_id,
@@ -941,14 +947,15 @@ fn open(server: &Arc<Server>, id: codex::RequestId, pending: Pending) {
         turn,
         item,
         call,
-        pending,
+        (pending, rule),
     ));
     if let Some(open) = state.open.get_mut(&key) {
         open.abort = Some(task.abort_handle());
     }
 }
 
-/// Asks the clients, records the answer and passes it to the server.
+/// Asks the clients, records the answer and passes it to the server. The
+/// pending request comes with the call an approval rule can answer.
 async fn ask(
     server: Arc<Server>,
     id: codex::RequestId,
@@ -956,18 +963,18 @@ async fn ask(
     turn: TurnId,
     item: Item,
     call: Option<String>,
-    pending: Pending,
+    (pending, rule): (Pending, Option<RuleCall>),
 ) {
-    let answer = match &item.content {
-        ItemContent::Approval(approval) => {
+    let answer = match (&item.content, &rule) {
+        (ItemContent::Approval(approval), Some(rule)) => {
             let params = ApprovalParams {
                 turn: turn.clone(),
                 item: item.id.clone(),
                 prompt: approval.prompt.clone(),
             };
-            Answer::Approval(server.recorder.request::<ApprovalRequest>(&params).await)
+            Answer::Approval(approval::approve(&server.recorder, &params, rule).await)
         }
-        ItemContent::AskForm(form) => {
+        (ItemContent::AskForm(form), _) => {
             let params = AskParams {
                 turn: turn.clone(),
                 item: item.id.clone(),
@@ -1025,20 +1032,7 @@ fn settle(
     let (status, content, accepted) = match (answer, item.content) {
         (Answer::Approval(answer), ItemContent::Approval(approval)) => {
             let prompt = approval.prompt;
-            let decision = answer
-                .ok()
-                .filter(|answer| {
-                    prompt
-                        .options
-                        .iter()
-                        .any(|option| option.id == answer.option)
-                        && prompt.scopes.contains(&answer.scope)
-                })
-                .map(|answer| ApprovalDecision {
-                    option: answer.option,
-                    scope: answer.scope,
-                    rule: None,
-                });
+            let decision = answer.ok();
             let accepted = decision
                 .as_ref()
                 .is_some_and(|decision| decision.option.starts_with("accept"));
@@ -1072,6 +1066,13 @@ fn settle(
     Some(item)
 }
 
+fn approval_content(prompt: ApprovalPrompt) -> ItemContent {
+    ItemContent::Approval(Approval {
+        prompt,
+        decision: None,
+    })
+}
+
 fn answered_status(answered: bool) -> ItemStatus {
     if answered {
         ItemStatus::Completed
@@ -1081,7 +1082,7 @@ fn answered_status(answered: bool) -> ItemStatus {
 }
 
 enum Answer {
-    Approval(Result<angelia_protocol::approval::ApprovalResponse, ErrorObject>),
+    Approval(Result<ApprovalDecision, approval::Refused>),
     Ask(Result<angelia_protocol::ask::AskResponse, ErrorObject>),
 }
 

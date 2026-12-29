@@ -47,13 +47,20 @@
 //! | `review/read` | request | client to daemon | [`ReviewReadParams`] | [`Review`] |
 //! | `review/save` | request | client to daemon | [`ReviewSaveParams`] | [`Review`] |
 //! | `review/submit` | request | client to daemon | [`ReviewSubmitParams`] | [`ReviewSubmitResult`] |
+//! | `rule/match` | request | daemon to coordinator | [`RuleMatchParams`] | [`RuleMatchResult`] |
+//! | `approval/report` | notification | daemon to coordinator | [`ApprovalReport`] | |
+//! | `rule/list` | request | client to coordinator | [`RuleListParams`] | [`RuleListResult`] |
+//! | `rule/revoke` | request | client to coordinator | [`RuleRevokeParams`] | `null` |
 
 use schemars::JsonSchema;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
 use crate::agent::{AgentStatus, TaskArchived, TaskReport};
-use crate::approval::{ApprovalParams, ApprovalResponse};
+use crate::approval::{
+    ApprovalParams, ApprovalReport, ApprovalResponse, RuleListParams, RuleListResult,
+    RuleMatchParams, RuleMatchResult, RuleRevokeParams,
+};
 use crate::ask::{AskParams, AskResponse};
 use crate::environment::{
     Environment, EnvironmentListParams, EnvironmentListResult, EnvironmentResolveParams,
@@ -139,6 +146,10 @@ pub fn direction(name: &str) -> Option<Direction> {
         ReviewRead::NAME => ReviewRead::DIRECTION,
         ReviewSave::NAME => ReviewSave::DIRECTION,
         ReviewSubmit::NAME => ReviewSubmit::DIRECTION,
+        RuleMatch::NAME => RuleMatch::DIRECTION,
+        ApprovalReportNotice::NAME => ApprovalReportNotice::DIRECTION,
+        RuleList::NAME => RuleList::DIRECTION,
+        RuleRevoke::NAME => RuleRevoke::DIRECTION,
         _ => return None,
     })
 }
@@ -410,6 +421,29 @@ method! {
     ReviewSubmit = "review/submit", request ReviewSubmitParams => ReviewSubmitResult, ClientToDaemon
 }
 
+method! {
+    /// Asks the coordinator for an approval rule that answers a call, which
+    /// the coordinator writes to the audit log before it answers.
+    RuleMatch = "rule/match", request RuleMatchParams => RuleMatchResult, DaemonToCoordinator
+}
+
+method! {
+    /// Reports a user's answer to an approval request, which the
+    /// coordinator audits and, for a scope other than `once`, stores as a
+    /// rule.
+    ApprovalReportNotice = "approval/report", notification ApprovalReport, DaemonToCoordinator
+}
+
+method! {
+    /// Lists the approval rules of the tenant.
+    RuleList = "rule/list", request RuleListParams => RuleListResult, ClientToCoordinator
+}
+
+method! {
+    /// Removes an approval rule, so it answers no later call.
+    RuleRevoke = "rule/revoke", request RuleRevokeParams => (), ClientToCoordinator
+}
+
 /// The params of `thread/read`. The thread is `routing.thread`.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct ThreadReadParams {}
@@ -569,6 +603,10 @@ mod tests {
             ReviewRead::NAME,
             ReviewSave::NAME,
             ReviewSubmit::NAME,
+            RuleMatch::NAME,
+            ApprovalReportNotice::NAME,
+            RuleList::NAME,
+            RuleRevoke::NAME,
         ];
         assert_eq!(
             names,
@@ -607,6 +645,10 @@ mod tests {
                 "review/read",
                 "review/save",
                 "review/submit",
+                "rule/match",
+                "approval/report",
+                "rule/list",
+                "rule/revoke",
             ]
         );
     }
@@ -673,6 +715,10 @@ mod tests {
             request::<ReviewRead>(),
             request::<ReviewSave>(),
             request::<ReviewSubmit>(),
+            request::<RuleMatch>(),
+            notification::<ApprovalReportNotice>(),
+            request::<RuleList>(),
+            request::<RuleRevoke>(),
         ];
         for (name, _, bound) in bound {
             assert_eq!(direction(name), Some(bound), "{name}");
@@ -762,6 +808,36 @@ mod tests {
             questions: Vec::new(),
         };
         assert_eq!(request_round_trip::<AskRequest>(&ask), ask);
+        let matching = RuleMatchParams {
+            task: "ta-1".into(),
+            item: "it-2".into(),
+            call: crate::approval::RuleCall {
+                tool: "Edit".into(),
+                input: serde_json::json!({"file_path": "src/main.rs"}),
+                paths: vec!["src/main.rs".into()],
+            },
+        };
+        assert_eq!(request_round_trip::<RuleMatch>(&matching), matching);
+        let report = ApprovalReport {
+            task: "ta-1".into(),
+            item: "it-2".into(),
+            request: Id::from("da-1"),
+            client: Some("c-1".into()),
+            effect: crate::approval::RuleEffect::Allow,
+            scope: ApprovalScope::Once,
+        };
+        assert_eq!(
+            notification_round_trip::<ApprovalReportNotice>(&report),
+            report
+        );
+        assert_eq!(
+            request_round_trip::<RuleList>(&RuleListParams {}),
+            RuleListParams {}
+        );
+        let revoke = RuleRevokeParams {
+            rule: "rule-1".into(),
+        };
+        assert_eq!(request_round_trip::<RuleRevoke>(&revoke), revoke);
         assert_eq!(
             request_round_trip::<AccountSessionRead>(&AccountSessionParams {}),
             AccountSessionParams {}

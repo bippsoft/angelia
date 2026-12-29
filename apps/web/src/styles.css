@@ -1536,3 +1536,21 @@ dialog::backdrop {
   gap: 6px;
   min-height: 44px;
 }
+
+/* Why a landing stopped, under ADR 0085, kept on the task until the next
+   landing starts. */
+.landing-stopped {
+  border-color: var(--color-warning);
+}
+
+.landing-stopped h3 {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--color-warning);
+}
+
+.landing-stopped p {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}

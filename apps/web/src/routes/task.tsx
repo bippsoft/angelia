@@ -5,6 +5,7 @@ import { useEffect } from "react";
 import { useLayout } from "../layout.ts";
 import { openTask, TASK_STATES, useTasks } from "../tasks.ts";
 import { Chat } from "./chat.tsx";
+import { LandingStopped } from "./landing-stopped.tsx";
 import { Preparation } from "./preparation.tsx";
 
 /**
@@ -37,6 +38,7 @@ export function TaskPage() {
   return (
     <section className="task-page" aria-label="Session">
       <Preparation taskId={task.id} />
+      <LandingStopped task={task} />
       <Chat task={task} />
       {details && (
         <dl aria-label="Task">

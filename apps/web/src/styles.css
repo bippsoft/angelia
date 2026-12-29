@@ -1267,3 +1267,115 @@ dialog::backdrop {
 .turn[data-status="failed"] .turn-end {
   color: var(--color-danger);
 }
+
+/*
+ * The signing screen of ADR 0079 and the banner of each request waiting on
+ * this device. A blocked request takes the danger token.
+ */
+.signing-requests {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.signing-requests .icon {
+  vertical-align: -2px;
+}
+
+.signing {
+  margin: -18px -20px;
+}
+
+.signing-body {
+  display: grid;
+  gap: 12px;
+  padding: 14px 16px;
+}
+
+.signing .panel {
+  display: grid;
+  gap: 8px;
+}
+
+.signing .panel h3 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.signing .panel.failure {
+  border-color: var(--color-danger);
+}
+
+.signing .panel.failure h3,
+.signing[data-blocked] .phase {
+  color: var(--color-danger);
+}
+
+.signing .panel ul {
+  margin: 0;
+  padding-left: 1.25rem;
+}
+
+.signing .fact {
+  display: contents;
+}
+
+.signing pre {
+  margin: 0;
+  max-height: 24rem;
+  overflow: auto;
+  background: var(--color-layer_2);
+  border: 1px solid var(--color-border_2);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.signing pre.message {
+  padding: 8px 10px;
+}
+
+.signing pre > span {
+  display: block;
+  padding: 0 10px;
+}
+
+.signing [data-line="added"] {
+  background: var(--color-added);
+}
+
+.signing [data-line="removed"] {
+  background: var(--color-removed);
+}
+
+.signing [data-line="hunk"] {
+  color: var(--color-muted);
+}
+
+.signing-file {
+  display: grid;
+  gap: 4px;
+}
+
+.signing details pre {
+  margin-top: 8px;
+  padding: 8px 10px;
+}
+
+.signing summary {
+  cursor: pointer;
+}
+
+.signing .actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.signing .actions button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 44px;
+}

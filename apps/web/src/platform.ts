@@ -17,6 +17,12 @@ export interface Platform {
   connect: Connect;
   /** Whether WebAuthn can run here, which ADR 0053 rules out on desktop. */
   passkeys: boolean;
+  /**
+   * Whether the page reviews `signing/request`, which ADR 0072 relays to
+   * native clients alone. The web client can review a change but has no
+   * signing screen and no signing action.
+   */
+  signing: boolean;
   /** Shows a native notification, where the platform has them. */
   notify?: (title: string, body: string) => void;
 }
@@ -81,6 +87,7 @@ function browser(): Platform {
     websocketUrl: api.websocketUrl(window.location),
     connect: browserConnect,
     passkeys: true,
+    signing: false,
   };
 }
 
@@ -90,6 +97,7 @@ function desktop(): Platform {
     websocketUrl: "angelia-desktop:coordinator",
     connect: desktopConnect,
     passkeys: false,
+    signing: true,
     notify: (title, body) => {
       invoke("notify", { title, body }).catch((error: unknown) =>
         console.warn("the notification failed:", error),
@@ -108,8 +116,8 @@ const TURN_ENDS: Record<TurnStatus, string> = {
 };
 
 /**
- * Raises a notification for each approval request and each finished turn
- * while the window is in the background.
+ * Raises a notification for each approval request, each signing request and
+ * each finished turn while the window is in the background.
  */
 export function notifyFrom(client: ProtocolClient): void {
   const notify = platform.notify;
@@ -117,6 +125,9 @@ export function notifyFrom(client: ProtocolClient): void {
   const background = () => !document.hasFocus();
   client.observe("approval/request", ({ prompt }) => {
     if (background()) notify("Approval needed", prompt.title);
+  });
+  client.observe("signing/request", ({ binding }) => {
+    if (background()) notify("Signature requested", binding.target);
   });
   client.on("turn/completed", ({ turn }) => {
     if (background()) notify(TURN_ENDS[turn.status], turn.error ?? turn.id);

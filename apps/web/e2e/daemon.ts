@@ -108,6 +108,21 @@ export class FakeDaemon {
     });
   }
 
+  get tenant(): string {
+    return this.#tenant;
+  }
+
+  /**
+   * Sends a request to the clients of the tenant, with `id` as its JSON-RPC
+   * id and its `routing.request`, as `signing/request` uses its nonce.
+   */
+  request(method: string, params: unknown, id: string): void {
+    this.#send(
+      { tenant: this.#tenant, daemon: this.id, kind: method, request: id },
+      { jsonrpc: "2.0", id, method, params },
+    );
+  }
+
   /** Sends a notification to every client of the tenant, on `thread` if given. */
   notify(method: string, params: unknown, thread?: string): void {
     this.#send(

@@ -48,6 +48,7 @@ import { resetTasks, TASK_STATES, useTasks } from "../tasks.ts";
 import { SessionFooter } from "./footer.tsx";
 import { Inspector } from "./inspector.tsx";
 import { SettingsNav } from "./settings.tsx";
+import { SigningRequests } from "./signing.tsx";
 import { Sidebar } from "./sidebar.tsx";
 
 /**
@@ -184,6 +185,7 @@ export function Shell() {
           </p>
         )}
         <Problems />
+        <SigningRequests />
         <div className="view">
           {blocked === undefined ? (
             <Outlet />

@@ -8,6 +8,7 @@
 // | `/new` | The new task form |
 // | `/tasks/$taskId` | One task, opened from the session sidebar |
 // | `/tasks/$taskId/environment` | The task environment of ADR 0073 |
+// | `/signing/$nonce` | A signing request of ADR 0079, filled on the desktop app alone |
 // | `/settings` | Settings, Appearance |
 import { PROTOCOL_VERSION } from "@angelia/client";
 import type { QueryClient } from "@tanstack/react-query";
@@ -33,6 +34,7 @@ import { VersionMismatch } from "./messages.ts";
 import { NotFound, Root, RootError } from "./routes/root.tsx";
 import { AppearancePage } from "./routes/settings.tsx";
 import { SetupPage } from "./routes/setup.tsx";
+import { SigningPage } from "./routes/signing.tsx";
 import { Shell, ShellError } from "./routes/shell.tsx";
 import { TaskPage } from "./routes/task.tsx";
 
@@ -150,6 +152,12 @@ const environmentRoute = createRoute({
   component: EnvironmentPage,
 });
 
+const signingRoute = createRoute({
+  getParentRoute: () => shellRoute,
+  path: "signing/$nonce",
+  component: SigningPage,
+});
+
 const settingsRoute = createRoute({
   getParentRoute: () => shellRoute,
   path: "settings",
@@ -164,6 +172,7 @@ const routeTree = rootRoute.addChildren([
     newTaskRoute,
     taskRoute,
     environmentRoute,
+    signingRoute,
     settingsRoute,
   ]),
 ]);

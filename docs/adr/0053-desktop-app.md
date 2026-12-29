@@ -3,6 +3,7 @@
 - Status: Accepted
 - Date: 2026-12-23
 - Amended: 2026-12-26, the notification switch and per-device settings in `client.json` under ADR 0060
+- Amended: 2026-12-29, the signing screen needs no command of its own under ADR 0079
 
 ## Context
 
@@ -50,6 +51,6 @@ Windows is a target of ADR 0006 and is not built yet. Adding it means adding its
 
 The coordinator needs no change for the desktop app, and nothing on it names the desktop origin. A session token lives only as long as the app process. Keeping it across restarts would put it in the operating system keychain, which this record leaves for later. The app loads `themes.json` from its own bundle, so themes a deployment supplies through `packages.web.withThemes` reach the desktop app only when the package is built from that themed build.
 
-The signing screen of #63 and the `gpg` signing of #64 add their own commands and name each one in `capabilities/main.json`, so the page gains exactly the access those issues need.
+The signing screen of #63 parses the payload in the page and adds no command, as [ADR 0079](0079-signing-screen.md) records. The `gpg` signing of #64 adds its own commands and names each one in `capabilities/main.json`, so the page gains exactly the access that issue needs.
 
 The `desktop` check compiles the whole Tauri graph whenever `apps/desktop/Cargo.lock` changes, and it rebuilds the app whenever the web build changes.

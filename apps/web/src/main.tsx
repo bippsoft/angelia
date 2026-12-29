@@ -13,6 +13,7 @@ import { initAppearance } from "./appearance.ts";
 import { listenForShortcuts } from "./commands.ts";
 import { queryClient } from "./connection.ts";
 import { router } from "./router.tsx";
+import { listenForSigning } from "./signing.ts";
 import "./styles.css";
 
 const root = document.getElementById("root");
@@ -22,6 +23,7 @@ if (root === null) {
 
 void initAppearance();
 listenForShortcuts();
+listenForSigning();
 
 createRoot(root).render(
   <StrictMode>

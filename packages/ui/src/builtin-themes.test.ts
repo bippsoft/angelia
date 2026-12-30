@@ -33,6 +33,21 @@ const SURFACES: Record<"foreground" | "muted", readonly ColorToken[]> = {
   muted: ["background", "layer_1", "layer_2", "selection"],
 };
 
+// A diff of ADR 0084 sets text and highlighted tokens on its fills.
+const DIFF_TEXT = [
+  "foreground",
+  "muted",
+  "accent_text",
+  "success",
+  "warning",
+  "danger",
+] as const satisfies readonly ColorToken[];
+
+const DIFF_FILLS = [
+  "added",
+  "removed",
+] as const satisfies readonly ColorToken[];
+
 const LAYERS = ["background", "layer_1", "layer_2", "layer_3"] as const;
 
 describe("built-in themes", () => {
@@ -76,6 +91,17 @@ describe("built-in themes", () => {
             assert.ok(
               ratio >= 4.5,
               `${text} on ${surface} is ${ratio.toFixed(2)} to 1`,
+            );
+          }
+        });
+
+      for (const fill of DIFF_FILLS)
+        test(`diff text reaches 4.5 to 1 on ${fill}`, () => {
+          for (const text of DIFF_TEXT) {
+            const ratio = contrast(theme.colors[text], theme.colors[fill]);
+            assert.ok(
+              ratio >= 4.5,
+              `${text} on ${fill} is ${ratio.toFixed(2)} to 1`,
             );
           }
         });

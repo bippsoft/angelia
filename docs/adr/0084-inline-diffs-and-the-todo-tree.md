@@ -2,6 +2,7 @@
 
 - Status: Accepted
 - Date: 2026-12-29
+- Amended: 2026-12-29, the text tokens on the diff fills of `clay-light` and `tokyo-night` in #177
 
 ## Context
 
@@ -51,4 +52,4 @@ The protocol does not change, and no adapter learns about abandoned steps. A ste
 
 `apps/web/e2e/chat.spec.ts` checks the `added`, `removed`, `accent_text`, `success` and `warning` tokens on a highlighted diff, a file without a grammar, the one plan of the `todo-write` fixture with its step colors, an abandoned step, and folding and unfolding a plan of nine steps. `packages/client/src/plan.test.ts` covers the fold of revisions.
 
-`builtin-themes.test.ts` checks text on the layers only, so no test checks the syntax tokens on `added` and `removed`. Measured on 2026-12-29, `foreground`, `muted`, `accent_text`, `success`, `warning` and `danger` reach 4.5 to 1 on `layer_1`, `added` and `removed` in ten of the twelve built-in themes. In `clay-light`, `muted`, `accent_text`, `success`, `warning` and `danger` fall to between 4.33 and 4.47 on `removed`. In `tokyo-night`, `accent_text` reaches 4.48 and `danger` 4.26 on `added`. A palette change that raises those values, and a test that holds them, are left to a later issue. The inspector's Plan section still reads No plan yet. It can take its steps from `planOf` when the issue that fills the inspector lands. The review view of #60 reuses `FileDiff` and its colors, and adds split mode, comments and lazy mounting as ADR 0049 describes.
+Measured on 2026-12-29, `foreground`, `muted`, `accent_text`, `success`, `warning` and `danger` reach 4.5 to 1 on `layer_1`, `added` and `removed` in ten of the twelve built-in themes. In `clay-light`, `muted`, `accent_text`, `success`, `warning` and `danger` fall to between 4.33 and 4.47 on `removed`. In `tokyo-night`, `accent_text` reaches 4.48 and `danger` 4.26 on `added`. Issue #177 moved the fills and left the text tokens alone, since they also color text on every layer. `clay-light` takes `removed` `#edd3d3`, which is `#ebcece` moved 10 percent toward `layer_1`, and its lowest text token, `success`, reaches 4.51 on it. `tokyo-night` takes `added` `#233a45`, which is the upstream `green2` at 22 percent over `bg` in place of 25 percent, and `danger` reaches 4.50 on it. `packages/ui/themes/README.md` records both departures. `builtin-themes.test.ts` checks the six text tokens on `added` and `removed` for every built-in theme, so a palette edit that drops one of them below 4.5 to 1 fails the `web-test` check. The inspector's Plan section still reads No plan yet. It can take its steps from `planOf` when the issue that fills the inspector lands. The review view of #60 reuses `FileDiff` and its colors, and adds split mode, comments and lazy mounting as ADR 0049 describes.

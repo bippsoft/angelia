@@ -71,6 +71,4 @@ unknown-git = "deny"
 # Nix sandbox with `cargo deny check advisories`.
 yanked = "deny"
 # ADR 0069 sets when an advisory may be ignored.
-ignore = [
-  { id = "RUSTSEC-2026-0724", reason = "tauri-plugin-notification 2.8.1 requires zbus ^5, which has no fixed release. Only its native notifications on the session bus are exposed. #159 removes this entry." },
-]
+ignore = []

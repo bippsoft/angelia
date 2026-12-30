@@ -1561,6 +1561,43 @@
       ],
       "type": "object"
     },
+    "LandingTarget": {
+      "description": "The result of `landing/target`.",
+      "properties": {
+        "parent": {
+          "description": "The full id of the commit at the tip of the target on `origin`. The\nrepository of the task holds it once the method answers, so\n`landing/start` can take it as the parent.",
+          "type": "string"
+        },
+        "target": {
+          "description": "The branch, as a full ref under `refs/heads/`.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "target",
+        "parent"
+      ],
+      "type": "object"
+    },
+    "LandingTargetParams": {
+      "description": "The params of `landing/target`, which reads the branch a landing of the\ntask fast-forwards and its tip on `origin` under ADR 0090.",
+      "properties": {
+        "target": {
+          "description": "The branch to read, as a full ref under `refs/heads/`. Without it\nthe daemon reads the branch that `HEAD` names on `origin`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "task": {
+          "$ref": "#/$defs/TaskId"
+        }
+      },
+      "required": [
+        "task"
+      ],
+      "type": "object"
+    },
     "Message": {
       "anyOf": [
         {

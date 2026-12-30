@@ -1,8 +1,10 @@
 //! Signing requests bound to the landing they sign, under ADR 0020 and
 //! ADR 0072.
 //!
-//! A client starts a landing with `landing/start`, and the daemon builds the
-//! commit of ADR 0067 and answers with the [`SigningBinding`] it chose. The
+//! A client reads the target and its tip on `origin` with `landing/target`
+//! under ADR 0090, so it can name the parent. It starts a landing with
+//! `landing/start`, and the daemon builds the commit of ADR 0067 and answers
+//! with the [`SigningBinding`] it chose. The
 //! daemon then sends `signing/request` with a [`SigningRequestParams`] to the
 //! native clients of the tenant, and its JSON-RPC id and `routing.request`
 //! are the nonce of the binding. A client that signs answers with a
@@ -29,6 +31,28 @@ pub struct CommitPerson {
     pub seconds: i64,
     /// The offset of the person's time zone east of UTC, in seconds.
     pub offset: i32,
+}
+
+/// The params of `landing/target`, which reads the branch a landing of the
+/// task fast-forwards and its tip on `origin` under ADR 0090.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct LandingTargetParams {
+    pub task: TaskId,
+    /// The branch to read, as a full ref under `refs/heads/`. Without it
+    /// the daemon reads the branch that `HEAD` names on `origin`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target: Option<String>,
+}
+
+/// The result of `landing/target`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct LandingTarget {
+    /// The branch, as a full ref under `refs/heads/`.
+    pub target: String,
+    /// The full id of the commit at the tip of the target on `origin`. The
+    /// repository of the task holds it once the method answers, so
+    /// `landing/start` can take it as the parent.
+    pub parent: String,
 }
 
 /// The params of `landing/start`.
@@ -176,6 +200,21 @@ mod tests {
             serde_json::to_value(SignatureHeader::Gpgsig).unwrap(),
             "gpgsig"
         );
+    }
+
+    #[test]
+    fn target_params_leave_out_a_missing_target() {
+        let params = LandingTargetParams {
+            task: "ta-1".into(),
+            target: None,
+        };
+        assert_eq!(
+            serde_json::to_value(&params).unwrap(),
+            json!({"task": "ta-1"})
+        );
+        let named: LandingTargetParams =
+            serde_json::from_value(json!({"task": "ta-1", "target": "refs/heads/dev"})).unwrap();
+        assert_eq!(named.target.as_deref(), Some("refs/heads/dev"));
     }
 
     #[test]

@@ -53,6 +53,7 @@
 //! | `rule/revoke` | request | client to coordinator | [`RuleRevokeParams`] | `null` |
 //! | `harness/list` | request | client to daemon | [`HarnessListParams`] | [`HarnessListResult`] |
 //! | `approval/declined` | notification | daemon to coordinator | [`ApprovalDeclined`] | |
+//! | `landing/target` | request | client to daemon | [`LandingTargetParams`] | [`LandingTarget`] |
 
 use schemars::JsonSchema;
 use serde::de::DeserializeOwned;
@@ -77,7 +78,8 @@ use crate::review::{
 };
 use crate::session::{Item, ItemId, Mode, Thread, Turn, TurnId};
 use crate::signing::{
-    LandingStartParams, SigningBinding, SigningReport, SigningRequestParams, SigningResult,
+    LandingStartParams, LandingTarget, LandingTargetParams, SigningBinding, SigningReport,
+    SigningRequestParams, SigningResult,
 };
 use crate::task::{
     Task, TaskChanged, TaskCreateParams, TaskListParams, TaskListResult, TaskUpdateParams,
@@ -155,6 +157,7 @@ pub fn direction(name: &str) -> Option<Direction> {
         RuleRevoke::NAME => RuleRevoke::DIRECTION,
         HarnessList::NAME => HarnessList::DIRECTION,
         ApprovalDeclinedNotice::NAME => ApprovalDeclinedNotice::DIRECTION,
+        LandingTargetRead::NAME => LandingTargetRead::DIRECTION,
         _ => return None,
     })
 }
@@ -461,6 +464,12 @@ method! {
     ApprovalDeclinedNotice = "approval/declined", notification ApprovalDeclined, DaemonToCoordinator
 }
 
+method! {
+    /// Reads the branch a landing of a task fast-forwards and its tip on
+    /// `origin`, and fetches the tip when the repository lacks it.
+    LandingTargetRead = "landing/target", request LandingTargetParams => LandingTarget, ClientToDaemon
+}
+
 /// The params of `thread/read`. The thread is `routing.thread`.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct ThreadReadParams {}
@@ -640,6 +649,7 @@ mod tests {
             RuleRevoke::NAME,
             HarnessList::NAME,
             ApprovalDeclinedNotice::NAME,
+            LandingTargetRead::NAME,
         ];
         assert_eq!(
             names,
@@ -684,6 +694,7 @@ mod tests {
                 "rule/revoke",
                 "harness/list",
                 "approval/declined",
+                "landing/target",
             ]
         );
     }
@@ -756,6 +767,7 @@ mod tests {
             request::<RuleRevoke>(),
             request::<HarnessList>(),
             notification::<ApprovalDeclinedNotice>(),
+            request::<LandingTargetRead>(),
         ];
         for (name, _, bound) in bound {
             assert_eq!(direction(name), Some(bound), "{name}");
@@ -1046,6 +1058,11 @@ mod tests {
             message: "Land the task.\n".into(),
         };
         assert_eq!(request_round_trip::<LandingStart>(&start), start);
+        let target = LandingTargetParams {
+            task: "ta-1".into(),
+            target: Some("refs/heads/main".into()),
+        };
+        assert_eq!(request_round_trip::<LandingTargetRead>(&target), target);
         let binding = SigningBinding {
             nonce: "0".repeat(32),
             tenant: "acme".into(),
@@ -1220,6 +1237,8 @@ mod tests {
         generator.subschema_for::<TaskReport>();
         generator.subschema_for::<TaskArchived>();
         generator.subschema_for::<LandingStartParams>();
+        generator.subschema_for::<LandingTargetParams>();
+        generator.subschema_for::<LandingTarget>();
         generator.subschema_for::<SigningBinding>();
         generator.subschema_for::<SigningRequestParams>();
         generator.subschema_for::<SigningResult>();
@@ -1282,6 +1301,8 @@ mod tests {
             "LandingStartParams = {author, committer, message, parent, target, task, tree}",
             "LandingStopCode = target_moved | checks_failed | checks_timed_out | push_refused | signature_rejected | signing_declined | no_forge | forge_failed | failed",
             "LandingStopped = {code, message}",
+            "LandingTarget = {parent, target}",
+            "LandingTargetParams = {target?, task}",
             "Mode = build | plan",
             "Question = {choices?, free_text?, header?, id, multiple?, recommended?, text}",
             "Repository = {id, packages?, path, shell?, vcs}",

@@ -652,6 +652,51 @@ async fn remote_tip(
     }))
 }
 
+/// The branch `requested`, or the branch `HEAD` names on the remote when it
+/// is `None`, with its tip there, for `landing/target` of ADR 0090. The
+/// repository at `dir` lacks that tip when the target moved since its last
+/// fetch, so it fetches the branch then, and the tip is in the repository
+/// once this returns. The error is the reason a client reads.
+pub async fn target_tip(
+    tools: &Tools,
+    dir: &str,
+    requested: Option<&str>,
+) -> Result<(String, String), String> {
+    let target = match requested {
+        Some(target) => target.to_owned(),
+        None => {
+            let args = ["ls-remote", "--symref", REMOTE, "HEAD"];
+            let listed = git(tools, dir, &args, NETWORK_TIMEOUT)
+                .await
+                .map_err(|error| error.to_string())?;
+            listed
+                .lines()
+                .find_map(|line| line.strip_prefix("ref: ")?.strip_suffix("\tHEAD"))
+                .filter(|reference| reference.starts_with("refs/heads/"))
+                .map(str::to_owned)
+                .ok_or_else(|| {
+                    format!("`{REMOTE}` names no branch as its `HEAD`, so name the target")
+                })?
+        }
+    };
+    let tip = remote_tip(tools, dir, &target)
+        .await
+        .map_err(|error| error.to_string())?
+        .ok_or_else(|| format!("`{REMOTE}` has no branch {target}"))?;
+    let object = format!("{tip}^{{commit}}");
+    let held = ["cat-file", "-e", object.as_str()];
+    if git(tools, dir, &held, LOCAL_TIMEOUT).await.is_err() {
+        let fetch = ["fetch", "--quiet", "--no-tags", REMOTE, target.as_str()];
+        git(tools, dir, &fetch, NETWORK_TIMEOUT)
+            .await
+            .map_err(|error| format!("cannot fetch {target} from `{REMOTE}`: {error}"))?;
+        git(tools, dir, &held, LOCAL_TIMEOUT).await.map_err(|_| {
+            format!("the fetch of {target} from `{REMOTE}` did not bring its tip {tip}")
+        })?;
+    }
+    Ok((target, tip))
+}
+
 /// Pushes `commit` to `reference` on the remote, leased on `expected`, so
 /// the push fails unless the remote holds `expected` there, or nothing
 /// when it is `None`.

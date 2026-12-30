@@ -32,6 +32,10 @@
 //! `landing/start` is refused while it runs. A failed `jj git import` after
 //! the target moved leaves the task `landed`, and `landing/start` and the
 //! next landing on the repository run the import again.
+//!
+//! [`target`] answers `landing/target` of ADR 0090 with the branch a
+//! landing fast-forwards and its tip on `origin`, which the client names as
+//! the parent of `landing/start`.
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
@@ -44,8 +48,8 @@ use angelia_protocol::method::{
     TaskReportNotice,
 };
 use angelia_protocol::signing::{
-    CommitPerson, LandingStartParams, SignatureHeader, SigningBinding, SigningOutcome,
-    SigningReport, SigningRequestParams, SigningResult,
+    CommitPerson, LandingStartParams, LandingTarget, LandingTargetParams, SignatureHeader,
+    SigningBinding, SigningOutcome, SigningReport, SigningRequestParams, SigningResult,
 };
 use angelia_protocol::task::{LandingStopCode, LandingStopped, TaskId, TaskState};
 use angelia_protocol::{
@@ -137,19 +141,7 @@ impl Signings {
                 format!("the task {} is landing already", params.task),
             ));
         }
-        let branch = params.target.strip_prefix("refs/heads/").unwrap_or("");
-        let format = ["check-ref-format", params.target.as_str()];
-        if branch.is_empty()
-            || (registry.tools())
-                .output_for("git", &format, &[], REF_TIMEOUT)
-                .await
-                .is_err()
-        {
-            return Err(refused(format!(
-                "`{}` is not the full name of a branch under `refs/heads/`",
-                params.target
-            )));
-        }
+        check_target(registry, &params.target).await?;
         let committer = params.committer.clone();
         if let Some(signers) = self.config.signers.as_deref() {
             landing::identity::check_committer(
@@ -440,6 +432,57 @@ fn send_report(notices: &broadcast::Sender<String>, routing: &Routing, report: &
     if let Ok(frame) = TaskReportNotice::notification(report) {
         send(notices, routing.clone(), &Message::Notification(frame));
     }
+}
+
+/// Refuses a target that is not the full name of a branch under
+/// `refs/heads/`, by `git check-ref-format`, as invalid params.
+async fn check_target(registry: &Registry, target: &str) -> Result<(), ErrorObject> {
+    let branch = target.strip_prefix("refs/heads/").unwrap_or("");
+    let format = ["check-ref-format", target];
+    if branch.is_empty()
+        || (registry.tools())
+            .output_for("git", &format, &[], REF_TIMEOUT)
+            .await
+            .is_err()
+    {
+        return Err(ErrorObject::new(
+            error_code::INVALID_PARAMS,
+            format!("`{target}` is not the full name of a branch under `refs/heads/`"),
+        ));
+    }
+    Ok(())
+}
+
+/// Reads the target of a landing of `params.task` and its tip on `origin`
+/// for `landing/target` under ADR 0090. A target the remote does not hold,
+/// and a remote that cannot be read, are refused with `WORKSPACE_REFUSED`.
+pub async fn target(
+    registry: &Registry,
+    workspaces: &Workspaces,
+    params: LandingTargetParams,
+) -> Result<LandingTarget, ErrorObject> {
+    if let Some(target) = params.target.as_deref() {
+        check_target(registry, target).await?;
+    }
+    let workspace = workspaces.get(&params.task).await.ok_or_else(|| {
+        ErrorObject::new(
+            error_code::INVALID_PARAMS,
+            format!("the task {} has no workspace", params.task),
+        )
+    })?;
+    let repository = registry.get(&workspace.repository).ok_or_else(|| {
+        ErrorObject::new(
+            error_code::WORKSPACE_REFUSED,
+            format!("the repository {} is not registered", workspace.repository),
+        )
+    })?;
+    let refused = |reason: String| ErrorObject::new(error_code::WORKSPACE_REFUSED, reason);
+    let (target, parent) =
+        landing::target_tip(registry.tools(), &repository.path, params.target.as_deref())
+            .await
+            .map_err(refused)?;
+    check_target(registry, &target).await?;
+    Ok(LandingTarget { target, parent })
 }
 
 /// Judges the answer `outcome` to the request `held` under `routing`, short

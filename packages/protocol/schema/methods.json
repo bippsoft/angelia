@@ -399,6 +399,17 @@
       "params": {
         "$ref": "protocol.schema.json#/$defs/ApprovalDeclined"
       }
+    },
+    {
+      "direction": "client_to_daemon",
+      "frame": "request",
+      "method": "landing/target",
+      "params": {
+        "$ref": "protocol.schema.json#/$defs/LandingTargetParams"
+      },
+      "result": {
+        "$ref": "protocol.schema.json#/$defs/LandingTarget"
+      }
     }
   ]
 }

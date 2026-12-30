@@ -208,6 +208,14 @@ impl Fixture {
             .then(|| String::from_utf8(output.stdout).unwrap().trim().to_owned())
     }
 
+    /// A clone of the remote named `name`, by its path.
+    fn clone_of_remote(&self, name: &str) -> String {
+        let remote = self.remote.to_str().unwrap();
+        let path = self.temp.0.join(name).to_str().unwrap().to_owned();
+        self.run(&self.temp.0, "git", &["clone", "-q", remote, &path]);
+        path
+    }
+
     /// A registered clone named `name`, with the workspace of `task` that
     /// changes `a.txt`, and the job that lands it signed.
     fn job(&self, name: &str, vcs: Vcs, task: &str) -> Job {
@@ -404,6 +412,48 @@ fn a_signed_commit_lands_on_the_bare_remote_by_fast_forward() {
         status.contains(&format!("VALIDSIG {}", fixture.signer.fingerprint)),
         "{status}"
     );
+}
+
+#[test]
+fn the_target_defaults_to_the_branch_head_names_on_the_remote() {
+    let fixture = Fixture::new();
+    let root = fixture.clone_of_remote("lib");
+    let tools = fixture.registry.tools();
+    let tip = fixture.remote_ref("refs/heads/main").unwrap();
+    let main = ("refs/heads/main".to_owned(), tip);
+    assert_eq!(block_on(target_tip(tools, &root, None)), Ok(main.clone()));
+    assert_eq!(
+        block_on(target_tip(tools, &root, Some("refs/heads/main"))),
+        Ok(main)
+    );
+    let missing = block_on(target_tip(tools, &root, Some("refs/heads/dev"))).unwrap_err();
+    assert_eq!(missing, "`origin` has no branch refs/heads/dev");
+
+    let remote = fixture.remote.to_str().unwrap();
+    let head = ["-C", remote, "symbolic-ref", "HEAD", "refs/heads/gone"];
+    fixture.run(&fixture.temp.0, "git", &head);
+    let unnamed = block_on(target_tip(tools, &root, None)).unwrap_err();
+    assert!(
+        unnamed.contains("names no branch as its `HEAD`"),
+        "{unnamed}"
+    );
+}
+
+#[test]
+fn a_target_that_moved_since_the_last_fetch_is_fetched() {
+    let fixture = Fixture::new();
+    let root = fixture.clone_of_remote("lib");
+    let moved = fixture.move_target();
+    let object = format!("{moved}^{{commit}}");
+    let held = Command::new("git")
+        .args(["cat-file", "-e", &object])
+        .current_dir(&root)
+        .output()
+        .unwrap();
+    assert!(!held.status.success(), "the clone already holds {moved}");
+    let read = block_on(target_tip(fixture.registry.tools(), &root, None));
+    assert_eq!(read, Ok(("refs/heads/main".to_owned(), moved)));
+    fixture.run(Path::new(&root), "git", &["cat-file", "-e", &object]);
 }
 
 #[test]

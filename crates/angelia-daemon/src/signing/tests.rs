@@ -460,3 +460,29 @@ fn a_target_must_be_a_branch_and_the_landing_must_build() {
     assert_eq!(error.code, error_code::INVALID_PARAMS);
     assert!(fixture.sent.try_recv().is_err());
 }
+
+#[test]
+fn a_target_read_names_a_branch_of_a_workspace_with_a_remote() {
+    let fixture = Fixture::new();
+    let read = |task: &str, branch: Option<&str>| {
+        let params = LandingTargetParams {
+            task: task.into(),
+            target: branch.map(str::to_owned),
+        };
+        block_on(target(&fixture.registry, &fixture.workspaces, params)).unwrap_err()
+    };
+    let invalid = read("ta-1", Some("main"));
+    assert_eq!(invalid.code, error_code::INVALID_PARAMS);
+    assert!(invalid.message.contains("`main`"), "{}", invalid.message);
+    let unknown = read("ta-2", None);
+    assert_eq!(unknown.code, error_code::INVALID_PARAMS);
+    assert!(
+        unknown.message.contains("ta-2 has no workspace"),
+        "{}",
+        unknown.message
+    );
+    // The repository of the fixture has no `origin`.
+    let remote = read("ta-1", Some("refs/heads/main"));
+    assert_eq!(remote.code, error_code::WORKSPACE_REFUSED);
+    assert!(remote.message.contains("origin"), "{}", remote.message);
+}

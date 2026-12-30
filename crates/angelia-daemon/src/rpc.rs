@@ -12,7 +12,8 @@
 //! is an invalid request, as ADR 0008 requires of a receiver. Notifications
 //! and responses get no answer. `landing/start` of ADR 0072 goes to
 //! [`Signings`], which also judges each answer to its `signing/request`
-//! and lands the commit of an accepted one under ADR 0076.
+//! and lands the commit of an accepted one under ADR 0076. `landing/target`
+//! of ADR 0090 reads the target and its tip on `origin` beforehand.
 //!
 //! `thread/read`, `turn/start` and `turn/interrupt` of ADR 0008 go to the
 //! [`Sessions`] of ADR 0070, under the task the thread is named by, and a
@@ -49,10 +50,11 @@ use angelia_protocol::environment::{
 use angelia_protocol::harness::HarnessListParams;
 use angelia_protocol::method::{
     EnvironmentChanged, EnvironmentList, EnvironmentResolve, EnvironmentStatusNotice, EnvrcApprove,
-    HarnessList, LandingStart, NotificationMethod, RepositoryList, RepositoryRegister,
-    RequestMethod, ReviewRead, ReviewSave, ReviewSubmit, SigningRequest, TaskArchivedNotice,
-    ThreadRead, ThreadReadParams, TurnInterrupt, TurnInterruptParams, TurnStart, TurnStartParams,
-    TurnStartResult, WorkspaceCreate, WorkspaceDiffRead, WorkspaceRemove,
+    HarnessList, LandingStart, LandingTargetRead, NotificationMethod, RepositoryList,
+    RepositoryRegister, RequestMethod, ReviewRead, ReviewSave, ReviewSubmit, SigningRequest,
+    TaskArchivedNotice, ThreadRead, ThreadReadParams, TurnInterrupt, TurnInterruptParams,
+    TurnStart, TurnStartParams, TurnStartResult, WorkspaceCreate, WorkspaceDiffRead,
+    WorkspaceRemove,
 };
 use angelia_protocol::repository::{
     RepositoryListParams, RepositoryListResult, RepositoryRegisterParams, Vcs,
@@ -388,6 +390,15 @@ async fn call(host: &Host, routing: &Routing, request: Request) -> Result<Value,
                 .await
                 .inspect_err(|error| eprintln!("Refused a landing: {}.", error.message))?;
             result::<LandingStart>(&binding)
+        }
+        LandingTargetRead::NAME => {
+            let params = params(request.params)?;
+            let target = crate::signing::target(registry, &host.workspaces, params)
+                .await
+                .inspect_err(|error| {
+                    eprintln!("Cannot read a landing target: {}.", error.message)
+                })?;
+            result::<LandingTargetRead>(&target)
         }
         HarnessList::NAME => {
             let _: HarnessListParams = params(request.params)?;

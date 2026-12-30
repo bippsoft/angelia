@@ -21,6 +21,8 @@ import type {
   ItemDeltaParams,
   ItemNotification,
   LandingStartParams,
+  LandingTarget,
+  LandingTargetParams,
   Repository,
   RepositoryListParams,
   RepositoryListResult,
@@ -194,6 +196,11 @@ export interface RequestMethods {
     params: HarnessListParams;
     result: HarnessListResult;
   };
+  "landing/target": {
+    direction: "client_to_daemon";
+    params: LandingTargetParams;
+    result: LandingTarget;
+  };
 }
 
 /** The notification methods by name, with their params. */
@@ -293,6 +300,7 @@ export const requestMethods = [
   "rule/list",
   "rule/revoke",
   "harness/list",
+  "landing/target",
 ] as const satisfies readonly RequestMethod[];
 
 /** Every notification method, in the order of `method.rs`. */
@@ -331,6 +339,7 @@ export const clientToDaemonMethods = [
   "review/save",
   "review/submit",
   "harness/list",
+  "landing/target",
 ] as const satisfies readonly Method[];
 
 /** Every method whose request or notification the daemon sends, in the order of `method.rs`. */

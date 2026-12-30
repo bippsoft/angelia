@@ -801,6 +801,31 @@ export interface LandingStopped {
   message: string;
 }
 
+/** The result of `landing/target`. */
+export interface LandingTarget {
+  /**
+   * The full id of the commit at the tip of the target on `origin`. The
+   * repository of the task holds it once the method answers, so
+   * `landing/start` can take it as the parent.
+   */
+  parent: string;
+  /** The branch, as a full ref under `refs/heads/`. */
+  target: string;
+}
+
+/**
+ * The params of `landing/target`, which reads the branch a landing of the
+ * task fast-forwards and its tip on `origin` under ADR 0090.
+ */
+export interface LandingTargetParams {
+  /**
+   * The branch to read, as a full ref under `refs/heads/`. Without it
+   * the daemon reads the branch that `HEAD` names on `origin`.
+   */
+  target?: string | null;
+  task: TaskId;
+}
+
 /** Any JSON-RPC 2.0 frame. */
 export type Message =
   /** A call that expects a response. */

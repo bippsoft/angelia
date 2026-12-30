@@ -29,12 +29,12 @@ use angelia_protocol::method::{
     ApprovalDeclinedNotice, ApprovalReportNotice, ApprovalRequest, AskRequest, Direction,
     EnvironmentChanged, EnvironmentList, EnvironmentResolve, EnvironmentStatusNotice, EnvrcApprove,
     HarnessList, ItemDelta, ItemDeltaParams, ItemNotification, ItemStarted, ItemUpdated,
-    LandingStart, NotificationMethod, RepositoryList, RepositoryRegister, RequestMethod,
-    ReviewRead, ReviewSave, ReviewSubmit, RuleList, RuleMatch, RuleRevoke, SigningReportNotice,
-    SigningRequest, TaskArchivedNotice, TaskChangedNotice, TaskCreate, TaskList, TaskReportNotice,
-    TaskUpdate, ThreadRead, ThreadReadParams, TurnCompleted, TurnInterrupt, TurnInterruptParams,
-    TurnNotification, TurnStart, TurnStartParams, TurnStartResult, TurnStarted, WorkspaceCreate,
-    WorkspaceDiffRead, WorkspaceRemove,
+    LandingStart, LandingTargetRead, NotificationMethod, RepositoryList, RepositoryRegister,
+    RequestMethod, ReviewRead, ReviewSave, ReviewSubmit, RuleList, RuleMatch, RuleRevoke,
+    SigningReportNotice, SigningRequest, TaskArchivedNotice, TaskChangedNotice, TaskCreate,
+    TaskList, TaskReportNotice, TaskUpdate, ThreadRead, ThreadReadParams, TurnCompleted,
+    TurnInterrupt, TurnInterruptParams, TurnNotification, TurnStart, TurnStartParams,
+    TurnStartResult, TurnStarted, WorkspaceCreate, WorkspaceDiffRead, WorkspaceRemove,
 };
 use angelia_protocol::repository::{
     Repository, RepositoryId, RepositoryListParams, RepositoryListResult, RepositoryRefusedData,
@@ -50,8 +50,8 @@ use angelia_protocol::session::{
     TurnStatus, Usage,
 };
 use angelia_protocol::signing::{
-    CommitPerson, LandingStartParams, SignatureHeader, SigningBinding, SigningOutcome,
-    SigningReport, SigningRequestParams, SigningResult,
+    CommitPerson, LandingStartParams, LandingTarget, LandingTargetParams, SignatureHeader,
+    SigningBinding, SigningOutcome, SigningReport, SigningRequestParams, SigningResult,
 };
 use angelia_protocol::task::{
     LandingStopCode, LandingStopped, Task, TaskChanged, TaskCreateParams, TaskId, TaskListParams,
@@ -213,6 +213,7 @@ fn methods(generator: &mut SchemaGenerator) -> Vec<Method> {
         request::<RuleRevoke>(generator),
         request::<HarnessList>(generator),
         notification::<ApprovalDeclinedNotice>(generator),
+        request::<LandingTargetRead>(generator),
     ]
 }
 
@@ -267,8 +268,8 @@ fn definitions(generator: &mut SchemaGenerator) -> Result<(), String> {
         // Agent processes on a daemon and the task reports of a daemon.
         AgentState, AgentStop, AgentStatus, TaskReport, TaskLanded, TaskArchived,
         // The signing requests of a landing.
-        CommitPerson, LandingStartParams, SigningBinding, SignatureHeader, SigningRequestParams,
-        SigningResult, SigningOutcome, SigningReport,
+        CommitPerson, LandingTargetParams, LandingTarget, LandingStartParams, SigningBinding,
+        SignatureHeader, SigningRequestParams, SigningResult, SigningOutcome, SigningReport,
         // The review comments of a task.
         ReviewSide, ReviewComment, Review, ReviewReadParams, ReviewSaveParams, ReviewSubmitParams,
         ReviewSubmitResult,

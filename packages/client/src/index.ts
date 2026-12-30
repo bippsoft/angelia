@@ -16,6 +16,7 @@ export * from "./environment.ts";
 export * from "./errors.ts";
 export * from "./harness.ts";
 export * from "./http.ts";
+export * from "./landing.ts";
 export * from "./new-task.ts";
 export * from "./passkey.ts";
 export * from "./plan.ts";

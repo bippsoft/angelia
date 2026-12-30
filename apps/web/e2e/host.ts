@@ -9,7 +9,9 @@
 // from `PATH`, and only the repositories a test adds with `jjRepository` need
 // `jj`. The repository carries an `.envrc` that only exports a variable, so
 // its environment loads through direnv without a Nix build, which the
-// `web-e2e` check cannot run in its sandbox.
+// `web-e2e` check cannot run in its sandbox. A host made with `remote` also
+// holds a bare repository the repository names as `origin`, which a landing
+// reads its target from under ADR 0090.
 import { type ChildProcess, execFile, spawn } from "node:child_process";
 import {
   mkdir,
@@ -51,6 +53,8 @@ const NodeWebSocket = WebSocket as unknown as new (
 export class Host {
   /** The repository the daemon registers, with one commit on `main`. */
   readonly repository: string;
+  /** The bare repository that is `origin` of the repository, when made with one. */
+  readonly remote: string;
   readonly #dir: string;
   readonly #name: string;
   readonly #transcript: string;
@@ -63,13 +67,19 @@ export class Host {
     this.#name = name;
     this.#transcript = transcript;
     this.repository = join(dir, "repos", "app");
+    this.remote = join(dir, "remote.git");
   }
 
   /**
    * A host whose agents replay `transcript`, with a git repository holding a
-   * README and the `.envrc`.
+   * README and the `.envrc`. With `remote`, `main` is pushed to a bare
+   * repository named `origin`.
    */
-  static async create(transcript: string, name = "dev-01"): Promise<Host> {
+  static async create(
+    transcript: string,
+    name = "dev-01",
+    { remote = false }: { remote?: boolean } = {},
+  ): Promise<Host> {
     const dir = await mkdtemp(join(stateRoot, "angelia-host-"));
     const host = new Host(dir, name, resolve(transcript));
     await mkdir(join(dir, "home"));
@@ -79,6 +89,17 @@ export class Host {
     await writeFile(join(host.repository, "README.md"), "# app\n");
     await writeFile(join(host.repository, ".envrc"), ENVRC);
     await host.#commit(host.repository);
+    if (remote) {
+      await host.#git(
+        "init",
+        "--quiet",
+        "--bare",
+        "--initial-branch=main",
+        host.remote,
+      );
+      await host.#git("remote", "add", "origin", host.remote);
+      await host.#git("push", "--quiet", "origin", "main");
+    }
     return host;
   }
 
@@ -113,6 +134,17 @@ export class Host {
       "utf8",
     );
     return (JSON.parse(text) as { repositories: Repository[] }).repositories;
+  }
+
+  /** The full id of the commit `reference` names on the remote. */
+  async remoteTip(reference = "refs/heads/main"): Promise<string> {
+    const tip = await this.#git(
+      "--git-dir",
+      this.remote,
+      "rev-parse",
+      reference,
+    );
+    return tip.trim();
   }
 
   /** Everything the daemon and its agents wrote to standard output and error. */
@@ -227,6 +259,14 @@ export class Host {
     await git("init", "--quiet", "--initial-branch=main");
     await git("add", ".");
     await git("commit", "--quiet", "--message=Start.");
+  }
+
+  async #git(...args: string[]): Promise<string> {
+    const { stdout } = await run("git", args, {
+      cwd: this.repository,
+      env: this.#env,
+    });
+    return stdout;
   }
 
   get #env(): NodeJS.ProcessEnv {

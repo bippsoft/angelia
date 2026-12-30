@@ -51,6 +51,8 @@ import {
 } from "../reviews.ts";
 import { openTask, useTasks } from "../tasks.ts";
 import { FileDiff } from "./file-diff.tsx";
+import { LandForm } from "./land.tsx";
+import { LandingStopped } from "./landing-stopped.tsx";
 
 /** A file with more diff lines than this stays collapsed until opened. */
 const LARGE_FILE = 1500;
@@ -129,6 +131,7 @@ function TaskReview({ task }: { task: Task }) {
   const [opened, setOpened] = useState<ReadonlyMap<string, boolean>>(new Map());
   const [draft, setDraft] = useState<Draft | undefined>();
   const [message, setMessage] = useState("");
+  const [landing, setLanding] = useState(false);
   const sections = useRef(new Map<string, HTMLElement>());
 
   // The task is read when the view opens, and its daemon is fixed.
@@ -138,6 +141,10 @@ function TaskReview({ task }: { task: Task }) {
   const changes = useMemo(() => state.diff?.changes ?? [], [state.diff]);
   const comments = useMemo(() => state.review?.comments ?? [], [state.review]);
   const pending = state.review?.comments.length;
+  // Land takes the tree of the diff on screen, so it waits for a diff with
+  // changes and for a task in review under ADR 0090.
+  const landable =
+    task.state === "review" && state.diff !== undefined && state.diff.files > 0;
   const viewedCount = changes.filter((change) =>
     isViewed(marks, change),
   ).length;
@@ -189,10 +196,10 @@ function TaskReview({ task }: { task: Task }) {
   // The commands register once and reach the latest state through refs,
   // which each render updates after it commits.
   const latest = useRef({ focusFile, toggleViewed, commentOn, send, layout });
-  const at = useRef({ current, changes });
+  const at = useRef({ current, changes, landable });
   useEffect(() => {
     latest.current = { focusFile, toggleViewed, commentOn, send, layout };
-    at.current = { current, changes };
+    at.current = { current, changes, landable };
   });
   useEffect(
     () =>
@@ -253,6 +260,14 @@ function TaskReview({ task }: { task: Task }) {
           group: "Review",
           shortcut: "r",
           run: () => void loadReview(task),
+        },
+        {
+          id: "review.land",
+          title: "Land the diff",
+          group: "Review",
+          shortcut: "l",
+          enabled: () => at.current.landable,
+          run: () => setLanding(true),
         },
         {
           id: "review.send",
@@ -318,6 +333,22 @@ function TaskReview({ task }: { task: Task }) {
           <Icon name="reload" />
           Reload
         </button>
+        <button
+          type="button"
+          className="review-land"
+          aria-expanded={landing}
+          aria-keyshortcuts={registry.ariaKeys("review.land")}
+          title={
+            landable
+              ? "Land the diff on screen"
+              : "A task lands from review, with a diff that has changes"
+          }
+          disabled={!landable && !landing}
+          onClick={() => setLanding(!landing)}
+        >
+          <Icon name="lock" />
+          Land
+        </button>
         <form className="review-send" onSubmit={(event) => void send(event)}>
           <input
             aria-label="Message to the agent"
@@ -338,6 +369,25 @@ function TaskReview({ task }: { task: Task }) {
           </button>
         </form>
       </div>
+      <LandingStopped task={task} />
+      {task.state === "landing" && (
+        <p role="status" className="review-sent">
+          The daemon verified the signature and lands the commit.
+        </p>
+      )}
+      {task.state === "landed" && (
+        <p role="status" className="review-sent">
+          The task landed.
+        </p>
+      )}
+      {landing && state.diff !== undefined && (
+        <LandForm
+          key={state.diff.tree}
+          task={task}
+          diff={state.diff}
+          onClose={() => setLanding(false)}
+        />
+      )}
       {state.loadError !== undefined && (
         <p role="alert" className="error">
           {state.loadError}

@@ -142,7 +142,7 @@ const ID_DIGITS: Readonly<Record<SignatureHeader, number>> = {
 const BIDI_CONTROLS = /[\u202a-\u202e\u2066-\u2069]/;
 
 /** A conservative subset of `git check-ref-format` for a branch. */
-function branchRef(ref: string): boolean {
+export function branchRef(ref: string): boolean {
   const name = ref.slice("refs/heads/".length);
   return (
     ref.startsWith("refs/heads/") &&

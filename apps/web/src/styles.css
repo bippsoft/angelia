@@ -2396,4 +2396,68 @@ dialog::backdrop {
   font-family: var(--font-code);
   color: var(--color-foreground);
   overflow-wrap: anywhere;
+/*
+ * The Land form of the review view under ADR 0090. It opens below the
+ * toolbar as a panel with the accent border of the comment form, and its
+ * facts and identities wrap on a narrow view.
+ */
+.land {
+  margin: 0;
+  border-color: var(--color-accent);
+  border-width: 0 0 1px;
+}
+
+.land fieldset {
+  display: grid;
+  gap: 0.5rem;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.land-target,
+.land-identity {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 8px;
+}
+
+.land-target label {
+  flex: 1 1 18rem;
+}
+
+.land-identity label {
+  flex: 1 1 14rem;
+}
+
+.land-facts {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 4px 12px;
+  margin: 0;
+}
+
+.land-facts dt {
+  color: var(--color-muted);
+}
+
+.land-facts dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.land label.check {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--color-foreground);
+}
+
+.land label.check input {
+  width: auto;
+}
+
+.land .problems {
+  color: var(--color-warning);
 }

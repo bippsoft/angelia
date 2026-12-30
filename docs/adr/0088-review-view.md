@@ -2,6 +2,7 @@
 
 - Status: Accepted
 - Date: 2026-12-29
+- Amended: 2026-12-30, Land and `review.land` start a landing under ADR 0090
 
 ## Context
 
@@ -42,6 +43,7 @@ No other tool's source was studied for this record, so [ADR 0003](0003-clean-roo
 | `review.layout` | `S` | Switches between unified and split view |
 | `review.reload` | `R` | Reads the diff and the drafts again |
 | `review.send` | `Alt+Shift+S` | Sends the drafts |
+| `review.land` | `L` | Opens the Land form of [ADR 0090](0090-landing-target-and-the-land-form.md) |
 
 ## Consequences
 
@@ -49,4 +51,4 @@ This record amends ADR 0059, whose first build left Review a disabled tab, and A
 
 A second client sees a draft only at its next read or its next stale save, since ADR 0075 sends no notification of a change. The tab's badge stays empty until the review view of that task has opened on this page. Viewed marks do not follow the user to another device, and the keys of every reviewed task stay in `localStorage` until it is cleared.
 
-The view departs from the Review mockup in four places. It has no Sign and land button, since the web client cannot sign under ADR 0072 and the landing flow is another issue. The inspector shows no count of unsent comments in Before landing, because the inspector is shared with the chat and its sections arrive with the issue that fills it. The whitespace options of ADR 0063 are not offered yet. The file list names each folder once above its files, where the mockup repeats it below each file.
+The view departs from the Review mockup in four places. Its Land button opens the form of ADR 0090 where the mockup draws Sign and land, since the web client cannot sign under ADR 0072 and the desktop app signs on its signing screen. The inspector shows no count of unsent comments in Before landing, because the inspector is shared with the chat and its sections arrive with the issue that fills it. The whitespace options of ADR 0063 are not offered yet. The file list names each folder once above its files, where the mockup repeats it below each file.

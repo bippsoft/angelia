@@ -7,6 +7,7 @@
 - Amended: 2026-12-29, letter shortcuts of the review view registered only while it is mounted, under ADR 0088
 - Amended: 2026-12-29, the defaults of a new task in Models and agents and on the device until settings of the user are stored, under ADR 0092
 - Amended: 2026-12-30, a Daemons section for the owner that no mockup draws, under ADR 0093
+- Amended: 2026-12-30, the committer of a landing as `committer`, on the device until settings of the user are stored, under ADR 0090
 
 ## Context
 
@@ -52,6 +53,7 @@ No drawn setting is per repository. The records the design shows per repository 
 | Models and agents | Models in the composer menu | `composer_models` | a list of harness and model ids | unset | user |
 | Signing | Signer | `signer` | `gpg` or `pcsc` | `gpg` | device |
 | Signing | Key | `signing_key` | an OpenPGP fingerprint | unset | device |
+| Signing | Committer | `committer` | a name and an email | unset | user |
 | Keyboard | Shortcuts | `shortcuts` | a map from command id to a shortcut or `null` | empty | user |
 
 [ADR 0092](0092-composer-controls-and-models-and-agents.md) shows Thinking for new tasks and Mode for new tasks in Models and agents, under Model for new tasks, since the level is a level of that model. Their keys and values stay as the table gives them.
@@ -65,6 +67,7 @@ An unset value means the following.
 - **`new_task_thinking`.** The first turn uses the default level of the task's model. A stored level applies only when the new task starts with the same harness and model. When that model no longer advertises the stored level, or the task starts with another model, the first turn uses the model's default.
 - **`composer_models`.** The menu lists every model the daemons report that the harness does not mark hidden.
 - **`signing_key`.** The local `gpg` signs with its own default key.
+- **`committer`.** The Land form of [ADR 0090](0090-landing-target-and-the-land-form.md) starts with an empty name and email.
 
 The palette and the font are per user because the design saves them for the account, and an unset palette still lets each device follow its own color scheme. The inspector is per device because a narrow window collapses it, as ADR 0059 requires, and a phone and a wide monitor need different answers. A narrow window collapses the inspector without changing the stored value. Notifications are per device because only the desktop app can raise them, and a user can want them on one machine and not another. The signer and the key are per device because the key is attached to that device.
 
@@ -129,7 +132,7 @@ The device also keeps `theme`, the whole theme last applied for the user's palet
 
 [ADR 0077](0077-chat-messages-tool-cards-and-thinking.md) keeps `thinking_blocks` on the device as `angelia.thinking_blocks`, a boolean, until the per-user storage lands. The migration treats it as it treats `details`, so step 3 collects it and step 4 removes it.
 
-ADR 0092 keeps `new_task_agent`, `new_task_model`, `new_task_thinking`, `new_task_mode` and `composer_models` on the device the same way, under their keys with the `angelia.` prefix and in the JSON shapes it records. The migration treats each one as it treats `details`.
+ADR 0092 keeps `new_task_agent`, `new_task_model`, `new_task_thinking`, `new_task_mode` and `composer_models` on the device the same way, under their keys with the `angelia.` prefix and in the JSON shapes it records. The migration treats each one as it treats `details`. ADR 0090 keeps `committer` the same way as `angelia.committer`, which the Land form writes when a landing starts, and Settings shows no control for it yet.
 
 Two devices that migrate in the same moment can both find the account empty, and the later write wins, which loses nothing the user cannot choose again. The migration code stays until the M2 epic closes and is then removed, since Angelia has no installed base beyond prerelease under [ADR 0030](0030-prerelease-without-versioning.md).
 

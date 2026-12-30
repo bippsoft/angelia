@@ -1,7 +1,9 @@
 # NixOS VM test of `services.angelia-coordinator` and `services.angelia-daemon`.
 #
-# The coordinator serves clients on 127.0.0.1:8470 under ADR 0043, so the test
-# waits for an active unit and an open port. A client logs in with `curl`,
+# The coordinator serves clients on port 8470 under ADR 0043, so the test
+# waits for an active unit and an open port. It listens on every address of
+# `machine`, since the daemon on `devhost` dials in across the test network,
+# and the clients of the test reach it on 127.0.0.1. A client logs in with `curl`,
 # upgrades with `websocat` and calls `account/session`, and an upgrade
 # without a session is refused.
 #
@@ -75,6 +77,17 @@
 # registers a repository under `/home/alice` through the coordinator, and the
 # unit can write that home while the home of `bob` stays hidden.
 #
+# Then a second daemon runs on `devhost`, which makes the one coordinator and
+# two daemons of ADR 0028. It enrolls across the network, listens on no port
+# and holds one connection to `machine`. A repository registered on it names
+# nothing on `machine`, so the daemon there refuses the same path, and each
+# daemon lists only its own registry. A task for it replays two text turns of
+# the fake agent, and every message of its thread names that daemon. Its
+# landing fast-forwards a bare remote on `devhost`, signed by a key whose
+# public half the test copies there, and the `landed` audit event names that
+# daemon. Once its unit stops, a request for it is answered with -32001
+# while the daemon on `machine` still answers.
+#
 # `testTools` stands in for `daemon-tools`, so the test closure holds no
 # unfree `claude` binary and needs no Cachix filter, per ADR 0036. It is
 # `daemon-tools.testTools`, which holds `jj`, `git`, `direnv` and `gpg`, and
@@ -94,6 +107,11 @@ let
   # The wrapper of `claude` binds the store but not the host `/etc`, so the
   # transcript the fake agent replays is named by its store path.
   claudeSession = "${./claude-session.toml}";
+  # The fixture of two text turns over one process, which the daemon on
+  # `devhost` replays.
+  textTurn = "${../../crates/angelia-fake-agent/transcripts/claude/text-turn.toml}";
+  # The coordinator as the daemon on `devhost` reaches it.
+  remoteBase = "http://machine:${toString port}";
   # At least the 32 bytes the coordinator requires of a configured token.
   token = "angelia-test-bootstrap-token-0123456789";
   password = "correct horse battery staple";
@@ -138,8 +156,11 @@ pkgs.testers.runNixOSTest {
         settings = {
           bootstrapTokenFile = tokenFile;
           log.format = "json";
+          # The daemon on `devhost` dials in across the test network.
+          listenAddress = "0.0.0.0:${toString port}";
         };
       };
+      networking.firewall.allowedTCPPorts = [ port ];
 
       services.angelia-daemon = {
         enable = true;
@@ -196,6 +217,32 @@ pkgs.testers.runNixOSTest {
       ];
     };
 
+  # A second development host. Its daemon runs as the dedicated user and
+  # dials the coordinator on `machine` across the test network.
+  nodes.devhost =
+    { lib, pkgs, ... }:
+    {
+      imports = modules;
+
+      systemd.tmpfiles.settings.angelia-test = {
+        "/run/angelia-test".d.mode = "0700";
+        "/var/lib/angelia-test".d.mode = "0755";
+      };
+
+      services.angelia-daemon = {
+        enable = true;
+        toolsPackage = testTools;
+        coordinatorUrl = remoteBase;
+        inherit joinTokenFile signersFile;
+      };
+      systemd.services.angelia-daemon.environment.ANGELIA_FAKE_AGENT_TRANSCRIPT = textTurn;
+      systemd.services.angelia-daemon.wantedBy = lib.mkForce [ ];
+
+      # The first turn resolves the generated fallback flake offline, as on
+      # `machine`.
+      system.extraDependencies = [ (pkgs.mkShell { packages = [ pkgs.hello ]; }).inputDerivation ];
+    };
+
   testScript =
     { nodes, ... }:
     let
@@ -221,6 +268,8 @@ pkgs.testers.runNixOSTest {
           return found
 
 
+      # `devhost` boots while `machine` runs the subtests before its own.
+      devhost.start()
       machine.wait_for_unit("multi-user.target")
 
       with subtest("coordinator reads the token from its credential and logs it redacted"):
@@ -254,7 +303,7 @@ pkgs.testers.runNixOSTest {
 
           listening = [fields for fields in events(journal) if fields.get("message") == "listening"]
           assert len(listening) == 1, listening
-          assert listening[0].get("address") == "127.0.0.1:${toString port}", listening
+          assert listening[0].get("address") == "0.0.0.0:${toString port}", listening
           assert listening[0].get("tls") is False, listening
 
           machine.succeed("grep -qxF 'bootstrapTokenFile = \"${tokenFile}\"' ${configFile}")
@@ -1212,5 +1261,232 @@ pkgs.testers.runNixOSTest {
 
           print(machine.succeed("systemd-analyze security --no-pager angelia-daemon.service"))
           machine.succeed("systemd-analyze security --no-pager --threshold=50 angelia-daemon.service")
+
+      # The rest runs on two daemons at once. The daemon on `machine` is
+      # `developer_id` from here on, and the one on `devhost` is `second_id`.
+      def routed(daemon, request_id, method, params=None, thread=None):
+          """A request for `daemon` in an envelope the coordinator routes."""
+          routing = {"tenant": "default", "daemon": daemon, "kind": method, "request": request_id}
+          if thread is not None:
+              routing["thread"] = thread
+          payload = {"jsonrpc": "2.0", "id": request_id, "method": method}
+          if params is not None:
+              payload["params"] = params
+          return {"version": 1, "routing": routing, "payload": payload}
+
+      def second_as_daemon(directory, command):
+          return devhost.succeed(
+              f"cd {directory} && runuser -u angelia-daemon -- env HOME=${daemonState}"
+              f" PATH=${testTools}/bin:$PATH {command}"
+          ).strip()
+
+      with subtest("a daemon on a second host enrolls across the network and stays connected"):
+          status, minted = request("POST", "/api/v1/daemons/join-tokens", session)
+          assert status == 201, minted
+          second_join = minted["token"]
+          devhost.wait_for_unit("multi-user.target")
+          devhost.succeed(f"printf '%s' '{second_join}' | install -m 0400 /dev/stdin ${joinTokenFile}")
+          devhost.succeed(f"systemctl start {daemon_unit}")
+          devhost.wait_until_succeeds(
+              f"journalctl -b -o cat -u {daemon_unit} | grep -qF 'Connected to ${remoteBase}/.'",
+              timeout=600,
+          )
+          print(devhost.succeed(f"journalctl -b -o cat -u {daemon_unit}"))
+          second_id = json.loads(devhost.succeed("cat ${daemonState}/enrollment.json"))["daemon_id"]
+          assert second_id not in [daemon_id, developer_id], second_id
+
+          # The daemon listens on no port, and its one connection reaches
+          # the coordinator on the other host.
+          pid = devhost.succeed(f"systemctl show --value -p MainPID {daemon_unit}").strip()
+          assert f"pid={pid}," not in devhost.succeed("ss -Hlntup")
+          outbound = devhost.succeed("ss -Htnp state established '( dport = :${toString port} )'")
+          print(outbound)
+          assert outbound.count(f"pid={pid},") == 1, outbound
+
+          status, listed = request("GET", "/api/v1/daemons", session)
+          assert status == 200, listed
+          live = {d["id"]: d["name"] for d in listed["daemons"] if d["revoked_at"] is None}
+          assert live == {developer_id: "machine", second_id: "devhost"}, listed
+
+      with subtest("the coordinator routes each request to the daemon it names"):
+          answer = call(json.dumps(routed(second_id, 120, "thread/read", thread="th-second")))
+          assert answer["routing"]["daemon"] == second_id, answer
+          assert answer["payload"]["result"] == {"id": "th-second", "turns": []}, answer
+
+          # A repository cloned from a bare remote that exists only on `devhost`.
+          second_repos = "${daemonState}/repos"
+          second_remote = "${daemonState}/remote.git"
+          second_repo = f"{second_repos}/second"
+          devhost.succeed(f"install -d -o angelia-daemon -g angelia-daemon {second_repos}")
+          second_as_daemon("${daemonState}", f"git init -q --bare -b main {second_remote}")
+          second_as_daemon(second_repos, f"git clone -q {second_remote} second")
+          second_as_daemon(second_repo, "sh -c 'echo one > README && git add README'")
+          second_as_daemon(second_repo, "git -c user.name=Test -c user.email=test@example.com commit -q -m one")
+          second_as_daemon(second_repo, "git push -q origin HEAD:main")
+
+          answer = call(json.dumps(routed(second_id, 121, "repository/register", {"path": second_repo, "packages": ["hello"]})))
+          second_registered = answer["payload"]["result"]
+          assert second_registered["vcs"] == "git" and second_registered["path"] == second_repo, answer
+          # The same path names nothing on `machine`, so its daemon refuses it.
+          answer = call(json.dumps(routed(developer_id, 122, "repository/register", {"path": second_repo})))
+          error = answer["payload"]["error"]
+          assert error["code"] == -32002 and second_repo in error["message"], answer
+          answer = call(json.dumps(routed(second_id, 123, "repository/list", {})))
+          assert answer["payload"]["result"] == {"repositories": [second_registered]}, answer
+          answer = call(json.dumps(routed(developer_id, 124, "repository/list", {})))
+          assert second_registered["id"] not in [r["id"] for r in answer["payload"]["result"]["repositories"]], answer
+
+      # One native connection carries the session and the landing on
+      # `devhost`, since the daemon's notifications and requests arrive on it.
+      machine.succeed(
+          "mkfifo /tmp/second.in && : > /tmp/second.out"
+          " && (sleep infinity > /tmp/second.in &)"
+          " && (websocat ws://127.0.0.1:${toString port}/api/v1/ws --no-close"
+          f" -H 'Authorization: Bearer {token}' < /tmp/second.in > /tmp/second.out 2>&1 &)"
+      )
+
+      def second_send(message):
+          machine.succeed(f"printf '%s\n' '{json.dumps(message)}' > /tmp/second.in")
+
+      def second_received(predicate, what, count=1):
+          """The `count`th message on the native connection that `predicate` accepts, and every message so far."""
+          messages = []
+          for _ in range(900):
+              lines = machine.succeed("cat /tmp/second.out").splitlines()
+              messages = [json.loads(line) for line in lines if line.strip()]
+              found = [m for m in messages if predicate(m)]
+              if len(found) >= count:
+                  return found[count - 1], messages
+              machine.sleep(1)
+          raise AssertionError(f"no {what} in {messages}")
+
+      def second_task(request_id, states):
+          """A task for the daemon on `devhost`, moved through `states` and given a workspace."""
+          answer = call(coordinator("task/create", request_id, {"daemon": second_id, "repository": second_registered["id"], "agent": "fake"}))
+          task_id = answer["payload"]["result"]["id"]
+          for offset, state in enumerate(states, 1):
+              answer = call(coordinator("task/update", request_id + offset, {"task": task_id, "state": state}))
+              assert answer["payload"]["result"]["state"] == state, answer
+          answer = call(json.dumps(routed(second_id, request_id + 4, "workspace/create", {"task": task_id, "repository": second_registered["id"]})))
+          return task_id, answer["payload"]["result"]
+
+      def second_state(request_id, task_id):
+          answer = call(coordinator("task/list", request_id, {}))
+          return {t["id"]: t["state"] for t in answer["payload"]["result"]["tasks"]}[task_id]
+
+      with subtest("a fake-agent session runs on the second daemon and its messages name that daemon"):
+          talk_task, created = second_task(130, ["preparing"])
+          assert created["path"] == f"${daemonState}/workspaces/{talk_task}", created
+          rows = machine.succeed(
+              "sqlite3 -readonly /var/lib/private/angelia-coordinator/coordinator.db"
+              f" \"SELECT daemon_id FROM tasks WHERE id = '{talk_task}'\""
+          ).strip()
+          assert rows == second_id, rows
+
+          prompts = ["What does this repository do?", "Thanks."]
+          for number, prompt in enumerate(prompts, 1):
+              request_id = 135 + number
+              second_send(routed(second_id, request_id, "turn/start", {"text": prompt, "agent": "claude"}, thread=talk_task))
+              started, _ = second_received(lambda m: m["payload"].get("id") == request_id, "answer to turn/start")
+              assert started["routing"]["daemon"] == second_id, started
+              completed, messages = second_received(
+                  lambda m: m["routing"]["kind"] == "turn/completed", "turn/completed", number
+              )
+              turn = completed["payload"]["params"]["turn"]
+              assert turn["id"] == started["payload"]["result"]["turn"] and turn["status"] == "completed", completed
+
+          # The coordinator names the daemon that sent each message of the thread.
+          threaded = [m for m in messages if m["routing"].get("thread") == talk_task]
+          assert threaded and all(m["routing"]["daemon"] == second_id for m in threaded), threaded
+          deltas = [m["payload"]["params"]["text"] for m in threaded if m["routing"]["kind"] == "item/delta"]
+          assert deltas == ["The user wants a summary. ", "The README describes it.", "It is a demo ", "service.", "You are welcome."], deltas
+
+          answer = call(json.dumps(routed(second_id, 138, "thread/read", thread=talk_task)))
+          turns = answer["payload"]["result"]["turns"]
+          assert [t["status"] for t in turns] == ["completed", "completed"], answer
+          assert [item["content"]["type"] for item in turns[0]["items"]] == ["user_message", "thinking", "agent_message"], answer
+          # The daemon on `machine` holds no thread of that task.
+          answer = call(json.dumps(routed(developer_id, 139, "thread/read", thread=talk_task)))
+          assert answer["payload"]["result"] == {"id": talk_task, "turns": []}, answer
+          # The daemon reports `review` at the end of each turn.
+          assert second_state(140, talk_task) == "review"
+
+      with subtest("a landing from the second daemon fast-forwards its bare remote"):
+          import base64
+
+          gpg = '${testTools}/bin/gpg --homedir /root/second-signer --batch --pinentry-mode loopback --passphrase ""'
+          machine.succeed("install -d -m 0700 /root/second-signer")
+          machine.succeed(f"{gpg} --quick-gen-key 'Second <second@example.com>' ed25519 sign never")
+          listed = machine.succeed(f"{gpg} --with-colons --list-keys")
+          fingerprint = next(line.split(":")[9] for line in listed.splitlines() if line.startswith("fpr:"))
+          # The public key travels to `devhost`, whose daemon's signers file lists it.
+          exported = machine.succeed(f"{gpg} --armor --export | base64 -w0").strip()
+          devhost.succeed(f"echo {exported} | base64 -d > ${signersFile} && chmod 0644 ${signersFile}")
+
+          land_task, created = second_task(150, ["preparing", "running", "review"])
+          second_base = created["base"]
+          second_as_daemon(created["path"], "sh -c 'echo two > README'")
+          answer = call(json.dumps(routed(second_id, 155, "workspace/diff", {"task": land_task})))
+          tree = answer["payload"]["result"]["tree"]
+
+          person = {"name": "Second", "email": "second@example.com", "seconds": 1798000000, "offset": 0}
+          second_send(routed(second_id, 156, "landing/start", {
+              "task": land_task, "tree": tree, "target": "refs/heads/main", "parent": second_base,
+              "author": person, "committer": person, "message": "Land the task.\n",
+          }))
+          started, _ = second_received(lambda m: m["payload"].get("id") == 156, "answer to landing/start")
+          binding = started["payload"]["result"]
+          signing, _ = second_received(
+              lambda m: m["routing"]["kind"] == "signing/request" and m["payload"].get("id") == binding["nonce"],
+              "signing/request",
+          )
+          assert signing["routing"]["daemon"] == second_id, signing
+          encoded = base64.b64encode(signing["payload"]["params"]["payload"].encode()).decode()
+          machine.succeed(f"echo {encoded} | base64 -d > /root/second-payload")
+          signature = machine.succeed(f"{gpg} --armor --detach-sign --output - /root/second-payload")
+          second_send({
+              "version": 1,
+              "routing": {"tenant": "default", "daemon": second_id, "kind": "signing/request", "request": binding["nonce"]},
+              "payload": {"jsonrpc": "2.0", "id": binding["nonce"], "result": {"binding": binding, "signature": signature}},
+          })
+
+          devhost.wait_until_succeeds(
+              f"journalctl -u {daemon_unit} -o cat | grep -qF 'Landed task {land_task} as '",
+              timeout=600,
+          )
+          remote_git = f"${testTools}/bin/git -c safe.directory='*' -C {second_remote}"
+          landed = devhost.succeed(f"{remote_git} rev-parse refs/heads/main").strip()
+          assert landed != second_base, landed
+          assert devhost.succeed(f"{remote_git} rev-parse {landed}^").strip() == second_base, landed
+          assert devhost.succeed(f"{remote_git} rev-parse refs/heads/angelia/{land_task}").strip() == landed
+          commit = devhost.succeed(f"{remote_git} cat-file commit {landed}")
+          assert "\ngpgsig -----BEGIN PGP SIGNATURE-----" in commit, commit
+          # The landing touched no remote on `machine`.
+          machine.fail(f"test -e {second_remote}/refs/heads/angelia/{land_task}")
+
+          for _ in range(120):
+              if second_state(157, land_task) == "landed":
+                  break
+              machine.sleep(1)
+          assert second_state(158, land_task) == "landed"
+          audited = machine.succeed(
+              "sqlite3 -readonly /var/lib/private/angelia-coordinator/coordinator.db"
+              " \"SELECT actor_kind, daemon_id, landing_repository, landing_target, landing_commit, landing_signer"
+              f" FROM audit_events WHERE action = 'landed' AND subject_kind = 'task' AND subject_id = '{land_task}'\""
+          ).strip()
+          assert audited == f"daemon|{second_id}|{second_registered['id']}|refs/heads/main|{landed}|{fingerprint}", audited
+          machine.succeed("pkill -x -f 'sleep infinity' || true ; pkill -x websocat || true ; rm -f /tmp/second.in")
+
+      with subtest("a stopped second daemon is unavailable while the first still answers"):
+          devhost.succeed(f"systemctl stop {daemon_unit}")
+          for _ in range(60):
+              answer = call(json.dumps(routed(second_id, 160, "thread/read", thread="th-second")))
+              if "error" in answer["payload"]:
+                  break
+              machine.sleep(1)
+          assert answer["payload"]["error"]["code"] == -32001, answer
+          answer = call(json.dumps(routed(developer_id, 161, "thread/read", thread="th-1")))
+          assert answer["routing"]["daemon"] == developer_id, answer
+          assert answer["payload"]["result"] == {"id": "th-1", "turns": []}, answer
     '';
 }

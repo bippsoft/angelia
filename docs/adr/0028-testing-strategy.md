@@ -2,6 +2,7 @@
 
 - Status: Accepted
 - Date: 2026-12-19
+- Amended: 2026-12-29, the VM test runs its second daemon on a second host under issue #49
 
 ## Context
 
@@ -21,4 +22,6 @@ Every feature issue names the layer that verifies it in its acceptance criteria.
 
 ## Consequences
 
-The fake agent must track changes in each vendor protocol, and a protocol upgrade includes updating its transcripts. VM tests need a Linux builder with KVM in CI. Contributors and agents can verify their work locally with the same command CI runs.
+The fake agent must track changes in each vendor protocol, and a protocol upgrade includes updating its transcripts.
+
+The VM test `checks.nixos-modules` in `nix/tests/modules.nix` has two nodes. `machine` runs the coordinator and the first daemon, and `devhost` runs the second daemon, which dials the coordinator across the test network. The coordinator in the test therefore listens on `0.0.0.0:8470` over plain HTTP, which the test network allows and a deployment across hosts replaces with TLS or a reverse proxy. Each node has its own local bare remote in its daemon's state directory. The second daemon enrolls, runs a task through two turns of the fake agent and lands one signed commit, and the test checks that every request reaches the daemon it names and that every message of the daemon's thread names it. VM tests need a Linux builder with KVM in CI. Contributors and agents can verify their work locally with the same command CI runs.

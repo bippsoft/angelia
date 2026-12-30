@@ -4,6 +4,7 @@
 - Date: 2026-12-28
 - Amended: 2026-12-29, the scopes of approval rules under ADR 0081
 - Amended: 2026-12-29, the sandbox policy of a turn's mode under ADR 0080
+- Amended: 2026-12-29, an error from a client leaves the request waiting under ADR 0089
 
 ## Context
 
@@ -51,6 +52,8 @@ A command whose parsed actions all read is of kind `read`, one whose actions all
 | `cancel` | `reject_once` | commands and file changes, which also ends the turn |
 
 The scopes are those of [ADR 0081](0081-approval-rules-on-the-coordinator.md), with a command offered as its call and a file change as its files, and a matching approval rule answers before any request is sent. An answer that names an option or a scope the request did not offer, or an error from the client, fails the approval item, and Codex hears `decline`.
+
+**Amendment under ADR 0089.** An error from a client is logged and leaves the approval or the question waiting for another client under [ADR 0089](0089-delivery-of-approvals-and-questions.md), so it no longer fails the item.
 
 **Questions.** `item/tool/requestUserInput` becomes an `ask_form` item and an `ask/request`. Each option becomes a choice whose id is its label, which is how Codex reads an answer. A question allows free text when Codex marks it `isOther` or offers no options. Each answer goes back as the chosen labels followed by the user's text.
 

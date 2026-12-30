@@ -2,6 +2,7 @@
 
 - Status: Accepted
 - Date: 2026-12-29
+- Amended: 2026-12-29, the daemon takes only a result as the answer under ADR 0089
 
 ## Context
 
@@ -57,3 +58,5 @@ Preselection shows only when an adapter fills `recommended`, and neither does to
 A page that loads while a request waits does not receive it, since the daemon sends it again only when its own connection opens. The thread shows the item as waiting, and the dock stays empty until the daemon reconnects or the 24 hours of [ADR 0074](0074-permission-prompts-within-the-tool-timeout.md) end. Sending waiting requests again to a client that subscribes to the thread would close that gap and is a change to the daemon.
 
 A client of the tenant that does not handle `approval/request` answers it with method not found, and the daemon takes that error as the answer. The web client and the desktop app share the handler, so no shipped client does that. The browser tests' own task driver does, so the fake daemon waits for the first answer with a result.
+
+**Amendment under ADR 0089.** The daemon now takes only an answer with a result, and it logs an error answer and leaves the request waiting, under [ADR 0089](0089-delivery-of-approvals-and-questions.md). A client without a handler no longer answers for the user, and the fake daemon's wait for a result matches the real daemon.

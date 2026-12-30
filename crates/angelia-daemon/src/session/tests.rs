@@ -188,7 +188,7 @@ async fn a_request_takes_the_first_answer_and_goes_out_again_on_reconnect() {
 }
 
 #[tokio::test]
-async fn a_dropped_request_is_withdrawn_and_an_error_answer_is_returned() {
+async fn a_dropped_request_is_withdrawn() {
     let (sessions, mut receiver) = sessions();
     let recorder = recorder(&sessions);
     let params = approval();
@@ -197,24 +197,100 @@ async fn a_dropped_request_is_withdrawn_and_an_error_answer_is_returned() {
     let _ = tokio::time::timeout(std::time::Duration::from_millis(10), request).await;
     assert_eq!(sent(&mut receiver).len(), 1);
     assert!(sessions.link.pending().is_empty());
+}
 
-    let waiting = tokio::spawn({
-        let recorder = recorder.clone();
-        let params = approval();
-        async move { recorder.request::<ApprovalRequest>(&params).await }
-    });
-    let id = loop {
-        if let Some(request) = sent(&mut receiver).pop() {
-            break request["payload"]["id"].as_str().unwrap().to_owned();
+/// The next request the recorder sent, once it has.
+async fn next_request(receiver: &mut broadcast::Receiver<String>) -> Value {
+    loop {
+        if let Some(request) = sent(receiver).pop() {
+            return request;
         }
         tokio::task::yield_now().await;
+    }
+}
+
+/// The routing of `request` as the coordinator writes it on the answer of
+/// the client connection `client`.
+fn from_client(request: &Value, client: &str) -> Routing {
+    let mut routing: Routing = serde_json::from_value(request["routing"].clone()).unwrap();
+    routing.client = Some(client.into());
+    routing
+}
+
+#[tokio::test]
+async fn only_a_result_answers_and_an_error_leaves_the_request_waiting() {
+    let (sessions, mut receiver) = sessions();
+    let recorder = recorder(&sessions);
+    let params = approval();
+    let waiting = tokio::spawn({
+        let recorder = recorder.clone();
+        async move { recorder.answered::<ApprovalRequest>(&params).await }
+    });
+    let request = next_request(&mut receiver).await;
+    let id = Id::from(request["payload"]["id"].as_str().unwrap());
+
+    // A client without a handler answers method not found.
+    sessions.respond_from(
+        &from_client(&request, "cl-cli"),
+        Response::error(
+            Some(id.clone()),
+            ErrorObject::new(error_code::METHOD_NOT_FOUND, "method not found"),
+        ),
+    );
+    tokio::task::yield_now().await;
+    assert!(!waiting.is_finished(), "an error is no answer");
+    sessions.send_again();
+    assert_eq!(
+        sent(&mut receiver),
+        std::slice::from_ref(&request),
+        "the request still waits"
+    );
+
+    sessions.respond_from(
+        &from_client(&request, "cl-web"),
+        Response::result(id, json!({"option": "allow", "scope": {"type": "once"}})),
+    );
+    let answered = waiting.await.unwrap().unwrap();
+    assert_eq!(answered.result.option, "allow");
+    assert_eq!(
+        answered.client.as_ref().map(ClientId::as_str),
+        Some("cl-web"),
+        "the answer comes from the client that answered with a result"
+    );
+}
+
+#[tokio::test]
+async fn an_error_from_the_coordinator_answers_its_request() {
+    let (sessions, mut receiver) = sessions();
+    let recorder = recorder(&sessions);
+    let params = angelia_protocol::approval::RuleMatchParams {
+        task: "ta-1".into(),
+        item: "it-2".into(),
+        call: angelia_protocol::approval::RuleCall {
+            tool: "Bash".into(),
+            input: json!({"command": "ls"}),
+            paths: Vec::new(),
+        },
     };
-    sessions.respond(Response::error(
-        Some(Id::from(id)),
-        ErrorObject::new(error_code::INTERNAL_ERROR, "the dock closed"),
-    ));
+    let waiting = tokio::spawn({
+        let recorder = recorder.clone();
+        async move {
+            recorder
+                .coordinator::<angelia_protocol::method::RuleMatch>(&params)
+                .await
+        }
+    });
+    let request = next_request(&mut receiver).await;
+    let routing: Routing = serde_json::from_value(request["routing"].clone()).unwrap();
+    sessions.respond_from(
+        &routing,
+        Response::error(
+            Some(Id::from(request["payload"]["id"].as_str().unwrap())),
+            ErrorObject::new(error_code::INTERNAL_ERROR, "storage is down"),
+        ),
+    );
     let error = waiting.await.unwrap().unwrap_err();
-    assert_eq!(error.message, "the dock closed");
+    assert_eq!(error.message, "storage is down");
 }
 
 #[tokio::test]

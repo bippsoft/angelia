@@ -5,6 +5,7 @@
 - Amended: 2026-12-23, TypeScript rendered from the JSON Schema under ADR 0037
 - Amended: 2026-12-23, single-tenant id and the version mismatch answer under ADR 0043
 - Amended: 2026-12-23, reply routing through `routing.client` and `routing.request` under ADR 0051
+- Amended: 2026-12-29, only a result answers an approval or a question under ADR 0089
 
 ## Context
 
@@ -45,6 +46,8 @@ The rules below settle the session model inside the payload where [ADR 0015](001
 - **Approval options and scopes.** An approval request carries two separate lists. The options are the vendor's own, passed through with an id the adapter maps back. The scopes are Angelia's. `once` creates no rule, `task` stores a rule for the current task, and `repository` stores one for the repository and the user, as ADR 0019 describes. Each rule scope names a target, which is the same tool with the same input, the tool on one file, or the tool under one directory. The same-input target covers commands, which have no path.
 - **Echoed answers.** The request lists every concrete scope the daemon accepts, and the response names one option id and echoes one scope unchanged. The daemon rejects an answer that names anything it did not offer, so a client cannot widen a rule.
 - **Recorded answers.** Every approval and every set of questions is also an item in the thread. A rule that answers at once produces an approval item whose decision names the rule, and no request is sent. When several clients show the same request, the daemon acts on the first response and ignores later ones, and the `item/updated` that records the answer tells the other clients to close it. A request the daemon withdraws, such as on an interrupted turn, leaves its item `failed`.
+
+  **Amendment under ADR 0089.** [ADR 0089](0089-delivery-of-approvals-and-questions.md) has the daemon act on the first response with a result to an approval or a set of questions. An error response is logged and leaves the request waiting for another client.
 
 ## Consequences
 

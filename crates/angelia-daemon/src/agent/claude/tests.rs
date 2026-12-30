@@ -220,6 +220,25 @@ impl Setup {
             .respond_from(&routing, Response::result(Id::from(id), result));
     }
 
+    /// Answers the request `request` with the method not found error of
+    /// the client connection `client`, as a client without a handler does.
+    fn refuse_from(&self, request: &Value, client: &str) {
+        let mut routing: angelia_protocol::Routing =
+            serde_json::from_value(request["routing"].clone()).unwrap();
+        routing.client = Some(client.into());
+        let id = request["payload"]["id"].as_str().unwrap();
+        self.sessions.respond_from(
+            &routing,
+            Response::error(
+                Some(Id::from(id)),
+                angelia_protocol::ErrorObject::new(
+                    angelia_protocol::error_code::METHOD_NOT_FOUND,
+                    "method not found",
+                ),
+            ),
+        );
+    }
+
     fn allow(&self, request: &Value) {
         self.answer(
             request,
@@ -587,6 +606,60 @@ async fn an_answer_is_reported_with_its_client_and_scope() {
     let decision = approval.decision.as_ref().unwrap();
     assert_eq!(decision.rule, None);
     assert_eq!(serde_json::to_value(&decision.scope).unwrap(), scope);
+    setup.finish().await;
+}
+
+#[tokio::test]
+async fn a_client_without_a_handler_does_not_answer_for_the_user() {
+    let mut setup = Setup::new();
+    setup
+        .turn(
+            &fixture("bash-approval"),
+            "List the files in the workspace.",
+        )
+        .await
+        .unwrap();
+    let request = setup.next("approval/request").await;
+    setup.refuse_from(&request, "c-cli");
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    let items = setup.items(0);
+    assert_eq!(items[2].status, ItemStatus::Pending, "{:#?}", items[2]);
+    setup.answer_from(
+        &request,
+        "c-web",
+        json!({"option": "allow", "scope": {"type": "once"}}),
+    );
+    let report = setup.next("approval/report").await;
+    assert_eq!(report["payload"]["params"]["client"], "c-web");
+    assert_eq!(report["payload"]["params"]["effect"], "allow");
+    assert_eq!(setup.completed().await.status, TurnStatus::Completed);
+    let items = setup.items(0);
+    assert_eq!(items[1].status, ItemStatus::Completed, "{:#?}", items[1]);
+    assert_eq!(items[2].status, ItemStatus::Completed, "{:#?}", items[2]);
+    setup.finish().await;
+}
+
+#[tokio::test]
+async fn a_client_without_a_handler_does_not_answer_a_question() {
+    let mut setup = Setup::new();
+    setup
+        .turn(
+            &fixture("ask-user-question"),
+            "Set up storage for the service.",
+        )
+        .await
+        .unwrap();
+    let request = setup.next("ask/request").await;
+    setup.refuse_from(&request, "c-cli");
+    setup.answer_from(
+        &request,
+        "c-web",
+        json!({"answers": [{"question": "q1", "choices": ["c2"]}]}),
+    );
+    setup.completed().await;
+    let items = setup.items(0);
+    assert_eq!(items[1].status, ItemStatus::Completed);
+    assert_eq!(text(&items[2]), "The service will use Postgres.");
     setup.finish().await;
 }
 

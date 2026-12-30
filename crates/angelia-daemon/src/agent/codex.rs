@@ -1205,8 +1205,9 @@ async fn ask(
 /// when the server withdrew the request first. The request leaves the open
 /// ones before the server hears the answer, so the `serverRequest/resolved`
 /// that follows finds nothing to fail. An answer that names an option or a
-/// scope the request did not offer, or an error, fails the item, and the
-/// server hears a decline.
+/// scope the request did not offer, or a result that does not decode,
+/// fails the item, and the server hears a decline. An error answer from a
+/// client never arrives here, since it leaves the request waiting.
 fn settle(
     server: &Server,
     key: &str,

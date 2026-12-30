@@ -6,6 +6,7 @@
 - Amended: 2026-12-29, one plan in the chat under ADR 0084
 - Amended: 2026-12-29, the scopes of approval rules under ADR 0081
 - Amended: 2026-12-29, the model, effort and mode of each process under ADR 0083
+- Amended: 2026-12-29, only a result answers a request to the clients under ADR 0089
 
 ## Context
 
@@ -31,6 +32,8 @@ No other tool's source was studied for this record. The observations are of the 
 **Session layer.** `crates/angelia-daemon/src/session.rs` holds `Sessions`, one session per task. The first `turn/start` of a task names its agent in the new optional member `agent` of `TurnStartParams`, and `Sessions` makes the adapter of that agent. Later turns go to the same adapter whatever they name, and an unknown agent is `AGENT_REFUSED`. An adapter implements `Adapter`, whose `turn` starts a turn and returns its id once it has started and whose `interrupt` stops it. It writes the thread only through its `Recorder`. Each recorder call updates the thread the daemon keeps and sends `turn/started`, `turn/completed`, `item/started`, `item/updated` or `item/delta` to every client of the tenant under `routing.thread`. `thread/read` returns that thread, and a task without a session reads an empty one. Turn ids are `tu-<n>` and item ids are `it-<n>`, unique within the thread.
 
 **Requests to clients.** The recorder sends `approval/request` and `ask/request` with ids `da-<n>`, which it also writes into `routing.request`, and leaves out `routing.client`, so every client of the tenant receives the request under [ADR 0051](0051-routing-between-clients-and-daemons.md). The daemon hands each response it receives to the request with that id. The first answer wins, and later ones are ignored. A request whose future ends without an answer is withdrawn, and each new connection to the coordinator sends every pending request again, so a client that connects later can answer it. The notification buffer grows from 64 to 1024 messages, since a turn streams one `item/delta` for each chunk of text.
+
+**Amendment under ADR 0089.** [ADR 0089](0089-delivery-of-approvals-and-questions.md) has the first answer with a result win. An error answer from a client is logged and leaves the request waiting, so it no longer denies a call. A result that names an option or scope the request did not offer still denies it.
 
 **Environment.** The daemon keeps the environment of each `environment/resolve` for its task. `turn/start` runs in that environment, or resolves it once when none is kept. ADR 0065 already refuses `environment/resolve` while the agent of the task runs.
 

@@ -9,9 +9,11 @@
 //! Each call updates the thread the daemon keeps, which `thread/read`
 //! returns, and sends the matching notification to every client of the
 //! tenant under `routing.thread`. The recorder also sends `approval/request`
-//! and `ask/request` and waits for the first answer, which `rpc::answer`
-//! hands to [`Sessions::respond_from`]. A request whose future is dropped is
-//! withdrawn, and a later answer to it is ignored. The recorder sends the
+//! and `ask/request` and waits for the first answer with a result, which
+//! `rpc::answer` hands to [`Sessions::respond_from`]. An error answer from a
+//! client, such as the method not found of a client without a handler, is
+//! logged and leaves the request waiting, under ADR 0089. A request whose
+//! future is dropped is withdrawn, and a later answer to it is ignored. The recorder sends the
 //! `rule/match` and `approval/report` of ADR 0081 to the coordinator the
 //! same way, and no new connection sends a `rule/match` again.
 //!
@@ -84,7 +86,7 @@ struct Link {
 
 /// A request that waits for its first answer, with the text that sent it.
 /// A request to the coordinator keeps no text, so no new connection sends
-/// it again.
+/// it again, and its error answer counts as its answer.
 struct Pending {
     kind: &'static str,
     text: Option<String>,
@@ -103,6 +105,28 @@ pub struct Answered<T> {
 impl Link {
     fn pending(&self) -> MutexGuard<'_, HashMap<String, Pending>> {
         self.pending.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+impl Pending {
+    /// Whether `response` from `client` answers this request. Only a result
+    /// answers a request to the clients, so a client that cannot handle the
+    /// request never answers for the user. Its error is logged.
+    fn answers(&self, id: &str, response: &Response, client: Option<&ClientId>) -> bool {
+        match &response.outcome {
+            Outcome::Error(error) if self.text.is_some() => {
+                let client = client.map_or_else(
+                    || "a client".to_owned(),
+                    |client| format!("client {}", client.as_str()),
+                );
+                eprintln!(
+                    "Kept `{}` {id} waiting, since {client} answered it with error {}: {}.",
+                    self.kind, error.code, error.message
+                );
+                false
+            }
+            _ => true,
+        }
     }
 }
 
@@ -223,7 +247,8 @@ impl Recorder {
     }
 
     /// Sends a request of `M` to every client of the tenant and waits for
-    /// the first answer. Dropping the future withdraws the request.
+    /// the first answer with a result. Dropping the future withdraws the
+    /// request.
     pub async fn request<M: RequestMethod>(
         &self,
         params: &M::Params,
@@ -511,28 +536,37 @@ impl Sessions {
     }
 
     /// Hands a client's answer to the request it answers. An answer to no
-    /// pending request, such as a second answer, is ignored.
+    /// pending request, such as a second answer, is ignored, and so is an
+    /// error answer to a request to the clients.
     #[cfg(test)]
     pub fn respond(&self, response: Response) {
         let Some(Id::String(id)) = &response.id else {
             return;
         };
-        if let Some(pending) = self.link.pending().remove(id) {
-            let _ = pending.answer.send((response, None));
+        let mut pending = self.link.pending();
+        let fits = pending
+            .get(id)
+            .is_some_and(|waiting| waiting.answers(id, &response, None));
+        if fits && let Some(waiting) = pending.remove(id) {
+            let _ = waiting.answer.send((response, None));
         }
     }
 
     /// Hands an answer that arrived under `routing` to the request it
     /// answers. The answer counts only under the kind of that request, and
     /// an answer to a request to the coordinator only when it names no
-    /// client, so a client cannot answer for the coordinator.
+    /// client, so a client cannot answer for the coordinator. An error
+    /// answer to a request to the clients is logged and leaves the request
+    /// waiting for another client.
     pub fn respond_from(&self, routing: &Routing, response: Response) {
         let Some(Id::String(id)) = &response.id else {
             return;
         };
         let mut pending = self.link.pending();
         let fits = pending.get(id).is_some_and(|waiting| {
-            waiting.kind == routing.kind && (waiting.text.is_some() || routing.client.is_none())
+            waiting.kind == routing.kind
+                && (waiting.text.is_some() || routing.client.is_none())
+                && waiting.answers(id, &response, routing.client.as_ref())
         });
         if fits && let Some(waiting) = pending.remove(id) {
             let _ = waiting.answer.send((response, routing.client.clone()));

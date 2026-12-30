@@ -8,10 +8,11 @@
 //! A rule the coordinator returns has been written to the audit log, and
 //! the daemon answers with the first option of the rule's effect without
 //! asking. Otherwise, or when the coordinator does not answer within
-//! [`MATCH_TIMEOUT`], the daemon asks every client with `approval/request`.
-//! It checks that the answer names an option and a scope it offered, and
-//! reports it with `approval/report`, so the coordinator audits it and
-//! stores a rule for a scope other than `once`.
+//! [`MATCH_TIMEOUT`], the daemon asks every client with `approval/request`
+//! and takes the first answer with a result under ADR 0089. It checks that
+//! the answer names an option and a scope it offered, and reports it with
+//! `approval/report`, so the coordinator audits it and stores a rule for a
+//! scope other than `once`.
 
 use std::time::Duration;
 
@@ -48,7 +49,8 @@ pub fn scopes(call: &RuleCall) -> Vec<ApprovalScope> {
 pub enum Refused {
     /// The answer named an option or a scope the request did not offer.
     NotOffered,
-    /// No answer came, or the client answered with an error.
+    /// No answer came, or the result of the answer does not decode. An
+    /// error answer from a client is no answer, so the request waits on.
     Failed(ErrorObject),
 }
 

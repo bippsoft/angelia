@@ -4,10 +4,10 @@
 // the dock. The daemon takes the first answer and updates the request's item,
 // so an `item/updated` that moves the item out of `pending`, or the end of
 // its turn, removes the request here without an answer. Such a request is
-// never answered, since any answer, an error included, would count as the
-// user's if it reached the daemon first. The daemon sends a waiting request
-// again under the same id when it reconnects, and the newer handler call
-// takes the place of the older one.
+// never answered, since a result would count as the user's if it reached the
+// daemon first. The daemon ignores an error answer under ADR 0089. It sends a
+// waiting request again under the same id when it reconnects, and the newer
+// handler call takes the place of the older one.
 import type {
   ApprovalParams,
   ApprovalResponse,

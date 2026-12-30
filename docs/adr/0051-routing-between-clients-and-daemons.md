@@ -7,6 +7,7 @@
 - Amended: 2026-12-26, the daemon answers the environment methods under ADR 0061
 - Amended: 2026-12-28, the daemon hosts sessions and receives answers to its requests under ADR 0070
 - Amended: 2026-12-28, `signing/request` reaches native clients alone and `signing/report` reaches the coordinator under ADR 0072
+- Amended: 2026-12-29, the daemon acts on the first answer with a result to an approval or a question under ADR 0089
 
 ## Context
 
@@ -48,6 +49,8 @@ A kind with the direction `client_to_coordinator` is answered by the coordinator
 Routing, the checks and the answers for an unreachable daemon read only `routing`, so encrypting the payload in M5 changes nothing in the router. A client that leaves out `routing.request` is still routed, while an answer the coordinator writes for its request then carries a `null` id that the client cannot match, and the client's own timeout ends the request.
 
 Every client of a tenant receives every notification of every daemon in it until thread subscriptions narrow delivery. In M1 the tenant has one owner, so that is the owner's own clients. A daemon request sent to several clients can be answered several times, and the daemon acts on the first, as ADR 0008 describes.
+
+**Amendment under ADR 0089.** For `approval/request` and `ask/request` the daemon acts on the first answer with a result, and an error answer from a client leaves the request waiting, under [ADR 0089](0089-delivery-of-approvals-and-questions.md).
 
 A client that sends to a daemon whose queue is full waits and reads nothing else meanwhile. A daemon that stops reading is dropped within the silence limit of 60 seconds of ADR 0047 only if it also stops sending. Requests of a client that has left stay with the daemon connection until the daemon answers them or disconnects, and the answers are then dropped.
 

@@ -29,7 +29,9 @@
 //! landing stops. The report of a stop carries its code and message under
 //! ADR 0085, and so does a report of `review` after an answer that was
 //! rejected or declined. A task has one landing at a time, and
-//! `landing/start` is refused while it runs.
+//! `landing/start` is refused while it runs. A failed `jj git import` after
+//! the target moved leaves the task `landed`, and `landing/start` and the
+//! next landing on the repository run the import again.
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
@@ -67,6 +69,8 @@ pub struct Signings {
     pending: Mutex<HashMap<String, Pending>>,
     /// The tasks whose landing runs.
     landing: Arc<Mutex<HashSet<TaskId>>>,
+    /// The repositories whose import a landing left owed.
+    imports: landing::Imports,
     /// The connection to the coordinator, as in [`crate::rpc::Host`].
     notices: broadcast::Sender<String>,
     /// The state directory, which holds the scratch files of a landing.
@@ -109,6 +113,7 @@ impl Signings {
         Self {
             pending: Mutex::default(),
             landing: Arc::default(),
+            imports: landing::Imports::default(),
             notices,
             state,
             config,
@@ -172,6 +177,11 @@ impl Signings {
             .get(&params.task)
             .await
             .ok_or_else(|| refused(format!("the task {} has no workspace", params.task)))?;
+        if let Some(repository) = registry.get(&workspace.repository) {
+            (self.imports)
+                .settle(registry.tools(), &repository.path)
+                .await;
+        }
         let tree = landing.tree();
         let binding = SigningBinding {
             nonce: nonce()?,
@@ -348,36 +358,12 @@ impl Signings {
         };
         let forge = self.config.forge.clone();
         let landing = Arc::clone(&self.landing);
+        let imports = self.imports.clone();
         let notices = self.notices.clone();
         tokio::spawn(async move {
-            let landed = match landing::forge_of(&job, forge).await {
-                Ok(forge) => landing::run(&job, forge).await,
-                Err(error) => Err(error),
-            };
-            let (state, landed, stopped) = match landed {
-                Ok(landed) => {
-                    println!(
-                        "Landed task {task} as {} on {}.",
-                        landed.commit, job.binding.target
-                    );
-                    (
-                        TaskState::Landed,
-                        Some(TaskLanded {
-                            repository: job.binding.repository.clone(),
-                            target: job.binding.target.clone(),
-                            commit: landed.commit,
-                            signer: job.signer.clone(),
-                        }),
-                        None,
-                    )
-                }
-                Err(error) => {
-                    eprintln!("The landing of task {task} stopped: {error}.");
-                    (TaskState::Review, None, Some(error.stopped()))
-                }
-            };
+            let report = landing::land(&job, forge, &imports).await;
             lock(&landing).remove(&task);
-            report_task(&notices, &routing, &task, state, landed, stopped);
+            send_report(&notices, &routing, &report);
         });
     }
 
@@ -446,7 +432,12 @@ fn report_task(
         landed,
         stopped,
     };
-    if let Ok(frame) = TaskReportNotice::notification(&report) {
+    send_report(notices, routing, &report);
+}
+
+/// Sends `report` as `task/report` under `routing`.
+fn send_report(notices: &broadcast::Sender<String>, routing: &Routing, report: &TaskReport) {
+    if let Ok(frame) = TaskReportNotice::notification(report) {
         send(notices, routing.clone(), &Message::Notification(frame));
     }
 }

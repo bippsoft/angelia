@@ -5,6 +5,7 @@
 - Amended: 2026-12-29, the committer email must be a user ID of the signing key under #169
 - Amended: 2026-12-29, the landing that a report of `landed` carries
 - Amended: 2026-12-29, the reason a landing stopped reaches clients under ADR 0085
+- Amended: 2026-12-29, a failed import after the fast-forward leaves the task `landed` under #187
 
 ## Context
 
@@ -14,11 +15,12 @@ ADR 0072 has the coordinator treat any connection with `Authorization: Bearer` a
 
 GitHub marks a signed commit verified only when the committer email is a user ID of the signing key and a verified email of the GitHub account that holds the key. A signature can verify on the daemon and still show as unverified on GitHub, as issue #169 records.
 
-The pinned GnuPG 2.4.9 and `git` 2.56.1 behave as follows, as running them shows.
+The pinned GnuPG 2.4.9, `git` 2.56.1 and `jj` 0.48.0 behave as follows, as running them shows.
 
 - `gpgv --keyring <file> --status-fd 1 <signature> <data>` checks a detached signature against the keys of a binary keyring and starts no agent. It prints `NEWSIG` for each signature, then `GOODSIG` for a good one or `BADSIG`, `ERRSIG`, `EXPSIG`, `EXPKEYSIG` or `REVKEYSIG`. `VALIDSIG` carries the signing key's fingerprint, the signature class as its ninth field and the primary key's fingerprint as its tenth.
 - `gpg --dearmor` turns a file of one or more armored key blocks into one binary keyring, passes a binary keyring through unchanged, refuses a file without OpenPGP data, and starts no agent. `gpg --import` into a new home starts a `gpg-agent` that outlives the command.
 - `gpg --no-default-keyring --keyring <file> --with-colons --fixed-list-mode --list-keys` lists the keys of a binary keyring and starts no agent. Each key opens with a `pub` record whose next `fpr` record holds the primary key's fingerprint in its tenth field. A `uid` record holds the user ID in its tenth field and its validity in its second, which is `r` for a revoked user ID, and the listing keeps revoked user IDs.
+- `jj` imports the refs of git in a colocated repository at the start of a command that snapshots the working copy, such as `jj op log` or `jj workspace add`. A command with `--ignore-working-copy` imports nothing.
 - `git push --force-with-lease=<ref>:<expect>` refuses to update `<ref>` on the remote unless it holds `<expect>`, and its documentation adds that an empty `<expect>` requires the ref not to exist. `git push` to a local path updates `refs/remotes/<remote>/<branch>` when the remote's fetch refspec maps it.
 
 No other tool's source was studied, so ADR 0003 calls for no specification step.
@@ -41,9 +43,11 @@ No other tool's source was studied, so ADR 0003 calls for no specification step.
 6. On GitHub the daemon reads the pull request for up to two minutes until the forge marks it merged. Only the log records the result, since the target already holds the commit.
 7. In a jj repository the daemon runs `jj git import` at the repository root.
 
+The target holds the commit after step 5, so nothing after it stops the landing. A merge the forge does not mark in step 6 reaches the log. So does a failed import in step 7, and the daemon keeps the repository root in memory as owing one. The next `landing/start` on that repository, and the next landing before its first step, run `jj git import` again, and a failure leaves the import owed and lets the operation go on.
+
 The pushes use the git credentials of the user the daemon runs as, under ADR 0022, and the GitHub token serves the API alone.
 
-**Task state.** The daemon reports the task with `task/report` as `landing` when it accepts the answer, as `landed` once the target holds the commit, and as `review` when the landing stops. The report of `landed` carries the repository and target of the binding, the landed commit and the primary key fingerprint the verification returned, and the coordinator writes them to its `landed` audit event under ADR 0054. A task has one landing at a time, and `landing/start` for a task whose landing runs is refused with `error_code::WORKSPACE_REFUSED`.
+**Task state.** The daemon reports the task with `task/report` as `landing` when it accepts the answer, as `landed` once the target holds the commit, whether or not the import of step 7 succeeds, and as `review` when the landing stops before that. The report of `landed` carries the repository and target of the binding, the landed commit and the primary key fingerprint the verification returned, and the coordinator writes them to its `landed` audit event under ADR 0054. A task has one landing at a time, and `landing/start` for a task whose landing runs is refused with `error_code::WORKSPACE_REFUSED`.
 
 **Configuration.** `angelia-daemon run` gains `--signers-file` with `ANGELIA_DAEMON_SIGNERS_FILE`, and `--github-token-file` with `ANGELIA_DAEMON_GITHUB_TOKEN_FILE`, read through the loader of ADR 0012 with the credential `githubToken` winning. The shared module options gain `signersFile`, which may sit in the Nix store since it holds public keys, and `githubTokenFile`, which may not. Under systemd the token reaches the daemon through `LoadCredential`, and under launchd as `--github-token-file`. `daemon-tools` gains GnuPG for `gpg` and `gpgv`, with 2.4.9 as its floor.
 
@@ -56,6 +60,8 @@ GitHub shows the landed commit as verified only when the signing key is on the c
 The protocol gains `SigningRequestParams.committer` and `error_code::COMMITTER_REFUSED`. `just codegen` carries the field into `packages/protocol`, and `packages/client` gains `errorCode.committerRefused`.
 
 The reason a landing stopped reaches the daemon's log. Under ADR 0085 the report of `review` that ends a landing also carries a stable code and a message, which the coordinator keeps on the task for every client of the tenant until the next landing starts.
+
+A failed import leaves the remote bookmark of the target in jj, such as `main@origin`, at the parent until an import runs. A restart loses the owed import, while any `jj` command that snapshots the root imports by itself, as the user's own `jj` at the root does. Until then a `jj` command of the daemon with `--ignore-working-copy` reads the refs from before the landing.
 
 A landing lives in the daemon's memory. A restart during one loses it and leaves the task `landing`, which the client can move back to `review`. The signed commit may then already be on the task branch, and a new landing needs a new signature.
 

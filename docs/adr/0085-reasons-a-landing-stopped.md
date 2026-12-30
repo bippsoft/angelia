@@ -2,6 +2,7 @@
 
 - Status: Accepted
 - Date: 2026-12-29
+- Amended: 2026-12-29, a failed import after the fast-forward is no stop under #187
 
 ## Context
 
@@ -27,7 +28,9 @@ No other tool's source was studied, so ADR 0003 calls for no specification step.
 | `signing_declined`   | The signer declined the signing request                                                                                           |
 | `no_forge`           | The remote is on GitHub and the daemon has no GitHub token                                                                        |
 | `forge_failed`       | A call to the forge failed, other than a transient read of the checks, which the daemon repeats                                   |
-| `failed`             | Any other failure on the daemon, such as a local `git` command or the state directory                                             |
+| `failed`             | Any other failure on the daemon before the target holds the commit, such as a local `git` command or the state directory          |
+
+A landing stops only before the target holds the signed commit. A failed `jj git import` after the fast-forward reports `landed` under ADR 0076 and carries no stop.
 
 `LandingStopped` holds the code and a message, which is the daemon's error as its log writes it, cut at 2,000 bytes on a character boundary and never empty. A refused push carries the output of the remote, so a hook's reason reaches the client.
 

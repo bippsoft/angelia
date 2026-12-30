@@ -19,16 +19,20 @@
 //!
 //! A landing that stops returns a [`LandingError`], whose
 //! [`LandingError::stopped`] names the code and message that clients
-//! receive under ADR 0085.
+//! receive under ADR 0085. Once the target holds the commit the landing
+//! has landed, so a failed `jj git import` only reaches the log, and
+//! [`Imports`] runs it again before the next landing on the repository.
 
+use std::collections::HashSet;
 use std::os::unix::fs::DirBuilderExt as _;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
+use angelia_protocol::agent::{TaskLanded, TaskReport};
 use angelia_protocol::repository::Vcs;
 use angelia_protocol::signing::SigningBinding;
-use angelia_protocol::task::{LandingStopCode, LandingStopped};
+use angelia_protocol::task::{LandingStopCode, LandingStopped, TaskState};
 
 use crate::enroll::EnrollError;
 use crate::forge::{
@@ -372,6 +376,51 @@ pub struct Landed {
     pub commit: String,
     /// Where a person opens the pull request.
     pub pull_request: Option<String>,
+    /// Whether jj imported the moved target, which is false only when
+    /// `jj git import` failed in a jj repository.
+    pub imported: bool,
+}
+
+/// Lands `job` through `forge` and returns the report of its task. That is
+/// `landed` with the landing once the target holds the commit, and `review`
+/// with the stop otherwise. The landing first runs the import its
+/// repository owes, and a failed import after the fast-forward leaves one
+/// owed.
+pub async fn land(job: &Job, forge: Option<Arc<dyn Forge>>, imports: &Imports) -> TaskReport {
+    let task = &job.binding.task;
+    imports.settle(&job.tools, &job.root).await;
+    let landed = match forge_of(job, forge).await {
+        Ok(forge) => run(job, forge).await,
+        Err(error) => Err(error),
+    };
+    let (state, landed, stopped) = match landed {
+        Ok(landed) => {
+            println!(
+                "Landed task {task} as {} on {}.",
+                landed.commit, job.binding.target
+            );
+            if !landed.imported {
+                imports.owe(&job.root);
+            }
+            let landed = TaskLanded {
+                repository: job.binding.repository.clone(),
+                target: job.binding.target.clone(),
+                commit: landed.commit,
+                signer: job.signer.clone(),
+            };
+            (TaskState::Landed, Some(landed), None)
+        }
+        Err(error) => {
+            eprintln!("The landing of task {task} stopped: {error}.");
+            (TaskState::Review, None, Some(error.stopped()))
+        }
+    };
+    TaskReport {
+        task: task.clone(),
+        state,
+        landed,
+        stopped,
+    }
 }
 
 /// Lands the signed commit of `job` on the remote, through `forge` when the
@@ -427,14 +476,69 @@ pub async fn run(job: &Job, forge: Option<ForgeTarget>) -> Result<Landed, Landin
     if let (Some((forge, repository)), Some(opened)) = (&forge, &pull_request) {
         merged(forge.as_ref(), repository, opened.number, job.timing).await;
     }
-    if job.vcs == Vcs::Jj {
-        let import = ["--color=never", "--no-pager", "-R", root, "git", "import"];
-        tools.run_for("jj", &import, LOCAL_TIMEOUT).await?;
-    }
+    // The target holds the commit, so the landing has landed whatever
+    // the import does.
+    let imported = match job.vcs {
+        Vcs::Jj => match import(tools, root).await {
+            Ok(()) => true,
+            Err(error) => {
+                eprintln!(
+                    "The target {target} holds {commit}, and `jj git import` failed in {root}, so the next landing on the repository imports again: {error}."
+                );
+                false
+            }
+        },
+        Vcs::Git => true,
+    };
     Ok(Landed {
         commit,
         pull_request: pull_request.map(|opened| opened.url),
+        imported,
     })
+}
+
+/// Runs `jj git import` at `root`, so jj sees the refs git holds.
+async fn import(tools: &Tools, root: &str) -> Result<(), RegisterError> {
+    let args = ["--color=never", "--no-pager", "-R", root, "git", "import"];
+    tools.run_for("jj", &args, LOCAL_TIMEOUT).await.map(drop)
+}
+
+/// The roots of the jj repositories whose `jj git import` failed after a
+/// landing moved their target. The daemon keeps them in memory and runs
+/// the import again before the next landing or `landing/start` on the
+/// repository.
+#[derive(Clone, Debug, Default)]
+pub struct Imports(Arc<Mutex<HashSet<String>>>);
+
+impl Imports {
+    fn lock(&self) -> std::sync::MutexGuard<'_, HashSet<String>> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Records that the repository at `root` owes an import.
+    pub fn owe(&self, root: &str) {
+        self.lock().insert(root.to_owned());
+    }
+
+    /// Whether the repository at `root` owes an import.
+    pub fn owes(&self, root: &str) -> bool {
+        self.lock().contains(root)
+    }
+
+    /// Runs the import the repository at `root` owes, if any. A failure
+    /// reaches the log and leaves the import owed.
+    pub async fn settle(&self, tools: &Tools, root: &str) {
+        if !self.owes(root) {
+            return;
+        }
+        match import(tools, root).await {
+            Ok(()) => {
+                self.lock().remove(root);
+                println!("Imported the refs of {root} into jj, which a landing owed.");
+            }
+            Err(error) => eprintln!("`jj git import` failed again in {root}: {error}."),
+        }
+    }
 }
 
 /// Writes the signed commit into the object store and returns its id.

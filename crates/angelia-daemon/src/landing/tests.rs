@@ -556,6 +556,7 @@ fn a_jj_landing_imports_the_landed_commit() {
     let fixture = Fixture::new();
     let job = fixture.job("app", Vcs::Jj, "ta-2");
     let landed = block_on(run(&job, None)).unwrap();
+    assert!(landed.imported);
     assert_eq!(
         fixture.remote_ref("refs/heads/main"),
         Some(landed.commit.clone())
@@ -571,6 +572,68 @@ fn a_jj_landing_imports_the_landed_commit() {
     ];
     let root = Path::new(&job.root);
     assert_eq!(fixture.run(root, "jj", &args), landed.commit);
+}
+
+/// The commit jj names `main@origin` in the repository at `root`, read
+/// without the import a snapshot of the working copy runs.
+fn jj_remote_main(fixture: &Fixture, root: &str) -> String {
+    let args = [
+        "--ignore-working-copy",
+        "log",
+        "--no-graph",
+        "-r",
+        "main@origin",
+        "-T",
+        "commit_id",
+    ];
+    fixture.run(Path::new(root), "jj", &args)
+}
+
+#[test]
+fn a_failed_import_after_the_fast_forward_leaves_the_task_landed() {
+    let fixture = Fixture::new();
+    let mut job = fixture.job("app", Vcs::Jj, "ta-2");
+    let parent = job.binding.parent.clone();
+    // A `jj` that fails every command fails the import after the push.
+    let broken = fixture.temp.0.join("broken-jj");
+    std::fs::write(
+        &broken,
+        "#!/bin/sh\necho \"the operation log is locked\" >&2\nexit 1\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(&broken, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    let jj = std::mem::replace(&mut job.tools.jj, broken);
+    let imports = Imports::default();
+
+    let report = block_on(land(&job, None, &imports));
+    let commit = fixture.remote_ref("refs/heads/main").unwrap();
+    assert_ne!(commit, parent);
+    assert_eq!(
+        report,
+        TaskReport {
+            task: "ta-2".into(),
+            state: TaskState::Landed,
+            landed: Some(TaskLanded {
+                repository: job.binding.repository.clone(),
+                target: "refs/heads/main".into(),
+                commit: commit.clone(),
+                signer: fixture.signer.fingerprint.clone(),
+            }),
+            stopped: None,
+        }
+    );
+    assert!(imports.owes(&job.root));
+    assert_eq!(jj_remote_main(&fixture, &job.root), parent);
+
+    // An import that fails again stays owed.
+    block_on(imports.settle(&job.tools, &job.root));
+    assert!(imports.owes(&job.root));
+
+    // The next operation on the repository imports the landed commit.
+    job.tools.jj = jj;
+    block_on(imports.settle(&job.tools, &job.root));
+    assert!(!imports.owes(&job.root));
+    assert_eq!(jj_remote_main(&fixture, &job.root), commit);
 }
 
 #[test]

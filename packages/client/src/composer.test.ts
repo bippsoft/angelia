@@ -127,6 +127,10 @@ test("every turn names the task's agent", () => {
     text: "Go on.",
     agent: "codex",
   });
+  assert.deepEqual(
+    turnParams(task("review"), "Go on.", { thinking: "high", mode: "plan" }),
+    { text: "Go on.", agent: "codex", thinking: "high", mode: "plan" },
+  );
 });
 
 test("only a task with a running agent takes prompts", () => {

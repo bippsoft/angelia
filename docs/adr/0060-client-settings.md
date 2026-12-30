@@ -5,6 +5,7 @@
 - Amended: 2026-12-28, `angelia.thinking_blocks` on the device until settings of the user are stored, under ADR 0077
 - Amended: 2026-12-29, the composer controls checked on the pinned `claude`, under ADR 0083
 - Amended: 2026-12-29, letter shortcuts of the review view registered only while it is mounted, under ADR 0088
+- Amended: 2026-12-29, the defaults of a new task in Models and agents and on the device until settings of the user are stored, under ADR 0092
 
 ## Context
 
@@ -51,6 +52,8 @@ No drawn setting is per repository. The records the design shows per repository 
 | Signing | Signer | `signer` | `gpg` or `pcsc` | `gpg` | device |
 | Signing | Key | `signing_key` | an OpenPGP fingerprint | unset | device |
 | Keyboard | Shortcuts | `shortcuts` | a map from command id to a shortcut or `null` | empty | user |
+
+[ADR 0092](0092-composer-controls-and-models-and-agents.md) shows Thinking for new tasks and Mode for new tasks in Models and agents, under Model for new tasks, since the level is a level of that model. Their keys and values stay as the table gives them.
 
 An unset value means the following.
 
@@ -124,6 +127,8 @@ The device also keeps `theme`, the whole theme last applied for the user's palet
 4. **Completion.** Once the update succeeds, or when nothing remained to send, the client removes `font` and `details` from the device store and writes `migrated` as `1`. A failed update leaves every key in place, and the next session tries again.
 
 [ADR 0077](0077-chat-messages-tool-cards-and-thinking.md) keeps `thinking_blocks` on the device as `angelia.thinking_blocks`, a boolean, until the per-user storage lands. The migration treats it as it treats `details`, so step 3 collects it and step 4 removes it.
+
+ADR 0092 keeps `new_task_agent`, `new_task_model`, `new_task_thinking`, `new_task_mode` and `composer_models` on the device the same way, under their keys with the `angelia.` prefix and in the JSON shapes it records. The migration treats each one as it treats `details`.
 
 Two devices that migrate in the same moment can both find the account empty, and the later write wins, which loses nothing the user cannot choose again. The migration code stays until the M2 epic closes and is then removed, since Angelia has no installed base beyond prerelease under [ADR 0030](0030-prerelease-without-versioning.md).
 

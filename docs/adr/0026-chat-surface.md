@@ -8,6 +8,7 @@
 - Amended: 2026-12-29, inline diffs and the todo tree as #57 built them under ADR 0084
 - Amended: 2026-12-29, the approval dock and the ask form as #58 built them under ADR 0086
 - Amended: 2026-12-29, the status line and the composer with history search as #59 built them under ADR 0087
+- Amended: 2026-12-29, the composer's model menu, thinking level and Build and Plan only switch as #143 built them under ADR 0092
 
 ## Context
 
@@ -41,6 +42,8 @@ The first slice contains:
 **Amendment under ADR 0086.** Issue #58 built the approval dock and the ask form as [ADR 0086](0086-approval-dock-and-ask-form.md) describes. Each waiting request of the open task is a card at the foot of the chat. An approval card offers Once and each target the daemon offers, with Remember for the repository, and Approve on `Alt+Y` and Deny on `Alt+X` send the chosen scope. A question form preselects the agent's recommended choices and takes single choice, multiple choice and text answers.
 
 **Amendment under ADR 0087.** Issue #59 built the status line and the composer as [ADR 0087](0087-composer-and-status-line.md) describes. The status line shows the model of the latest turn and the environment, and it shows no branch, since a task carries none. Context use and cost show in the inspector footer, and on the status line while the inspector is a rail. Enter sends a prompt as a `turn/start`, Stop interrupts the turn in progress, and the arrow keys and `composer.history` on `Alt+P` search the open thread's prompts and the prompts the device sent.
+
+**Amendment under ADR 0092.** Issue #143 built the composer's Build and Plan only switch, model menu and thinking level as [ADR 0092](0092-composer-controls-and-models-and-agents.md) describes. Each shows only where `harness/list` reports it for the task's harness, and a prompt carries only the choices the user changed. Claude Code and Codex report all three, and an ACP agent reports none until its record checks them.
 
 Later milestones add a subagent roster with per-agent cards, rewind and branching session navigation, effort cycling, a color-blind palette, and handoff to `$EDITOR`, which only the desktop client can offer. A permissive approval mode as the default and shared guest sessions are not adopted.
 

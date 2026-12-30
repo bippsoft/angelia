@@ -2,6 +2,7 @@
 
 - Status: Accepted
 - Date: 2026-12-29
+- Amended: 2026-12-29, the model menu, the thinking level and the Build and Plan only switch under ADR 0092
 
 ## Context
 
@@ -46,6 +47,6 @@ A Claude Code task shows its cost and no context use, and a Codex task shows con
 
 The device keeps the prompts it sent as plain text in `localStorage` while the session lasts. A page that closes before its session ends leaves them until the next page of that browser profile finds the session ended, and the key per user keeps one user's history out of another's composer meanwhile. The history holds the open thread's prompts and this device's prompts, so a prompt sent from another device to another task does not appear until that task is opened.
 
-The composer departs from the Main mockup. It has no attachments, no file mention and no dictation, which are the open proposals [#126](https://github.com/bippsoft/angelia/issues/126) and [#127](https://github.com/bippsoft/angelia/issues/127), and no model menu, thinking level or Build and Plan only switch, which #143 adds. Its field is a text area where the mockup draws a one-line input, and it adds a history search button and a Stop button that the mockup does not draw.
+The composer departs from the Main mockup. It has no attachments, no file mention and no dictation, which are the open proposals [#126](https://github.com/bippsoft/angelia/issues/126) and [#127](https://github.com/bippsoft/angelia/issues/127), and no model menu, thinking level or Build and Plan only switch, which #143 adds. Issue #143 added the three before Stop and Send, and `composer.mode` on `Alt+M`, under [ADR 0092](0092-composer-controls-and-models-and-agents.md). Its field is a text area where the mockup draws a one-line input, and it adds a history search button and a Stop button that the mockup does not draw.
 
 This record amends ADR 0059, whose first build showed the task's agent in place of the model and an empty inspector footer, and [ADR 0026](0026-chat-surface.md), whose status line and composer now take this form. The branch segment of ADR 0026 waits for a message that reports the branch or change id of a workspace.

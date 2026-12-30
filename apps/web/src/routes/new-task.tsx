@@ -10,6 +10,7 @@ import {
 } from "react";
 
 import { useLayout } from "../layout.ts";
+import { modelSettings } from "../model-settings.ts";
 import { createTask, refreshOffers, useOffers } from "../new-task.ts";
 
 /**
@@ -23,8 +24,14 @@ export function NewTaskPage() {
   const { details } = useLayout();
   const navigate = useNavigate();
   const [choice, setChoice] = useState("");
-  // `new_task_agent` is unset, so the first agent offered is preselected.
-  const [agent, setAgent] = useState(AGENTS[0] ?? "");
+  // `new_task_agent` when it names an agent offered, and otherwise the
+  // first agent offered.
+  const [agent, setAgent] = useState(() => {
+    const stored = modelSettings().agent;
+    return stored !== undefined && AGENTS.includes(stored)
+      ? stored
+      : (AGENTS[0] ?? "");
+  });
   const [prompt, setPrompt] = useState("");
   const [creating, setCreating] = useState(false);
   const [error, setError] = useState<string>();
@@ -168,8 +175,8 @@ export function NewTaskPage() {
           </select>
           {details && (
             <span className="hint">
-              The daemons do not report their agents yet, so every daemon is
-              offered both harnesses.
+              Every daemon is offered both harnesses. The first turn takes its
+              model, thinking level and mode from Settings, Models and agents.
             </span>
           )}
         </div>

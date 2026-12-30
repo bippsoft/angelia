@@ -29,6 +29,7 @@ import {
   useSession,
 } from "../connection.ts";
 import { resetEnvironments } from "../environments.ts";
+import { resetHarnesses } from "../harnesses.ts";
 import { toggleDetails, toggleInspector } from "../layout.ts";
 import { describeApiError } from "../messages.ts";
 import {
@@ -74,6 +75,7 @@ export function Shell() {
       queryClient.removeQueries({ queryKey: sessionKey });
       resetTasks();
       resetNewTasks();
+      resetHarnesses();
       resetEnvironments();
       forgetSent();
       resetReviews();

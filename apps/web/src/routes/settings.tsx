@@ -7,8 +7,8 @@ import { registry } from "../commands.ts";
 import { setDetails, useLayout } from "../layout.ts";
 
 /**
- * The left column in Settings, which lists the settings sections. Appearance
- * is the one section built so far.
+ * The left column in Settings, which lists the settings sections built so
+ * far, Appearance and Models and agents.
  */
 export function SettingsNav({ footer }: { footer: ReactNode }) {
   return (
@@ -31,6 +31,18 @@ export function SettingsNav({ footer }: { footer: ReactNode }) {
               <Icon name="eye" />
               <span className="task-text">
                 <span className="task-name">Appearance</span>
+              </span>
+            </Link>
+          </li>
+          <li>
+            <Link
+              to="/settings/models"
+              className="task-row"
+              activeProps={{ "aria-current": "page" }}
+            >
+              <Icon name="bot" />
+              <span className="task-text">
+                <span className="task-name">Models and agents</span>
               </span>
             </Link>
           </li>

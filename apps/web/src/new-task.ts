@@ -8,7 +8,9 @@ import {
   approveEnvrc,
   type DaemonOffer,
   describeError,
+  harnessFor,
   listOffers,
+  newTaskChoice,
   newPreparation,
   type Preparation,
   prepare,
@@ -17,12 +19,15 @@ import type {
   DaemonId,
   EnvironmentStatus,
   RepositoryId,
+  Task,
   TaskId,
 } from "@angelia/protocol";
 import { useSyncExternalStore } from "react";
 
 import { api, client } from "./connection.ts";
 import { recordEnvironment } from "./environments.ts";
+import { listHarnesses } from "./harnesses.ts";
+import { modelSettings } from "./model-settings.ts";
 
 export interface Offers {
   daemons: readonly DaemonOffer[];
@@ -130,23 +135,35 @@ async function run(id: TaskId): Promise<void> {
   update(id, { busy: true });
   // Only the task and the steps come from the flow, so `busy` and the
   // build lines that arrive meanwhile stay as the page holds them. The lines
-  // of an earlier attempt go when the environment step starts again.
-  await prepare(client, held, ({ task, steps, environment }) => {
-    const before = state.preparations.get(id);
-    const starts =
-      steps.environment.status === "running" &&
-      before?.steps.environment.status !== "running";
-    // Each answer of the environment step also feeds the environment
-    // record that the sidebar, the status line and the view show.
-    if (environment !== undefined && environment !== before?.environment)
-      recordEnvironment(id, environment);
-    update(id, {
-      task,
-      steps,
-      environment,
-      ...(starts ? { build: undefined } : {}),
-    });
-  });
+  // of an earlier attempt go when the environment step starts again. The
+  // first turn takes its model, level and mode from the defaults of
+  // ADR 0060, against what the task's daemon reports for its harness.
+  const firstTurn = async ({ daemon, agent }: Task) =>
+    newTaskChoice(
+      harnessFor(await listHarnesses(daemon), agent),
+      modelSettings(),
+    );
+  await prepare(
+    client,
+    held,
+    ({ task, steps, environment }) => {
+      const before = state.preparations.get(id);
+      const starts =
+        steps.environment.status === "running" &&
+        before?.steps.environment.status !== "running";
+      // Each answer of the environment step also feeds the environment
+      // record that the sidebar, the status line and the view show.
+      if (environment !== undefined && environment !== before?.environment)
+        recordEnvironment(id, environment);
+      update(id, {
+        task,
+        steps,
+        environment,
+        ...(starts ? { build: undefined } : {}),
+      });
+    },
+    firstTurn,
+  );
   update(id, { busy: false });
 }
 
@@ -175,6 +192,9 @@ export async function createTask(input: {
       approvalError: undefined,
     }),
   });
+  // The daemon answers `harness/list` while the task is prepared, so the
+  // first turn need not wait for it.
+  void listHarnesses(task.daemon);
   void run(task.id);
   return task.id;
 }

@@ -1,13 +1,19 @@
 import {
+  type ComposerControls,
   composerBlocked,
+  composerControls,
   describeError,
+  harnessFor,
   mergeHistory,
+  pickModel,
   promptsOf,
   searchPrompts,
   threadStatus,
+  turnChoice,
+  type TurnChoice,
   turnParams,
 } from "@angelia/client";
-import type { Task } from "@angelia/protocol";
+import type { Harness, Task } from "@angelia/protocol";
 import { Icon } from "@angelia/ui";
 import {
   type KeyboardEvent,
@@ -22,7 +28,9 @@ import {
 
 import { registry } from "../commands.ts";
 import { client, useSession } from "../connection.ts";
+import { useHarnesses } from "../harnesses.ts";
 import { useLayout } from "../layout.ts";
+import { useModelSettings } from "../model-settings.ts";
 import { rememberSent, useSentPrompts } from "../prompt-history.ts";
 import { useThread } from "../threads.ts";
 
@@ -133,6 +141,111 @@ function HistorySearch({
 }
 
 /**
+ * The Build and Plan only switch, the model menu and the thinking level of
+ * ADR 0060, each shown only where `harness/list` reports it for the task's
+ * harness. The menu lists the harness's models that `composer_models`
+ * keeps, and the levels are the selected model's, by the harness's own ids
+ * and names with the model's default marked.
+ */
+function TurnControls({
+  harness,
+  controls,
+  picked,
+  disabled,
+  onPick,
+}: {
+  harness: Harness;
+  controls: ComposerControls;
+  picked: TurnChoice;
+  disabled: boolean;
+  onPick: (choice: TurnChoice) => void;
+}) {
+  const { models, model, levels, level, defaultLevel, planOnly, mode } =
+    controls;
+  return (
+    <>
+      {planOnly && (
+        <div className="segmented composer-mode" role="group" aria-label="Mode">
+          {(["build", "plan"] as const).map((choice) => (
+            <button
+              key={choice}
+              type="button"
+              aria-pressed={mode === choice}
+              aria-keyshortcuts={registry.ariaKeys("composer.mode")}
+              disabled={disabled}
+              onClick={() => onPick({ ...picked, mode: choice })}
+            >
+              {choice === "build" ? "Build" : "Plan only"}
+            </button>
+          ))}
+        </div>
+      )}
+      {models.length > 0 && (
+        <label className="composer-select">
+          <Icon name="bot" />
+          <select
+            aria-label="Model"
+            value={model?.id ?? ""}
+            disabled={disabled}
+            onChange={(event) => {
+              const next = models.find(({ id }) => id === event.target.value);
+              if (next !== undefined) onPick(pickModel(controls, picked, next));
+            }}
+          >
+            {model === undefined && (
+              <option value="" disabled>
+                Model not listed
+              </option>
+            )}
+            <optgroup label={harness.name}>
+              {models.map((candidate) => (
+                <option
+                  key={candidate.id}
+                  value={candidate.id}
+                  title={candidate.description ?? undefined}
+                >
+                  {candidate.name}
+                </option>
+              ))}
+            </optgroup>
+          </select>
+        </label>
+      )}
+      {levels.length > 0 && (
+        <label className="composer-select">
+          <Icon name="think" />
+          <select
+            aria-label="Thinking"
+            value={level ?? ""}
+            disabled={disabled}
+            onChange={(event) =>
+              onPick({ ...picked, thinking: event.target.value })
+            }
+          >
+            {level === undefined && (
+              <option value="" disabled>
+                Harness default
+              </option>
+            )}
+            {levels.map((candidate) => (
+              <option
+                key={candidate.id}
+                value={candidate.id}
+                title={candidate.description ?? undefined}
+              >
+                {candidate.id === defaultLevel
+                  ? `${candidate.name} (default)`
+                  : candidate.name}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
+    </>
+  );
+}
+
+/**
  * The composer of ADR 0026 and ADR 0087 below the chat of `task`. Enter
  * sends the prompt as a `turn/start` and Shift+Enter breaks the line, as the
  * default `send_with` of ADR 0060 sets. The arrow keys recall earlier
@@ -142,6 +255,12 @@ function HistorySearch({
 export function Composer({ task }: { task: Task }) {
   const { thread } = useThread(task.id);
   const { details } = useLayout();
+  const harness = harnessFor(useHarnesses(task.daemon), task.agent);
+  const { composerModels } = useModelSettings();
+  // What the user chose in this composer, which holds until the thread
+  // records it, since each member holds for every later turn.
+  const [picked, setPicked] = useState<TurnChoice>({});
+  const controls = composerControls(harness, thread, picked, composerModels);
   const user = useSession()?.user_id;
   const sent = useSentPrompts(user);
   const [draft, setDraft] = useState("");
@@ -175,7 +294,8 @@ export function Composer({ task }: { task: Task }) {
     setSending(true);
     setError(undefined);
     try {
-      await client.request("turn/start", turnParams(task, text), {
+      const choice = turnChoice(harness, thread, picked);
+      await client.request("turn/start", turnParams(task, text, choice), {
         daemon,
         thread: id,
       });
@@ -207,6 +327,25 @@ export function Composer({ task }: { task: Task }) {
   }, [running, daemon, id]);
 
   const open = blocked === undefined;
+  const { planOnly, mode } = controls;
+  useEffect(
+    () =>
+      registry.register([
+        {
+          id: "composer.mode",
+          title: "Switch between Build and Plan only",
+          group: "Chat",
+          shortcut: "Alt+M",
+          enabled: () => open && planOnly,
+          run: () =>
+            setPicked((held) => ({
+              ...held,
+              mode: mode === "plan" ? "build" : "plan",
+            })),
+        },
+      ]),
+    [open, planOnly, mode],
+  );
   useEffect(
     () =>
       registry.register([
@@ -361,8 +500,15 @@ export function Composer({ task }: { task: Task }) {
           )}
         </div>
         <div className="composer-actions">
-          {/* Issue #143 puts the Build and Plan only switch, the model menu
-              and the thinking level here, from `harness/list`. */}
+          {harness !== undefined && (
+            <TurnControls
+              harness={harness}
+              controls={controls}
+              picked={picked}
+              disabled={blocked !== undefined}
+              onPick={setPicked}
+            />
+          )}
           {running !== undefined && (
             <button
               type="button"

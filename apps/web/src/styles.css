@@ -2212,3 +2212,107 @@ dialog::backdrop {
     border-bottom: 1px solid var(--color-border_0);
   }
 }
+
+/*
+ * The composer controls and Settings, Models and agents under ADR 0060 and
+ * ADR 0092. The model menu and the thinking level are selects on a
+ * `layer_2` field in the composer's bar, and the Build and Plan only switch
+ * is two pressed buttons, as the review layout switch is.
+ */
+.composer-mode,
+.models-settings .segmented {
+  display: inline-flex;
+}
+
+.composer-mode button,
+.models-settings .segmented button {
+  font-weight: normal;
+  color: var(--color-foreground);
+  background: var(--color-layer_2);
+  border-color: var(--color-border_2);
+}
+
+.composer-mode button + button,
+.models-settings .segmented button + button {
+  border-left: 0;
+}
+
+.composer-mode button[aria-pressed="true"],
+.models-settings .segmented button[aria-pressed="true"] {
+  color: var(--color-on_accent);
+  background: var(--color-accent);
+  border-color: var(--color-accent);
+}
+
+.composer-select {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  min-height: 32px;
+  padding-left: 8px;
+  color: var(--color-muted);
+  background: var(--color-layer_2);
+  border: 1px solid var(--color-border_2);
+}
+
+.composer-select:focus-within {
+  border-color: var(--color-accent);
+}
+
+.composer-select select {
+  width: auto;
+  min-height: 30px;
+  padding: 0 4px;
+  background: none;
+  border: 0;
+}
+
+.composer-select select:focus {
+  outline: 0;
+}
+
+.setting-name {
+  display: block;
+  color: var(--color-foreground);
+}
+
+.models-settings .panel > .setting + .setting {
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--color-border_1);
+}
+
+.models-settings .setting select {
+  width: auto;
+  min-width: 14rem;
+}
+
+.harness-list {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.harness-list li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 0;
+  border-top: 1px solid var(--color-border_1);
+}
+
+.harness-list li:first-child {
+  border-top: 0;
+}
+
+.harness-name {
+  display: grid;
+  gap: 2px;
+}
+
+.harness-ready {
+  color: var(--color-success);
+}

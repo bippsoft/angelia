@@ -291,6 +291,49 @@ describe("prepare", () => {
     assert.equal(done.task.state, "running");
   });
 
+  test("the first turn takes the choice `firstTurn` gives", async () => {
+    const { client, calls } = accepting();
+    const asked: Task[] = [];
+    await prepare(
+      client,
+      newPreparation(task(1), "Plan the change"),
+      () => {},
+      (from) => {
+        asked.push(from);
+        return Promise.resolve({ model: "claude-haiku-5-5", mode: "plan" });
+      },
+    );
+    assert.equal(asked[0]?.agent, "claude");
+    assert.deepEqual(
+      calls.find((call) => call.method === "turn/start"),
+      {
+        method: "turn/start",
+        params: {
+          text: "Plan the change",
+          agent: "claude",
+          model: "claude-haiku-5-5",
+          mode: "plan",
+        },
+        daemon: "d-1",
+        thread: "ta-1",
+      },
+    );
+  });
+
+  test("a failed `firstTurn` leaves the choice out", async () => {
+    const { client, calls } = accepting();
+    await prepare(
+      client,
+      newPreparation(task(1), "go"),
+      () => {},
+      () => Promise.reject(new Error("no harness list")),
+    );
+    assert.deepEqual(
+      calls.find((call) => call.method === "turn/start")?.params,
+      { text: "go", agent: "claude" },
+    );
+  });
+
   test("names a daemon that cannot start agents yet", async () => {
     const { client } = accepting({ "turn/start": undefined as never });
     const stopped = await prepare(

@@ -10,6 +10,8 @@ import type {
   TurnStartParams,
 } from "@angelia/protocol";
 
+import type { TurnChoice } from "./harness.ts";
+
 /** What the status line and the inspector footer show for a thread. */
 export interface ThreadStatus {
   /** The model of the latest turn that named one, or of the thread. */
@@ -68,11 +70,16 @@ export function usageLabel(status: ThreadStatus): string | undefined {
 /**
  * The params of the `turn/start` a prompt sends. Every turn names the
  * task's agent, since the first one must and the daemon ignores it on a
- * later one. Issue #143 adds `model`, `thinking` and `mode` here from the
- * composer's controls, for a daemon whose `harness/list` reports them.
+ * later one. `choice` holds the `model`, `thinking` and `mode` that
+ * `turnChoice` kept from the composer's controls, for a daemon whose
+ * `harness/list` reports them.
  */
-export function turnParams(task: Task, text: string): TurnStartParams {
-  return { text, agent: task.agent };
+export function turnParams(
+  task: Task,
+  text: string,
+  choice: TurnChoice = {},
+): TurnStartParams {
+  return { text, agent: task.agent, ...choice };
 }
 
 /** The states in which a task takes a prompt from the composer. */

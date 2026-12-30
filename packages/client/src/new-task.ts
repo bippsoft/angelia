@@ -17,16 +17,17 @@ import {
   SOURCE_DESCRIPTIONS,
 } from "./environment.ts";
 import { errorCode, RpcError } from "./errors.ts";
+import type { TurnChoice } from "./harness.ts";
 import type { DaemonInfo } from "./http.ts";
 
 /** What the flow needs of the protocol client. */
 export type Requester = Pick<ProtocolClient, "request">;
 
 /**
- * The agents a new task can name, in the order the form offers them. No
- * daemon reports its agents until `harness/list` of ADR 0060 exists, so the
- * client offers the two harnesses whose binaries every daemon carries under
- * ADR 0032.
+ * The agents a new task can name, in the order the form offers them. The
+ * form still offers the two harnesses whose binaries every daemon carries
+ * under ADR 0032, while `harness/list` of ADR 0060 chooses the first turn's
+ * model, level and mode.
  */
 export const AGENTS: readonly string[] = ["claude", "codex"];
 
@@ -156,12 +157,14 @@ export function nextStep(preparation: Preparation): Step | undefined {
  * `publish` after each change. It stops at a failed step and at an `.envrc`
  * that waits for approval, and calling it again resumes there. Every step
  * can be repeated, since `workspace/create` returns the workspace a task
- * already has.
+ * already has. `firstTurn` gives the model, level and mode of the first
+ * turn from the defaults of ADR 0060, and a failure leaves them out.
  */
 export async function prepare(
   client: Requester,
   start: Preparation,
   publish: (preparation: Preparation) => void,
+  firstTurn: (task: Task) => Promise<TurnChoice> = () => Promise.resolve({}),
 ): Promise<Preparation> {
   let preparation = start;
   const set = (step: Step, state: StepState, task = preparation.task) => {
@@ -224,9 +227,16 @@ export async function prepare(
       } else {
         // The thread of a task is named by the task id under ADR 0068.
         const thread: ThreadId = preparation.task.id;
+        const choice = await firstTurn(preparation.task).catch(
+          (): TurnChoice => ({}),
+        );
         await client.request(
           "turn/start",
-          { text: preparation.prompt, agent: preparation.task.agent },
+          {
+            text: preparation.prompt,
+            agent: preparation.task.agent,
+            ...choice,
+          },
           { daemon, thread },
         );
         const task = await markRunning(client, preparation.task);

@@ -1,4 +1,5 @@
 import { AGENTS, describeError } from "@angelia/client";
+import type { Repository } from "@angelia/protocol";
 import { Icon } from "@angelia/ui";
 import { useNavigate } from "@tanstack/react-router";
 import {
@@ -12,12 +13,14 @@ import {
 import { useLayout } from "../layout.ts";
 import { modelSettings } from "../model-settings.ts";
 import { createTask, refreshOffers, useOffers } from "../new-task.ts";
+import { RegisterRepository } from "./register-repository.tsx";
 
 /**
  * The new task form of ADR 0068. It offers the repositories of each daemon
- * that answered the listing, the agents and a prompt. Enter creates the task
- * and Shift+Enter breaks the line, which is `send_with` at its default under
- * ADR 0060.
+ * that answered the listing, the agents and a prompt, and below it the
+ * registration form of ADR 0094 adds a repository to the offers. Enter
+ * creates the task and Shift+Enter breaks the line, which is `send_with` at
+ * its default under ADR 0060.
  */
 export function NewTaskPage() {
   const offers = useOffers();
@@ -50,6 +53,7 @@ export function NewTaskPage() {
       value: `${offer.daemon}\n${repository.id}`,
       daemon: offer.daemon,
       repository: repository.id,
+      configuration: describeConfiguration(repository),
     })),
   );
   // Keep the choice while it is offered, and otherwise take the first one.
@@ -116,6 +120,11 @@ export function NewTaskPage() {
             id="new-task-repository"
             ref={first}
             value={selected?.value ?? ""}
+            aria-describedby={
+              selected === undefined
+                ? undefined
+                : "new-task-repository-configuration"
+            }
             onChange={(event) => setChoice(event.target.value)}
           >
             {choices.length === 0 && (
@@ -136,10 +145,15 @@ export function NewTaskPage() {
               </optgroup>
             ))}
           </select>
+          {selected !== undefined && (
+            <span id="new-task-repository-configuration" className="hint">
+              {selected.configuration}
+            </span>
+          )}
           {!offers.listing && choices.length === 0 && (
             <span className="hint">
               Only repositories on connected daemons are offered. Register a
-              repository on a daemon that is connected, then list again.
+              repository below on a daemon that is connected.
             </span>
           )}
           {missing.length > 0 && (
@@ -212,6 +226,29 @@ export function NewTaskPage() {
           </button>
         </div>
       </form>
+      <div className="settings-body">
+        <RegisterRepository
+          daemons={connected}
+          listing={offers.listing}
+          onRegistered={(daemon, repository) =>
+            setChoice(`${daemon}\n${repository.id}`)
+          }
+        />
+      </div>
     </section>
   );
+}
+
+/**
+ * The version control, devShell and fallback packages a registration
+ * recorded, which a task's environment takes under ADR 0018 and ADR 0066.
+ */
+function describeConfiguration(repository: Repository): string {
+  const shell = repository.shell ?? "default";
+  const packages = repository.packages ?? [];
+  const fallback =
+    packages.length === 0
+      ? "no fallback packages"
+      : `fallback packages ${packages.join(" ")}`;
+  return `${repository.vcs}, devShell ${shell}, ${fallback}`;
 }

@@ -1,9 +1,9 @@
 // The page's side of the task creation flow of ADR 0068. The offers are the
-// repositories of each daemon that answered the last listing. Each task
-// created on this page is prepared here, and `environment/status` adds the
-// build's last lines to the environment step while it runs. The state lives
-// in the page's memory, so a reload leaves a task where its preparation
-// stopped.
+// repositories of each daemon that answered the last listing, with each
+// repository registered on this page since. Each task created on this page
+// is prepared here, and `environment/status` adds the build's last lines to
+// the environment step while it runs. The state lives in the page's memory,
+// so a reload leaves a task where its preparation stopped.
 import {
   approveEnvrc,
   type DaemonOffer,
@@ -14,10 +14,13 @@ import {
   newPreparation,
   type Preparation,
   prepare,
+  type RegistrationInput,
+  registerRepository,
 } from "@angelia/client";
 import type {
   DaemonId,
   EnvironmentStatus,
+  Repository,
   RepositoryId,
   Task,
   TaskId,
@@ -101,6 +104,33 @@ export async function refreshOffers(): Promise<void> {
       offers: { ...state.offers, listing: false, error: describeError(error) },
     });
   }
+}
+
+/**
+ * Registers a repository on `daemon` under ADR 0094 and puts the answer in
+ * that daemon's offer at once, so the new task form offers it without
+ * listing again. Registering a path again keeps its id under ADR 0055, so
+ * the answer replaces the repository it updates.
+ */
+export async function registerOnDaemon(
+  daemon: DaemonId,
+  input: RegistrationInput,
+): Promise<Repository> {
+  const repository = await registerRepository(client, daemon, input);
+  const daemons = state.offers.daemons.map((offer): DaemonOffer => {
+    if (offer.daemon !== daemon || offer.status !== "connected") return offer;
+    const known = offer.repositories.some((held) => held.id === repository.id);
+    return {
+      ...offer,
+      repositories: known
+        ? offer.repositories.map((held) =>
+            held.id === repository.id ? repository : held,
+          )
+        : [...offer.repositories, repository],
+    };
+  });
+  publish({ ...state, offers: { ...state.offers, daemons } });
+  return repository;
 }
 
 /**

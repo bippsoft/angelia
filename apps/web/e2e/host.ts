@@ -5,12 +5,21 @@
 // every agent it starts replays the transcript the test names.
 //
 // `ANGELIA_E2E_DAEMON` and `ANGELIA_E2E_FAKE_AGENT` name the binaries, and the
-// debug builds in `target/` are the default. `git` and `direnv` come from
-// `PATH`. The repository carries an `.envrc` that only exports a variable, so
+// debug builds in `target/` are the default. `git`, `direnv` and `jj` come
+// from `PATH`, and only the repositories a test adds with `jjRepository` need
+// `jj`. The repository carries an `.envrc` that only exports a variable, so
 // its environment loads through direnv without a Nix build, which the
 // `web-e2e` check cannot run in its sandbox.
 import { type ChildProcess, execFile, spawn } from "node:child_process";
-import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
+import {
+  mkdir,
+  mkdtemp,
+  readFile,
+  realpath,
+  rm,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { promisify } from "node:util";
@@ -69,10 +78,41 @@ export class Host {
     await mkdir(host.repository, { recursive: true });
     await writeFile(join(host.repository, "README.md"), "# app\n");
     await writeFile(join(host.repository, ".envrc"), ENVRC);
-    await host.#git("init", "--quiet", "--initial-branch=main");
-    await host.#git("add", ".");
-    await host.#git("commit", "--quiet", "--message=Start.");
+    await host.#commit(host.repository);
     return host;
+  }
+
+  /**
+   * Another git repository on the host, with a README on `main`, which the
+   * daemon does not register. It resolves with the path with symbolic links
+   * resolved, as the daemon reports it.
+   */
+  async gitRepository(name: string): Promise<string> {
+    const path = join(this.#dir, "repos", name);
+    await mkdir(path, { recursive: true });
+    await writeFile(join(path, "README.md"), `# ${name}\n`);
+    await this.#commit(path);
+    return realpath(path);
+  }
+
+  /** A jj repository that is not colocated with git, which ADR 0055 refuses. */
+  async jjRepository(name: string): Promise<string> {
+    const path = join(this.#dir, "repos", name);
+    await mkdir(path, { recursive: true });
+    await run("jj", ["git", "init", "--no-colocate", "--quiet"], {
+      cwd: path,
+      env: this.#env,
+    });
+    return realpath(path);
+  }
+
+  /** The registry the daemon keeps in `repositories.json` under ADR 0055. */
+  async registry(): Promise<Repository[]> {
+    const text = await readFile(
+      join(this.#dir, "state", "repositories.json"),
+      "utf8",
+    );
+    return (JSON.parse(text) as { repositories: Repository[] }).repositories;
   }
 
   /** Everything the daemon and its agents wrote to standard output and error. */
@@ -180,19 +220,25 @@ export class Host {
     throw new Error(`the daemon did not enroll within 60 s:\n${this.#log}`);
   }
 
-  async #git(...args: string[]): Promise<void> {
-    await run("git", args, {
-      cwd: this.repository,
-      env: {
-        PATH: process.env.PATH,
-        HOME: join(this.#dir, "home"),
-        GIT_CONFIG_NOSYSTEM: "1",
-        GIT_AUTHOR_NAME: "Angelia Test",
-        GIT_AUTHOR_EMAIL: "test@angelia.invalid",
-        GIT_COMMITTER_NAME: "Angelia Test",
-        GIT_COMMITTER_EMAIL: "test@angelia.invalid",
-      },
-    });
+  /** Makes `path` a git repository holding its files in one commit on `main`. */
+  async #commit(path: string): Promise<void> {
+    const git = (...args: string[]) =>
+      run("git", args, { cwd: path, env: this.#env });
+    await git("init", "--quiet", "--initial-branch=main");
+    await git("add", ".");
+    await git("commit", "--quiet", "--message=Start.");
+  }
+
+  get #env(): NodeJS.ProcessEnv {
+    return {
+      PATH: process.env.PATH,
+      HOME: join(this.#dir, "home"),
+      GIT_CONFIG_NOSYSTEM: "1",
+      GIT_AUTHOR_NAME: "Angelia Test",
+      GIT_AUTHOR_EMAIL: "test@angelia.invalid",
+      GIT_COMMITTER_NAME: "Angelia Test",
+      GIT_COMMITTER_EMAIL: "test@angelia.invalid",
+    };
   }
 }
 

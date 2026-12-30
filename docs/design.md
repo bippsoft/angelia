@@ -199,3 +199,4 @@ Angelia is in prerelease. No version numbers are cut until these milestones are 
 | [0089](adr/0089-delivery-of-approvals-and-questions.md) | Delivery of approvals and questions |
 | [0092](adr/0092-composer-controls-and-models-and-agents.md) | Composer controls and the Models and agents section |
 | [0093](adr/0093-daemons-section-in-settings.md) | The Daemons section of Settings |
+| [0094](adr/0094-repository-registration-form.md) | Repository registration form |

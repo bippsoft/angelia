@@ -1803,7 +1803,6 @@ dialog::backdrop {
 
 .approval-scope legend,
 .question legend {
-  float: left;
   width: 100%;
   margin-bottom: 4px;
   padding: 0;
@@ -2376,4 +2375,25 @@ dialog::backdrop {
   color: var(--color-danger);
   background: var(--color-layer_2);
   border-color: var(--color-danger);
+/* The repository registration form of ADR 0094. */
+.register-repository fieldset {
+  display: grid;
+  gap: 10px;
+}
+
+.register-repository legend {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.register-repository .error {
+  display: grid;
+  gap: 4px;
+}
+
+.register-command {
+  font-family: var(--font-code);
+  color: var(--color-foreground);
+  overflow-wrap: anywhere;
 }

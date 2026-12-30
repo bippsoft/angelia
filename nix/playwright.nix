@@ -3,7 +3,8 @@
 # through `PLAYWRIGHT_BROWSERS_PATH`, and the `web-e2e` check runs every test
 # in the build sandbox against the coordinator binary and the web build. The
 # spec of issue #50 also starts the daemon, which runs `git` and `direnv` and
-# starts the fake agent as `claude`.
+# starts the fake agent as `claude`. The registration spec of issue #204 makes
+# a jj repository that is not colocated, with the daemon's pinned `jj`.
 { flake-parts-lib, lib, ... }:
 {
   options.perSystem = flake-parts-lib.mkPerSystemOption (
@@ -52,6 +53,7 @@
           nativeBuildInputs = old.nativeBuildInputs ++ [
             pkgs.gitMinimal
             pkgs.direnv
+            config.packages.daemon-tools.tools.jj
           ];
 
           env = {

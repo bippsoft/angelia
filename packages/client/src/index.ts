@@ -5,8 +5,8 @@
 // desktop app share all of it, with the task creation flow of ADR 0068,
 // the environment records of ADR 0073, the agent threads of ADR 0077, the
 // signing review of ADR 0079, the approval and ask answers of ADR 0086
-// the composer of ADR 0087 and its controls under ADR 0060, and the Daemons
-// section of ADR 0093.
+// the composer of ADR 0087 and its controls under ADR 0060, the Daemons
+// section of ADR 0093, and the repository registration of ADR 0094.
 export * from "./approval.ts";
 export * from "./backoff.ts";
 export * from "./client.ts";
@@ -19,6 +19,7 @@ export * from "./http.ts";
 export * from "./new-task.ts";
 export * from "./passkey.ts";
 export * from "./plan.ts";
+export * from "./repository.ts";
 export * from "./review.ts";
 export * from "./signing.ts";
 export * from "./tasks.ts";

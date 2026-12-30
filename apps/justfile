@@ -25,10 +25,10 @@ lint: install
 test: install
     pnpm -w run test
 
-# Run the Playwright tests against a debug coordinator and a fresh web build,
-# on the browsers from nixpkgs that the devShell names.
+# Run the Playwright tests against a debug coordinator, daemon and fake agent
+# and a fresh web build, on the browsers from nixpkgs that the devShell names.
 e2e *args: install
-    cargo build -p angelia-coordinator
+    cargo build -p angelia-coordinator -p angelia-daemon -p angelia-fake-agent
     pnpm -w run build
     pnpm --dir web exec playwright test {{ args }}
 

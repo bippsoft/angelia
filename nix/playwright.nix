@@ -1,7 +1,9 @@
 # The Playwright browser tests of ADR 0046. Browsers come from nixpkgs, so
 # Playwright downloads nothing. `playwright.browsers` reaches the devShell
 # through `PLAYWRIGHT_BROWSERS_PATH`, and the `web-e2e` check runs every test
-# in the build sandbox against the coordinator binary and the web build.
+# in the build sandbox against the coordinator binary and the web build. The
+# spec of issue #50 also starts the daemon, which runs `git` and `direnv` and
+# starts the fake agent as `claude`.
 { flake-parts-lib, lib, ... }:
 {
   options.perSystem = flake-parts-lib.mkPerSystemOption (
@@ -44,8 +46,13 @@
       playwright.browsers = browsers;
 
       checks = {
-        web-e2e = config.packages.web.overrideAttrs {
+        web-e2e = config.packages.web.overrideAttrs (old: {
           pname = "angelia-web-e2e";
+
+          nativeBuildInputs = old.nativeBuildInputs ++ [
+            pkgs.gitMinimal
+            pkgs.direnv
+          ];
 
           env = {
             PLAYWRIGHT_BROWSERS_PATH = "${browsers}";
@@ -53,6 +60,8 @@
             FONTCONFIG_FILE = "${fonts}";
             ANGELIA_E2E_COORDINATOR = lib.getExe config.packages.angelia-coordinator-unwrapped;
             ANGELIA_E2E_WEB_DIR = "${config.packages.web}";
+            ANGELIA_E2E_DAEMON = lib.getExe config.packages.angelia-daemon;
+            ANGELIA_E2E_FAKE_AGENT = lib.getExe config.packages.angelia-fake-agent;
             CI = "1";
           }
           # The Linux sandbox mounts a tmpfs at `/dev/shm`, so each test's
@@ -74,7 +83,7 @@
             touch $out
             runHook postInstall
           '';
-        };
+        });
       };
     };
 }

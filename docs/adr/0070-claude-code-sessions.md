@@ -6,7 +6,7 @@
 - Amended: 2026-12-29, one plan in the chat under ADR 0084
 - Amended: 2026-12-29, the scopes of approval rules under ADR 0081
 - Amended: 2026-12-29, the model, effort and mode of each process under ADR 0083
-- Amended: 2026-12-29, only a result answers a request to the clients under ADR 0089
+- Amended: 2026-12-29, only a result answers a request to the clients, and a client that reads a thread receives its waiting requests, under ADR 0089
 
 ## Context
 
@@ -33,7 +33,7 @@ No other tool's source was studied for this record. The observations are of the 
 
 **Requests to clients.** The recorder sends `approval/request` and `ask/request` with ids `da-<n>`, which it also writes into `routing.request`, and leaves out `routing.client`, so every client of the tenant receives the request under [ADR 0051](0051-routing-between-clients-and-daemons.md). The daemon hands each response it receives to the request with that id. The first answer wins, and later ones are ignored. A request whose future ends without an answer is withdrawn, and each new connection to the coordinator sends every pending request again, so a client that connects later can answer it. The notification buffer grows from 64 to 1024 messages, since a turn streams one `item/delta` for each chunk of text.
 
-**Amendment under ADR 0089.** [ADR 0089](0089-delivery-of-approvals-and-questions.md) has the first answer with a result win. An error answer from a client is logged and leaves the request waiting, so it no longer denies a call. A result that names an option or scope the request did not offer still denies it.
+**Amendment under ADR 0089.** [ADR 0089](0089-delivery-of-approvals-and-questions.md) has the first answer with a result win. An error answer from a client is logged and leaves the request waiting, so it no longer denies a call. A result that names an option or scope the request did not offer still denies it. A client that reads a thread with `thread/read` also receives each waiting request of that thread again, under the same id, so a client that joins later answers it without waiting for the daemon to reconnect.
 
 **Environment.** The daemon keeps the environment of each `environment/resolve` for its task. `turn/start` runs in that environment, or resolves it once when none is kept. ADR 0065 already refuses `environment/resolve` while the agent of the task runs.
 
@@ -78,7 +78,7 @@ A `result` carries the usage of its own turn, and its `total_cost_usd` counts fr
 
 The adapter has no vendor account behind it in any test. The fixtures of ADR 0040 and the tests' own transcripts encode what the specification of #48 describes, and three behaviors were not observed on the real binary. These are whether `--resume` in print mode keeps the session id, whether the binary accepts the error answer to `server/discover` that the fake agent tolerates, and whether the default mode asks before reads. [ADR 0074](0074-permission-prompts-within-the-tool-timeout.md) records that the pinned binary accepts the error answer and that the documentation has the default mode read within the workspace without asking. A vendor bump re-checks the session id and the reads with an account.
 
-The threads live in the daemon's memory, so a daemon that restarts reads empty threads, while the agent's session survives on disk and the next turn resumes it with a new process. A client that joins mid-turn reads the thread with `thread/read` and receives pending requests on the next connection of the daemon, not at once.
+The threads live in the daemon's memory, so a daemon that restarts reads empty threads, while the agent's session survives on disk and the next turn resumes it with a new process. A client that joins mid-turn reads the thread with `thread/read` and receives pending requests on the next connection of the daemon, not at once. Under [ADR 0089](0089-delivery-of-approvals-and-questions.md) the read itself delivers them.
 
 Approvals offer the scopes of the approval rules of ADR 0081, and `harness/list` with its `mode` member brings Plan only. A `TodoWrite` call is one `todo_list` item, so a turn that revises its plan records one item per revision. The chat folds them into one plan under [ADR 0084](0084-inline-diffs-and-the-todo-tree.md). A proposed diff is only as exact as the file it was computed from, and the diff from the result replaces it.
 

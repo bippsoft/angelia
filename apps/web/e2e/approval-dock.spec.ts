@@ -116,6 +116,11 @@ async function openTask(
 ): Promise<{ task: Task; dock: Locator }> {
   const task = await tasks.create("re-angelia", "claude", daemon.id);
   if (thread !== undefined) threads.set(task.id, thread);
+  return { task, dock: await showTask(page, task) };
+}
+
+/** Logs in, opens `task` and returns its dock. */
+async function showTask(page: Page, task: Task): Promise<Locator> {
   await logIn(page);
   await page
     .getByRole("navigation", { name: "Sessions" })
@@ -123,7 +128,7 @@ async function openTask(
     .click();
   const chat = page.getByRole("region", { name: "Chat" });
   await expect(chat.getByText("Reading the thread")).toBeHidden();
-  return { task, dock: chat.getByRole("region", { name: "Waiting on you" }) };
+  return chat.getByRole("region", { name: "Waiting on you" });
 }
 
 /** Reports an answer as the real daemon does, so the coordinator audits it. */
@@ -193,6 +198,47 @@ test("Approve answers a recorded call once and the dock empties", async ({
     option: "allow",
     scope: { type: "once" },
   });
+  await expect(dock).toBeHidden();
+});
+
+test("a page that loads while a request waits answers it from the dock", async ({
+  page,
+  tasks,
+  daemon,
+  threads,
+}) => {
+  const { thread, item } = waitingOn(
+    await recorded("claude-bash-approval"),
+    "it-4",
+  );
+  const params = approvalOf(thread, item);
+  const task = await tasks.create("re-angelia", "claude", daemon.id);
+  threads.set(task.id, thread);
+  // The request goes out before the page loads, and the test's own task
+  // driver answers it with method not found.
+  daemon.request("approval/request", params, "da-1", task.id);
+  await expect
+    .poll(() => daemon.answers.filter((answer) => answer.id === "da-1"))
+    .toHaveLength(1);
+  expect(daemon.answers[0]?.error?.code).toBe(-32601);
+  // A client that reads the thread receives each request of it that still
+  // waits, under the same id, as the real daemon sends it under ADR 0089.
+  const readers: string[] = [];
+  daemon.handle("thread/read", (_params, { thread: id }, client) => {
+    if (id === task.id && client !== undefined) {
+      readers.push(client);
+      daemon.request("approval/request", params, "da-1", task.id, client);
+    }
+    return { ...(threads.get(id ?? "") ?? { turns: [] }), id };
+  });
+  const dock = await showTask(page, task);
+
+  const card = dock.getByRole("region", { name: "Approval needed" });
+  await expect(card.getByLabel("Call", { exact: true })).toHaveText("ls");
+  await card.getByRole("button", { name: "Approve" }).click();
+  const answer = await daemon.answer("da-1");
+  expect(answer.result).toEqual({ option: "allow", scope: { type: "once" } });
+  expect(readers).toContain(answer.routing.client);
   await expect(dock).toBeHidden();
 });
 

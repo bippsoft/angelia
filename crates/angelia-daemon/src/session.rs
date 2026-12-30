@@ -13,9 +13,12 @@
 //! `rpc::answer` hands to [`Sessions::respond_from`]. An error answer from a
 //! client, such as the method not found of a client without a handler, is
 //! logged and leaves the request waiting, under ADR 0089. A request whose
-//! future is dropped is withdrawn, and a later answer to it is ignored. The recorder sends the
-//! `rule/match` and `approval/report` of ADR 0081 to the coordinator the
-//! same way, and no new connection sends a `rule/match` again.
+//! future is dropped is withdrawn, and a later answer to it is ignored.
+//! Each new connection to the coordinator sends every waiting request again
+//! to every client, and a client that reads a thread with `thread/read`
+//! receives each waiting request of that thread again, under the same id.
+//! The recorder sends the `rule/match` and `approval/report` of ADR 0081 to
+//! the coordinator the same way, and nothing sends a `rule/match` again.
 //!
 //! The threads live in the daemon's memory. A daemon that restarts reads an
 //! empty thread for every task, while the agent's own session survives and
@@ -84,12 +87,14 @@ struct Link {
     next: AtomicU64,
 }
 
-/// A request that waits for its first answer, with the text that sent it.
-/// A request to the coordinator keeps no text, so no new connection sends
-/// it again, and its error answer counts as its answer.
+/// A request that waits for its first answer, with the envelope that sent
+/// it and its place in the order of requests. A request to the coordinator
+/// keeps no envelope, so it is never sent again, and its error answer
+/// counts as its answer.
 struct Pending {
     kind: &'static str,
-    text: Option<String>,
+    order: u64,
+    sent: Option<Envelope>,
     answer: oneshot::Sender<(Response, Option<ClientId>)>,
 }
 
@@ -106,6 +111,23 @@ impl Link {
     fn pending(&self) -> MutexGuard<'_, HashMap<String, Pending>> {
         self.pending.lock().unwrap_or_else(PoisonError::into_inner)
     }
+
+    /// Sends each waiting request to the clients that `select` keeps, in
+    /// the order the requests were made. `select` returns the envelope to
+    /// send, or `None` to leave a request out.
+    fn send_waiting(&self, select: impl Fn(&Envelope) -> Option<Envelope>) {
+        let mut waiting: Vec<(u64, Envelope)> = self
+            .pending()
+            .values()
+            .filter_map(|pending| Some((pending.order, select(pending.sent.as_ref()?)?)))
+            .collect();
+        waiting.sort_by_key(|(order, _)| *order);
+        for (_, envelope) in waiting {
+            if let Ok(text) = serde_json::to_string(&envelope) {
+                let _ = self.notices.send(text);
+            }
+        }
+    }
 }
 
 impl Pending {
@@ -114,7 +136,7 @@ impl Pending {
     /// request never answers for the user. Its error is logged.
     fn answers(&self, id: &str, response: &Response, client: Option<&ClientId>) -> bool {
         match &response.outcome {
-            Outcome::Error(error) if self.text.is_some() => {
+            Outcome::Error(error) if self.sent.is_some() => {
                 let client = client.map_or_else(
                     || "a client".to_owned(),
                     |client| format!("client {}", client.as_str()),
@@ -291,21 +313,22 @@ impl Recorder {
         let internal = |error: serde_json::Error| {
             ErrorObject::new(error_code::INTERNAL_ERROR, error.to_string())
         };
-        let id = format!("da-{}", self.link.next.fetch_add(1, Ordering::Relaxed));
+        let order = self.link.next.fetch_add(1, Ordering::Relaxed);
+        let id = format!("da-{order}");
         let request = M::request(id.clone(), params).map_err(internal)?;
         let routing = Routing {
             request: Some(Id::from(id.clone())),
             ..self.routing(M::NAME)
         };
-        let text = Envelope::new(routing, &Message::Request(request))
-            .and_then(|envelope| serde_json::to_string(&envelope))
-            .map_err(internal)?;
+        let envelope = Envelope::new(routing, &Message::Request(request)).map_err(internal)?;
+        let text = serde_json::to_string(&envelope).map_err(internal)?;
         let (sender, answer) = oneshot::channel();
         self.link.pending().insert(
             id.clone(),
             Pending {
                 kind: M::NAME,
-                text: again.then(|| text.clone()),
+                order,
+                sent: again.then_some(envelope),
                 answer: sender,
             },
         );
@@ -429,6 +452,25 @@ impl Sessions {
 
     fn lock(&self) -> MutexGuard<'_, Inner> {
         self.inner.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// A recorder of an empty thread of `task`, which no session holds, so
+    /// a test can send requests without an agent.
+    #[cfg(test)]
+    pub fn recorder(&self, tenant: &TenantId, task: &TaskId) -> Recorder {
+        Recorder {
+            task: task.clone(),
+            tenant: tenant.clone(),
+            link: Arc::clone(&self.link),
+            thread: Arc::new(Mutex::new(Thread {
+                id: task.as_str().into(),
+                model: None,
+                thinking: None,
+                mode: None,
+                turns: Vec::new(),
+            })),
+            ids: Arc::new(AtomicU64::new(1)),
+        }
     }
 
     /// The thread of `task`, which has no turns before its first one.
@@ -565,7 +607,7 @@ impl Sessions {
         let mut pending = self.link.pending();
         let fits = pending.get(id).is_some_and(|waiting| {
             waiting.kind == routing.kind
-                && (waiting.text.is_some() || routing.client.is_none())
+                && (waiting.sent.is_some() || routing.client.is_none())
                 && waiting.answers(id, &response, routing.client.as_ref())
         });
         if fits && let Some(waiting) = pending.remove(id) {
@@ -573,19 +615,28 @@ impl Sessions {
         }
     }
 
-    /// Sends every request that waits for an answer again, as the daemon
-    /// does on each new connection, so a client that connects later can
-    /// answer it.
+    /// Sends every request that waits for an answer again to every client,
+    /// as the daemon does on each new connection, so a client that
+    /// connected while the daemon was away can answer it.
     pub fn send_again(&self) {
-        let texts: Vec<String> = self
-            .link
-            .pending()
-            .values()
-            .filter_map(|pending| pending.text.clone())
-            .collect();
-        for text in texts {
-            let _ = self.link.notices.send(text);
-        }
+        self.link.send_waiting(|envelope| Some(envelope.clone()));
+    }
+
+    /// Sends each request of `task` that waits for an answer again to the
+    /// client connection `client` alone, under the same id, as the daemon
+    /// does when that client reads the thread. A client that connects or
+    /// opens the task after the request went out can then answer it, and
+    /// its answer counts as an answer to the request sent at once.
+    pub fn send_waiting_to(&self, task: &TaskId, client: &ClientId) {
+        self.link.send_waiting(|envelope| {
+            (envelope.routing.thread.as_ref()?.as_str() == task.as_str()).then(|| Envelope {
+                routing: Routing {
+                    client: Some(client.clone()),
+                    ..envelope.routing.clone()
+                },
+                ..envelope.clone()
+            })
+        });
     }
 
     /// Forgets the session and the environment of an archived task, whose

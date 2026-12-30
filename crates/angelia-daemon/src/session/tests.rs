@@ -22,19 +22,7 @@ fn sessions() -> (Sessions, broadcast::Receiver<String>) {
 }
 
 fn recorder(sessions: &Sessions) -> Recorder {
-    Recorder {
-        task: "ta-1".into(),
-        tenant: "default".into(),
-        link: Arc::clone(&sessions.link),
-        thread: Arc::new(Mutex::new(Thread {
-            id: "ta-1".into(),
-            model: None,
-            thinking: None,
-            mode: None,
-            turns: Vec::new(),
-        })),
-        ids: Arc::new(AtomicU64::new(1)),
-    }
+    sessions.recorder(&"default".into(), &"ta-1".into())
 }
 
 fn sent(receiver: &mut broadcast::Receiver<String>) -> Vec<Value> {
@@ -257,6 +245,64 @@ async fn only_a_result_answers_and_an_error_leaves_the_request_waiting() {
         Some("cl-web"),
         "the answer comes from the client that answered with a result"
     );
+}
+
+#[tokio::test]
+async fn a_client_that_reads_the_thread_receives_its_waiting_requests() {
+    let (sessions, mut receiver) = sessions();
+    let first = recorder(&sessions);
+    let other = sessions.recorder(&"default".into(), &"ta-2".into());
+    let ask = |recorder: &Recorder| {
+        let recorder = recorder.clone();
+        tokio::spawn(async move { recorder.answered::<ApprovalRequest>(&approval()).await })
+    };
+    let waiting = ask(&first);
+    let request = next_request(&mut receiver).await;
+    let _other = ask(&other);
+    next_request(&mut receiver).await;
+    let second = ask(&first);
+    let later = next_request(&mut receiver).await;
+
+    sessions.send_waiting_to(&"ta-1".into(), &"cl-late".into());
+    let delivered = sent(&mut receiver);
+    let mut expected = [request.clone(), later.clone()];
+    for envelope in &mut expected {
+        envelope["routing"]["client"] = json!("cl-late");
+    }
+    assert_eq!(
+        delivered, expected,
+        "the requests of the thread go to the reading client alone, oldest first"
+    );
+    sessions.send_waiting_to(&"ta-9".into(), &"cl-late".into());
+    assert!(
+        sent(&mut receiver).is_empty(),
+        "a thread without requests sends none"
+    );
+
+    // The answer of the late client counts as for the request sent at once.
+    sessions.respond_from(
+        &from_client(&request, "cl-late"),
+        Response::result(
+            Id::from(request["payload"]["id"].as_str().unwrap()),
+            json!({"option": "allow", "scope": {"type": "once"}}),
+        ),
+    );
+    let answered = waiting.await.unwrap().unwrap();
+    assert_eq!(answered.result.option, "allow");
+    assert_eq!(
+        answered.client.as_ref().map(ClientId::as_str),
+        Some("cl-late")
+    );
+    assert_eq!(
+        answered.request,
+        Id::from(request["payload"]["id"].as_str().unwrap())
+    );
+
+    sessions.send_waiting_to(&"ta-1".into(), &"cl-late".into());
+    let again = sent(&mut receiver);
+    assert_eq!(again.len(), 1, "an answered request is gone: {again:?}");
+    assert_eq!(again[0]["payload"]["id"], later["payload"]["id"]);
+    second.abort();
 }
 
 #[tokio::test]

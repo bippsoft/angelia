@@ -35,7 +35,15 @@ export interface Answer {
   error: ErrorObject | undefined;
 }
 
-type Handler = (params: Record<string, unknown>, received: Received) => unknown;
+/**
+ * Answers a request. `client` is the client connection the coordinator named
+ * in `routing.client`.
+ */
+type Handler = (
+  params: Record<string, unknown>,
+  received: Received,
+  client: string | undefined,
+) => unknown;
 
 interface Envelope {
   version: number;
@@ -129,9 +137,15 @@ export class FakeDaemon {
   /**
    * Sends a request to the clients of the tenant, with `id` as its JSON-RPC
    * id and its `routing.request`, as `signing/request` uses its nonce, and on
-   * `thread` if given.
+   * `thread` if given. With `client` it reaches that client connection alone.
    */
-  request(method: string, params: unknown, id: string, thread?: string): void {
+  request(
+    method: string,
+    params: unknown,
+    id: string,
+    thread?: string,
+    client?: string,
+  ): void {
     this.#send(
       {
         tenant: this.#tenant,
@@ -139,6 +153,7 @@ export class FakeDaemon {
         kind: method,
         request: id,
         ...(thread === undefined ? {} : { thread }),
+        ...(client === undefined ? {} : { client }),
       },
       { jsonrpc: "2.0", id, method, params },
     );
@@ -212,7 +227,10 @@ export class FakeDaemon {
     try {
       if (handler === undefined)
         throw new Refusal(-32601, `method not found: ${payload.method}`);
-      answer = { result: (await handler(received.params, received)) ?? null };
+      const client = routing.client as string | undefined;
+      answer = {
+        result: (await handler(received.params, received, client)) ?? null,
+      };
     } catch (error) {
       answer = {
         error:

@@ -2,7 +2,7 @@
 
 - Status: Accepted
 - Date: 2026-12-29
-- Amended: 2026-12-29, the daemon takes only a result as the answer under ADR 0089
+- Amended: 2026-12-29, the daemon takes only a result as the answer, and a page that reads a thread receives its waiting requests, under ADR 0089
 
 ## Context
 
@@ -56,6 +56,8 @@ The dock departs from the Main mockup in four places, as ADR 0059 allows. Approv
 Preselection shows only when an adapter fills `recommended`, and neither does today. The Claude tool's options and the Codex questions carry no recommended field, and deriving one, for example from a label, is a change to each adapter.
 
 A page that loads while a request waits does not receive it, since the daemon sends it again only when its own connection opens. The thread shows the item as waiting, and the dock stays empty until the daemon reconnects or the 24 hours of [ADR 0074](0074-permission-prompts-within-the-tool-timeout.md) end. Sending waiting requests again to a client that subscribes to the thread would close that gap and is a change to the daemon.
+
+**Amendment under ADR 0089.** The daemon now sends each waiting request of a thread again to the client that reads the thread, under [ADR 0089](0089-delivery-of-approvals-and-questions.md), so a page that loads while a request waits shows it in the dock. The dock needs no change, since a request sent again under the same id already takes the place of the first one.
 
 A client of the tenant that does not handle `approval/request` answers it with method not found, and the daemon takes that error as the answer. The web client and the desktop app share the handler, so no shipped client does that. The browser tests' own task driver does, so the fake daemon waits for the first answer with a result.
 

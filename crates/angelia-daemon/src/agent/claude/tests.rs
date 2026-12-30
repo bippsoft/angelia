@@ -664,6 +664,48 @@ async fn a_client_without_a_handler_does_not_answer_a_question() {
 }
 
 #[tokio::test]
+async fn a_client_that_reads_the_thread_later_answers_the_waiting_approval() {
+    let mut setup = Setup::new();
+    setup
+        .turn(
+            &fixture("bash-approval"),
+            "List the files in the workspace.",
+        )
+        .await
+        .unwrap();
+    let request = setup.next("approval/request").await;
+    assert_eq!(request["routing"].get("client"), None);
+    // The only client so far has no handler.
+    setup.refuse_from(&request, "c-cli");
+
+    // A page that loads now reads the thread and receives the request.
+    let thread = setup.sessions.read(&"ta-1".into());
+    assert_eq!(thread.turns[0].items[2].status, ItemStatus::Pending);
+    setup
+        .sessions
+        .send_waiting_to(&"ta-1".into(), &"c-late".into());
+    let again = setup.next("approval/request").await;
+    assert_eq!(again["routing"]["client"], "c-late");
+    assert_eq!(again["payload"], request["payload"]);
+
+    setup.answer_from(
+        &again,
+        "c-late",
+        json!({"option": "allow", "scope": {"type": "once"}}),
+    );
+    let report = setup.next("approval/report").await;
+    assert_eq!(report["payload"]["params"]["client"], "c-late");
+    assert_eq!(
+        report["payload"]["params"]["request"],
+        request["payload"]["id"]
+    );
+    assert_eq!(setup.completed().await.status, TurnStatus::Completed);
+    let items = setup.items(0);
+    assert_eq!(items[1].status, ItemStatus::Completed, "{:#?}", items[1]);
+    setup.finish().await;
+}
+
+#[tokio::test]
 async fn a_denied_command_fails_and_the_turn_goes_on() {
     let mut setup = Setup::new();
     let transcript = fixture("bash-approval");

@@ -6,8 +6,9 @@
 // its turn, removes the request here without an answer. Such a request is
 // never answered, since a result would count as the user's if it reached the
 // daemon first. The daemon ignores an error answer under ADR 0089. It sends a
-// waiting request again under the same id when it reconnects, and the newer
-// handler call takes the place of the older one.
+// waiting request again under the same id when it reconnects and when this
+// page reads the request's thread, and the newer handler call takes the place
+// of the older one.
 import type {
   ApprovalParams,
   ApprovalResponse,

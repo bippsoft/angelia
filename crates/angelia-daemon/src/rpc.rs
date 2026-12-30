@@ -308,7 +308,13 @@ async fn call(host: &Host, routing: &Routing, request: Request) -> Result<Value,
         ThreadRead::NAME => {
             let _: ThreadReadParams = params(request.params)?;
             let task = thread_of(routing)?;
-            result::<ThreadRead>(&host.sessions.read(&task))
+            let thread = host.sessions.read(&task);
+            // The client that reads the thread receives the requests of the
+            // thread that still wait, under ADR 0089.
+            if let Some(client) = &routing.client {
+                host.sessions.send_waiting_to(&task, client);
+            }
+            result::<ThreadRead>(&thread)
         }
         TurnStart::NAME => {
             let params: TurnStartParams = params(request.params)?;
@@ -603,6 +609,53 @@ mod tests {
             answer["payload"]["error"]["code"],
             error_code::INVALID_REQUEST
         );
+    }
+
+    #[tokio::test]
+    async fn a_client_that_reads_a_thread_receives_its_waiting_request() {
+        use angelia_protocol::approval::{ApprovalParams, ApprovalPrompt, ApprovalScope};
+        use angelia_protocol::method::ApprovalRequest;
+
+        let temp = TempDir::new();
+        let host = Arc::new(
+            Host::load(
+                &temp.0.join("state"),
+                Tools::default(),
+                landing::Config::default(),
+            )
+            .unwrap(),
+        );
+        let mut notices = host.notices.subscribe();
+        let recorder = host.sessions.recorder(&"default".into(), &"ta-1".into());
+        let params = ApprovalParams {
+            turn: "tu-1".into(),
+            item: "it-2".into(),
+            prompt: ApprovalPrompt {
+                call: "it-1".into(),
+                tool: "Bash".into(),
+                title: "ls".into(),
+                reason: None,
+                options: Vec::new(),
+                scopes: vec![ApprovalScope::Once],
+            },
+        };
+        let waiting =
+            tokio::spawn(async move { recorder.request::<ApprovalRequest>(&params).await });
+        let first: Value = serde_json::from_str(&notices.recv().await.unwrap()).unwrap();
+        assert_eq!(first["routing"].get("client"), None);
+
+        let read = json!({
+            "version": 1,
+            "routing": {"tenant": "default", "daemon": "d-1", "thread": "ta-1", "kind": "thread/read", "client": "cl-late", "request": 7},
+            "payload": {"jsonrpc": "2.0", "id": 7, "method": "thread/read"},
+        });
+        let answer = parse(answer(Arc::clone(&host), read.to_string()).await);
+        assert_eq!(answer["payload"]["result"]["id"], "ta-1", "{answer}");
+        let again: Value = serde_json::from_str(&notices.try_recv().unwrap()).unwrap();
+        assert_eq!(again["payload"], first["payload"]);
+        assert_eq!(again["routing"]["client"], "cl-late");
+        assert_eq!(again["routing"]["request"], first["routing"]["request"]);
+        waiting.abort();
     }
 
     #[test]

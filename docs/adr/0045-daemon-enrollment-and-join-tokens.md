@@ -4,6 +4,7 @@
 - Date: 2026-12-23
 - Amended: 2026-12-23, the modules run `angelia-daemon run` and a running daemon rotates daily under ADR 0047
 - Amended: 2026-12-23, the daemon connection routes text messages under ADR 0051
+- Amended: 2026-12-30, the daemon listing reports `connected` under ADR 0093
 
 ## Context
 
@@ -23,7 +24,7 @@ A daemon runs unattended on a development host, so its credential lives on disk 
 
 Rotation runs on request and not on a schedule. A schedule needs a running daemon to act on it, and the daemon of this issue exits after one connection. The daemon asks for rotation on each `angelia-daemon enroll` run after the first, which means each start of its unit. Issue #29 can rotate on each reconnect or on a timer by calling the same endpoint.
 
-**Revocation.** The owner revokes a daemon with `POST /api/v1/daemons/{id}/revoke`. One transaction sets `revoked_at`, which is never earlier than `enrolled_at`, and deletes both of its tokens. The server closes every open connection of that daemon with close code `4003`. Revoking a revoked daemon answers `204` again, and an unknown id answers `404 unknown_daemon`. The daemon row stays, so audit events keep their reference. `GET /api/v1/daemons` lists every daemon with its id, tenant, name, who enrolled it, and when it was enrolled and revoked.
+**Revocation.** The owner revokes a daemon with `POST /api/v1/daemons/{id}/revoke`. One transaction sets `revoked_at`, which is never earlier than `enrolled_at`, and deletes both of its tokens. The server closes every open connection of that daemon with close code `4003`. Revoking a revoked daemon answers `204` again, and an unknown id answers `404 unknown_daemon`. The daemon row stays, so audit events keep their reference. `GET /api/v1/daemons` lists every daemon with its id, tenant, name, who enrolled it, and when it was enrolled and revoked. [ADR 0093](0093-daemons-section-in-settings.md) adds `connected`, which says whether the daemon holds a connection to the replica that answered.
 
 **Daemon connection.** A daemon upgrades on `GET /api/v1/daemon` with its token as a bearer. Cookies are not accepted there, and a missing or invalid token answers `401` before the upgrade. The connection answers WebSocket pings, closes with `1001` on shutdown and with `4003` on revocation, hands each text message to the router of [ADR 0051](0051-routing-between-clients-and-daemons.md), and ignores binary messages. Daemon connections share the connection limit of client connections. [ADR 0047](0047-daemon-dial-out-and-reconnect.md) registers each connection, closes one that a newer connection of the same daemon replaces with `4004`, and drops one that stays silent for 60 seconds. The server code lives in `server/daemon.rs`. `http.rs` gains one route arm and a few helpers made visible to the module, `ws.rs` makes its socket type, close timeout and token check visible, and `mod.rs` gains the module and the revocation channel.
 

@@ -67,6 +67,7 @@ function daemon(id: string, revoked = false): DaemonInfo {
     enrolled_by: "u-1",
     enrolled_at: 1,
     revoked_at: revoked ? 2 : null,
+    connected: !revoked,
   };
 }
 

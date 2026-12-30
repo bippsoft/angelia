@@ -6,6 +6,7 @@
 - Amended: 2026-12-29, the composer controls checked on the pinned `claude`, under ADR 0083
 - Amended: 2026-12-29, letter shortcuts of the review view registered only while it is mounted, under ADR 0088
 - Amended: 2026-12-29, the defaults of a new task in Models and agents and on the device until settings of the user are stored, under ADR 0092
+- Amended: 2026-12-30, a Daemons section for the owner that no mockup draws, under ADR 0093
 
 ## Context
 
@@ -86,7 +87,7 @@ With `send_with` set to `enter`, Shift+Enter inserts a line break. With `mod_ent
 | Environment | Reuse built shells | Dropped | ADR 0018 caches flake and fallback environments by the lock file hash |
 | Environment | `flake.lock` drift warning | Dropped | ADR 0018 flags drift in the UI, and the reviewer needs that fact before signing |
 
-The design also draws controls that are open proposals or later work, and this record stores nothing for them yet. Dictation waits for #127. Push to the phone arrives in M4, the binary cache in M2 and SSH signatures in M6. The remaining rows of the Settings sections show records or status rather than preferences, so they are not settings. These rows are the harnesses, the active rules, the rules answered today, the never-allowed list, the shell order, the approved `.envrc` files, where a user can sign, the PIN, the account, the passkeys and the coordinator address. The account and passkey rows follow [ADR 0039](0039-local-owner-bootstrap-and-sessions.md) and [ADR 0050](0050-passkeys-for-the-owner.md).
+The design also draws controls that are open proposals or later work, and this record stores nothing for them yet. Dictation waits for #127. Push to the phone arrives in M4, the binary cache in M2 and SSH signatures in M6. The remaining rows of the Settings sections show records or status rather than preferences, so they are not settings. These rows are the harnesses, the active rules, the rules answered today, the never-allowed list, the shell order, the approved `.envrc` files, where a user can sign, the PIN, the account, the passkeys and the coordinator address. The account and passkey rows follow [ADR 0039](0039-local-owner-bootstrap-and-sessions.md) and [ADR 0050](0050-passkeys-for-the-owner.md). [ADR 0093](0093-daemons-section-in-settings.md) adds a Daemons section that no mockup draws, which lists records and stores no setting.
 
 **Per-user storage.** Each user has at most one row in a new `user_settings` table. The row holds the user id, which references `users` with `ON DELETE CASCADE`, a JSON object of the user's values as text, a revision and the time of the last change. Times follow the convention of [ADR 0038](0038-audit-log-schema-and-api.md). The value is text in both backends, since `sqlx` is built without its `json` feature under [ADR 0035](0035-storage-trait-and-runtime-queries.md), and the coordinator encodes and decodes it with `serde_json`. One document per user means a new setting needs a protocol change and no migration.
 

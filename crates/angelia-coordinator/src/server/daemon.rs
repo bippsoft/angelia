@@ -197,10 +197,12 @@ struct DaemonBody {
     enrolled_by: String,
     enrolled_at: u64,
     revoked_at: Option<u64>,
+    /// Whether the daemon holds a connection to this replica.
+    connected: bool,
 }
 
-impl From<Daemon> for DaemonBody {
-    fn from(daemon: Daemon) -> Self {
+impl DaemonBody {
+    fn new(daemon: Daemon, connected: bool) -> Self {
         Self {
             id: daemon.id.to_string(),
             tenant: daemon.tenant,
@@ -208,6 +210,7 @@ impl From<Daemon> for DaemonBody {
             enrolled_by: daemon.enrolled_by.to_string(),
             enrolled_at: unix_seconds(daemon.enrolled_at),
             revoked_at: daemon.revoked_at.map(unix_seconds),
+            connected,
         }
     }
 }
@@ -217,7 +220,8 @@ struct DaemonList {
     daemons: Vec<DaemonBody>,
 }
 
-/// `GET /api/v1/daemons`.
+/// `GET /api/v1/daemons`. `connected` reads the registry of this replica,
+/// which is where the router of ADR 0051 reaches a daemon from.
 async fn list(server: &Server, request: Request<Incoming>) -> Response<Body> {
     if let Err(response) = owner(server, &request).await {
         return response;
@@ -226,7 +230,13 @@ async fn list(server: &Server, request: Request<Incoming>) -> Response<Body> {
         Ok(daemons) => http::json(
             StatusCode::OK,
             &DaemonList {
-                daemons: daemons.into_iter().map(DaemonBody::from).collect(),
+                daemons: daemons
+                    .into_iter()
+                    .map(|daemon| {
+                        let connected = server.daemon_connections.is_connected(daemon.id);
+                        DaemonBody::new(daemon, connected)
+                    })
+                    .collect(),
             },
         ),
         Err(error) => http::internal(&error),

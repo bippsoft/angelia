@@ -2316,3 +2316,64 @@ dialog::backdrop {
 .harness-ready {
   color: var(--color-success);
 }
+
+/* Settings, Daemons of ADR 0093. */
+.daemons-settings .panel > .hint {
+  margin-bottom: 10px;
+}
+
+.join-token {
+  display: grid;
+  gap: 8px;
+}
+
+.join-token > button {
+  justify-self: start;
+}
+
+.join-token input {
+  max-width: 20rem;
+}
+
+.join-token-value {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.join-token-value > code,
+.join-token-value > pre {
+  flex: 1 1 auto;
+  min-width: 0;
+  margin: 0;
+  padding: 6px 8px;
+  overflow-x: auto;
+  white-space: pre;
+  background: var(--color-layer_2);
+  border: 1px solid var(--color-border_1);
+}
+
+.daemon-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.daemon-confirm {
+  display: flex;
+  flex: 1 0 100%;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.daemon-confirm > p {
+  flex: 1 0 100%;
+}
+
+.daemon-confirm button.danger {
+  font-weight: normal;
+  color: var(--color-danger);
+  background: var(--color-layer_2);
+  border-color: var(--color-danger);
+}

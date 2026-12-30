@@ -5,11 +5,13 @@
 // desktop app share all of it, with the task creation flow of ADR 0068,
 // the environment records of ADR 0073, the agent threads of ADR 0077, the
 // signing review of ADR 0079, the approval and ask answers of ADR 0086
-// the composer of ADR 0087 and its controls under ADR 0060.
+// the composer of ADR 0087 and its controls under ADR 0060, and the Daemons
+// section of ADR 0093.
 export * from "./approval.ts";
 export * from "./backoff.ts";
 export * from "./client.ts";
 export * from "./composer.ts";
+export * from "./daemons.ts";
 export * from "./environment.ts";
 export * from "./errors.ts";
 export * from "./harness.ts";

@@ -12,6 +12,7 @@
 // | `/signing/$nonce` | A signing request of ADR 0079, filled on the desktop app alone |
 // | `/settings` | Settings, Appearance |
 // | `/settings/models` | Settings, Models and agents |
+// | `/settings/daemons` | Settings, Daemons, for the owner under ADR 0093 |
 import { PROTOCOL_VERSION } from "@angelia/client";
 import type { QueryClient } from "@tanstack/react-query";
 import {
@@ -35,6 +36,7 @@ import { NewTaskPage } from "./routes/new-task.tsx";
 import { VersionMismatch } from "./messages.ts";
 import { NotFound, Root, RootError } from "./routes/root.tsx";
 import { ReviewPage } from "./routes/review.tsx";
+import { DaemonsPage } from "./routes/settings-daemons.tsx";
 import { ModelsPage } from "./routes/settings-models.tsx";
 import { AppearancePage } from "./routes/settings.tsx";
 import { SetupPage } from "./routes/setup.tsx";
@@ -180,6 +182,12 @@ const modelsRoute = createRoute({
   component: ModelsPage,
 });
 
+const daemonsRoute = createRoute({
+  getParentRoute: () => shellRoute,
+  path: "settings/daemons",
+  component: DaemonsPage,
+});
+
 const routeTree = rootRoute.addChildren([
   setupRoute,
   loginRoute,
@@ -192,6 +200,7 @@ const routeTree = rootRoute.addChildren([
     signingRoute,
     settingsRoute,
     modelsRoute,
+    daemonsRoute,
   ]),
 ]);
 

@@ -28,6 +28,7 @@ export const PASSKEY_REMOVE_PATH = "/api/v1/passkeys/remove";
 export const PASSKEY_LOGIN_OPTIONS_PATH = "/api/v1/passkeys/login/options";
 export const PASSKEY_LOGIN_PATH = "/api/v1/passkeys/login";
 export const DAEMONS_PATH = "/api/v1/daemons";
+export const JOIN_TOKENS_PATH = "/api/v1/daemons/join-tokens";
 
 /** The answer of `GET /api/v1/status`. */
 export interface CoordinatorStatus {
@@ -55,6 +56,20 @@ export interface DaemonInfo {
   enrolled_by: string;
   enrolled_at: number;
   revoked_at: number | null;
+  /** Whether the daemon holds a connection to the coordinator that answered. */
+  connected: boolean;
+}
+
+/**
+ * The answer of `POST /api/v1/daemons/join-tokens`. The coordinator keeps
+ * only the token's digest, so this answer is the one place it appears.
+ */
+export interface JoinToken {
+  /** `agj_` and 43 characters, which a daemon presents once. */
+  token: string;
+  id: string;
+  /** Unix seconds, one hour after the token was minted. */
+  expires_at: number;
 }
 
 /** The body of `POST /api/v1/login`. */
@@ -103,6 +118,8 @@ export type ApiErrorCode =
   | "payload_too_large"
   | "internal_error"
   | "not_found"
+  | "forbidden"
+  | "unknown_daemon"
   | (string & {});
 
 /** An error answer, or a coordinator that could not be reached. */
@@ -162,6 +179,19 @@ export class CoordinatorApi {
   /** Every daemon of the tenant, revoked ones included, under ADR 0045. */
   daemons(): Promise<{ daemons: DaemonInfo[] }> {
     return this.call("GET", DAEMONS_PATH);
+  }
+
+  /** Mints a join token that enrolls one daemon within the hour. */
+  mintJoinToken(): Promise<JoinToken> {
+    return this.call("POST", JOIN_TOKENS_PATH, {});
+  }
+
+  /** Revokes a daemon, which closes its connections and ends its tokens. */
+  async revokeDaemon(id: DaemonId): Promise<void> {
+    await this.call<undefined>(
+      "POST",
+      `${DAEMONS_PATH}/${encodeURIComponent(id)}/revoke`,
+    );
   }
 
   passkeys(): Promise<{ passkeys: PasskeyInfo[] }> {

@@ -24,7 +24,8 @@ import { ownerToken, post } from "./tasks.ts";
 const run = promisify(execFile);
 
 const target = resolve(import.meta.dirname, "../../../target/debug");
-const daemonBinary =
+/** The `angelia-daemon` the tests run. */
+export const daemonBinary =
   process.env.ANGELIA_E2E_DAEMON ?? join(target, "angelia-daemon");
 const fakeAgent =
   process.env.ANGELIA_E2E_FAKE_AGENT ?? join(target, "angelia-fake-agent");

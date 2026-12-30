@@ -5,10 +5,11 @@ import type { ReactNode } from "react";
 import { setTheme, useAppearance } from "../appearance.ts";
 import { registry } from "../commands.ts";
 import { setDetails, useLayout } from "../layout.ts";
+import { DaemonsLink } from "./settings-daemons.tsx";
 
 /**
  * The left column in Settings, which lists the settings sections built so
- * far, Appearance and Models and agents.
+ * far, Appearance, Models and agents, and Daemons for the owner.
  */
 export function SettingsNav({ footer }: { footer: ReactNode }) {
   return (
@@ -46,6 +47,7 @@ export function SettingsNav({ footer }: { footer: ReactNode }) {
               </span>
             </Link>
           </li>
+          <DaemonsLink />
         </ul>
       </div>
       {footer}

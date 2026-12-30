@@ -14,6 +14,11 @@ import { Channel, invoke, isTauri } from "@tauri-apps/api/core";
 export interface Platform {
   api: CoordinatorApi;
   websocketUrl: string;
+  /**
+   * The coordinator's address as a daemon dials it, when the page knows it.
+   * The desktop app keeps it on the Rust side under ADR 0053.
+   */
+  coordinatorUrl?: string;
   connect: Connect;
   /** Whether WebAuthn can run here, which ADR 0053 rules out on desktop. */
   passkeys: boolean;
@@ -112,6 +117,7 @@ function browser(): Platform {
   return {
     api,
     websocketUrl: api.websocketUrl(window.location),
+    coordinatorUrl: window.location.origin,
     connect: browserConnect,
     passkeys: true,
     signing: false,

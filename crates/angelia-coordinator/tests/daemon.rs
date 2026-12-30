@@ -441,9 +441,16 @@ async fn a_join_token_enrolls_one_daemon_that_connects_and_pings() {
     assert_eq!(daemons[0]["tenant"], "default");
     assert_eq!(daemons[0]["name"], "devbox");
     assert_eq!(daemons[0]["revoked_at"], Value::Null);
+    assert_eq!(daemons[0]["connected"], false);
 
     let mut socket = server.connect(DAEMON_WEBSOCKET_PATH, &token).await.unwrap();
     ping(&mut socket).await;
+    // The connection registers before it answers the first ping.
+    let listed = server
+        .http("GET", DAEMONS_PATH, Some(&server.session), None)
+        .await
+        .json();
+    assert_eq!(listed["daemons"][0]["connected"], true, "{listed}");
     // A message that is no envelope is answered, and the connection stays open.
     socket.send(Message::text("{}")).await.unwrap();
     assert_eq!(
@@ -586,6 +593,27 @@ async fn revoking_closes_the_connection_and_refuses_the_token() {
         .await
         .json();
     assert!(listed["daemons"][0]["revoked_at"].is_u64(), "{listed}");
+    server.wait_connected(id, false).await;
+    let listed = server
+        .http("GET", DAEMONS_PATH, Some(&server.session), None)
+        .await
+        .json();
+    let connected: Vec<_> = listed["daemons"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|daemon| {
+            (
+                daemon["id"].as_str().unwrap() == id.to_string(),
+                daemon["connected"].clone(),
+            )
+        })
+        .collect();
+    assert!(
+        connected.contains(&(true, Value::Bool(false)))
+            && connected.contains(&(false, Value::Bool(true))),
+        "{listed}"
+    );
     let actions: Vec<_> = server
         .storage
         .audit_events_for_daemon(id)

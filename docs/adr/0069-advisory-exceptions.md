@@ -3,6 +3,7 @@
 - Status: Accepted
 - Date: 2026-12-28
 - Amended: 2026-12-29, the RUSTSEC-2026-0724 exception removed after `zbus` 5.19.1 was listed as patched, and RUSTSEC-2026-0740 and RUSTSEC-2026-0741 fixed by updates
+- Amended: 2027-01-01, RUSTSEC-2026-0752 fixed by updating `zbus`
 
 ## Context
 
@@ -32,3 +33,5 @@ The advisories job passes again on `main` and on the branches stacked on it. The
 An ignore lasts until its issue closes, so a later advisory against the same crate needs its own entry. The release that drops the prerelease condition has to clear or justify every remaining entry.
 
 **Amendment of 2026-12-29.** The advisory database now lists `^5.19.1` and `>= 6.9.0` as patched for RUSTSEC-2026-0724, since `zbus` backported the fix to its 5.x line. The exception matched nothing, so `apps/desktop/deny.toml` ignores no advisory again and #159 is closed without the plugin upgrade it waited for. The same day RUSTSEC-2026-0740 was published against `zbus` and RUSTSEC-2026-0741 against `zvariant`. Both have fixed releases on the lines the app uses, so `apps/desktop/Cargo.lock` moves to `zbus` 5.19.2 and 6.11.0 and `zvariant` 5.15.2, and neither needs an exception.
+
+**Amendment of 2027-01-01.** RUSTSEC-2026-0752 reports a deadlock in `zbus` that can stop a D-Bus service from answering calls, and lists `^5.19.3` and `>= 6.12.0` as patched. `apps/desktop/Cargo.lock` moves to `zbus` 5.19.3 and 6.12.0, with `zbus_utils` 6.3.0, so no exception is needed.

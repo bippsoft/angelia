@@ -45,7 +45,12 @@ const test = base.extend<{ daemon: FakeDaemon; tasks: TaskDriver }>({
           build_ms: 10,
         },
       }))
-      .handle("turn/start", () => ({ turn: "tu-1" }));
+      // A daemon that hosts sessions reports `running` before it answers
+      // `turn/start`, and the client makes no move of its own.
+      .handle("turn/start", (_params, { thread }) => {
+        daemon.notify("task/report", { task: thread, state: "running" });
+        return { turn: "tu-1" };
+      });
     await daemon.connect();
     await tasks.reachable(daemon.id);
     await use(daemon);

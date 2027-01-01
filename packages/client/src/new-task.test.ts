@@ -159,7 +159,7 @@ describe("listOffers", () => {
 });
 
 describe("prepare", () => {
-  test("runs every step in order and ends running", async () => {
+  test("runs every step in order and leaves the move to `running` to the daemon", async () => {
     const { client, calls } = accepting();
     const seen: Preparation[] = [];
     const done = await prepare(
@@ -175,7 +175,6 @@ describe("prepare", () => {
         "task/update",
         "environment/resolve",
         "turn/start",
-        "task/update",
       ],
     );
     assert.deepEqual(calls[0]?.params, { task: "ta-1", state: "preparing" });
@@ -190,7 +189,7 @@ describe("prepare", () => {
       daemon: "d-1",
       thread: "ta-1",
     });
-    assert.equal(done.task.state, "running");
+    assert.equal(done.task.state, "preparing");
     assert.equal(done.task.workspace, "/state/workspaces/ta-1");
     assert.deepEqual(
       Object.values(done.steps).map((step) => step.status),
@@ -239,7 +238,7 @@ describe("prepare", () => {
     const done = await prepare(client, failed, () => {});
     assert.deepEqual(
       calls.map((call) => call.method),
-      ["environment/resolve", "turn/start", "task/update"],
+      ["environment/resolve", "turn/start"],
     );
     assert.deepEqual(done.steps.environment, {
       status: "done",
@@ -289,7 +288,7 @@ describe("prepare", () => {
       thread: undefined,
     });
     const done = await prepare(client, waiting, () => {});
-    assert.equal(done.task.state, "running");
+    assert.equal(done.steps.agent.status, "done");
   });
 
   test("the first turn takes the choice `firstTurn` gives", async () => {
@@ -381,32 +380,23 @@ describe("prepare", () => {
     const done = await prepare(client, failed, () => {});
     assert.deepEqual(
       calls.map((call) => call.method),
-      [
-        "workspace/create",
-        "task/update",
-        "environment/resolve",
-        "turn/start",
-        "task/update",
-      ],
+      ["workspace/create", "task/update", "environment/resolve", "turn/start"],
     );
-    assert.equal(done.task.state, "running");
+    assert.equal(done.steps.agent.status, "done");
   });
 
-  test("keeps the state a daemon reported when its agent started", async () => {
-    const { client } = accepting({
-      "task/update": (params) => {
-        if (params.state === "running")
-          throw new RpcError("task/update", {
-            code: errorCode.taskTransitionRefused,
-            message: "a task in `review` cannot move to `running`",
-            data: { from: "review", to: "running" },
-          });
-        return task(2, { state: "preparing" });
-      },
-    });
+  test("sends no move to `running`, which the daemon reports itself", async () => {
+    const { client, calls } = accepting();
     const done = await prepare(client, newPreparation(task(1), "go"), () => {});
     assert.equal(done.steps.agent.status, "done");
-    assert.equal(done.task.state, "review");
+    assert.equal(
+      calls.some(
+        (call) =>
+          call.method === "task/update" &&
+          (call.params as { state?: string }).state === "running",
+      ),
+      false,
+    );
   });
 
   test("skips the move to preparing on a task already moved", async () => {

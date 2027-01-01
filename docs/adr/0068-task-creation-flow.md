@@ -3,6 +3,7 @@
 - Status: Accepted
 - Date: 2026-12-27
 - Amended: 2026-12-28, `turn/start` names the agent and the move to `running` may already be made, under ADR 0070
+- Amended: 2027-01-01, the daemon alone moves the task to `running`, since a late move from the client undid the `review` of a short turn
 
 ## Context
 
@@ -33,7 +34,7 @@ The pieces the flow needs exist on separate records.
 | --- | --- | --- |
 | Workspace | `task/update` to `preparing`, `workspace/create`, `task/update` with the workspace path | The task carries its workspace |
 | Environment | `environment/resolve` | The daemon answers with the environment |
-| Agent | `turn/start` with the prompt and the task's agent, `task/update` to `running` | The daemon started the turn |
+| Agent | `turn/start` with the prompt and the task's agent | The daemon started the turn |
 
 While the environment resolves, the step shows the shell that builds and the last lines of each `environment/status` for the task. When the `.envrc` waits for approval, the step shows its path and content and an Approve and continue button, which sends `envrc/approve` with the hash the refusal named and resolves again. `workspace/create` has 11 minutes and `environment/resolve` 61 minutes. Each is one minute more than the longest command the daemon runs for it, which is a checkout of 10 minutes and a devShell build of 60 minutes, so the daemon's error arrives before the client gives up.
 
@@ -47,7 +48,7 @@ A refused or failed step stops the flow with its message and offers to try that 
 
 The flow runs in the page that created the task, and its state lives in the page's memory. A reload, a logout or a closed tab ends it, and the task keeps the state and workspace it reached, which is usually `preparing`. The task page then shows the task's fields without the steps, and the prompt is lost, since no record stores it. Once the coordinator forwards new tasks to their daemon, as ADR 0054 and ADR 0057 foresee, the daemon runs these steps and reports them, and the page keeps only the form and the display.
 
-Until #35 lands, every real daemon answers `turn/start` with method not found. A task created against one stops at the Agent step with "This daemon does not start agents yet." and stays in `preparing` with its workspace and environment ready. `turn/start` carries the prompt and, under [ADR 0070](0070-claude-code-sessions.md), the task's agent. A daemon that hosts sessions reports `running` before it answers `turn/start`, so the client accepts the -32004 its own move then gets from a task in `running`, `waiting` or `review`. The model, thinking level and mode of ADR 0060 join it with `harness/list`.
+Until #35 lands, every real daemon answers `turn/start` with method not found. A task created against one stops at the Agent step with "This daemon does not start agents yet." and stays in `preparing` with its workspace and environment ready. `turn/start` carries the prompt and, under [ADR 0070](0070-claude-code-sessions.md), the task's agent. A daemon that hosts sessions reports `running` before it answers `turn/start` and `review` once the turn ends, so the client makes no move to `running` of its own. A turn that ended before the client's move arrived was moved back to `running` by it, since the transition table lets a task leave `review` for a new turn. The model, thinking level and mode of ADR 0060 join it with `harness/list`.
 
 The agent list is fixed in the client. An ACP agent of M2 or an agent definition of #122 needs `harness/list` before the form can offer it.
 

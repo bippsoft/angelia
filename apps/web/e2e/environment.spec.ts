@@ -90,7 +90,7 @@ async function preparedTask(
   repository = "re-angelia",
 ): Promise<Task> {
   const task = await tasks.create(repository, "claude", daemon.id);
-  const preparing = await tasks.move(task, "preparing");
+  const preparing = await tasks.move(daemon, task, "preparing");
   return tasks.setWorkspace(preparing, `${WORKSPACE}/${task.id}`);
 }
 

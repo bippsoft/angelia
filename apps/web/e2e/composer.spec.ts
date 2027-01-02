@@ -60,7 +60,7 @@ async function openTask(
   thread?: Thread,
 ): Promise<Task> {
   const created = await tasks.create("re-angelia", "claude", daemon.id);
-  const task = await tasks.move(created, ...(PATH[state] ?? []));
+  const task = await tasks.move(daemon, created, ...(PATH[state] ?? []));
   if (thread !== undefined) threads.set(task.id, thread);
   await logIn(page);
   await page

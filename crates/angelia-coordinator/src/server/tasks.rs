@@ -8,16 +8,22 @@
 //! task twice keeps the higher revision, since a change and a listing can
 //! cross on the way.
 //!
+//! A client's `task/update` moves a task from `created` to `preparing`,
+//! records its workspace, or archives it. Every other move reports what the
+//! task's daemon did, so the coordinator refuses it from a client with
+//! `TASK_TRANSITION_REFUSED` and takes it only from the daemon's
+//! `task/report`, under [`storage::may_move`].
+//!
 //! A daemon sends `task/report` for its own tasks, and the coordinator
 //! stores the state it names when the transition table allows the move. A
 //! report of the stored state changes nothing, so a daemon can repeat its
 //! reports after a reconnect. A report of `landed` carries the landing,
 //! which the coordinator writes as a `landed` audit event in the
-//! transaction of the move, and a client cannot make that move. A report
-//! of `review` with a stop under ADR 0085 moves a task in `landing` back to
-//! `review` and keeps the stop on it, or keeps the stop on a task already
-//! in `review`, and the next move to `landing` clears it. A report
-//! for a task of another daemon or tenant is dropped. When a task is
+//! transaction of the move. A report of `review` with a stop under ADR 0085
+//! moves a task in `landing` back to `review` and keeps the stop on it, or
+//! keeps the stop on a task already in `review`, and the next move to
+//! `landing` clears it. A report for a task of another daemon or tenant is
+//! dropped. When a task is
 //! archived, by a client or before a daemon's report arrives, the
 //! coordinator sends `task/archived` to the task's daemon, which stops its
 //! agent. A daemon that is not connected then learns of the archive when it
@@ -41,7 +47,9 @@ use serde_json::Value;
 
 use super::{Server, rpc};
 use crate::daemons::{Permission, authorize};
-use crate::storage::{self, AuditLanding, NewTask, StorageError, TaskChange, UpdateOutcome, User};
+use crate::storage::{
+    self, AuditLanding, Mover, NewTask, StorageError, TaskChange, UpdateOutcome, User,
+};
 
 /// Whether `method` is a task method this module answers.
 pub(super) fn handles(method: &str) -> bool {
@@ -148,9 +156,10 @@ async fn update(
         return Err(invalid("the workspace must not be empty"));
     }
     let id = storage::TaskId::parse(params.task.as_str()).ok_or_else(not_found)?;
-    // A client holds no landing to record, so only the task's daemon moves
-    // it to `landed`, once the table allows the move.
+    // Storage refuses every move of a client but the start of the
+    // preparation and an archive, the move to `landed` included.
     let change = TaskChange {
+        by: Mover::Client,
         state: params.state,
         workspace: params.workspace.as_deref(),
         landing: None,
@@ -160,12 +169,7 @@ async fn update(
         .storage
         .update_task(tenant.as_str(), id, &change, SystemTime::now())
         .await
-        .map_err(|error| match error {
-            StorageError::InvalidLanding => {
-                invalid("only the task's daemon moves a task to `landed`, with the landing it made")
-            }
-            error => internal(&error),
-        })?;
+        .map_err(|error| internal(&error))?;
     match outcome {
         UpdateOutcome::Updated(task) => {
             if task.state == TaskState::Archived {
@@ -177,7 +181,7 @@ async fn update(
             let mut error = ErrorObject::new(
                 error_code::TASK_TRANSITION_REFUSED,
                 format!(
-                    "a task in `{}` cannot move to `{}`",
+                    "a client cannot move a task in `{}` to `{}`",
                     task.state.as_str(),
                     to.as_str()
                 ),
@@ -276,6 +280,7 @@ pub(super) async fn report(
             signer: landed.signer,
         });
     let change = TaskChange {
+        by: Mover::Daemon,
         state,
         workspace: None,
         landing: landing.as_ref(),

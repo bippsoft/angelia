@@ -18,7 +18,7 @@ use crate::storage::task::{
     TASK_COLUMNS, TaskRow, landed_event, stop_code, stop_message, task_from_row, task_write_error,
 };
 use crate::storage::{
-    NewTask, StorageError, Task, TaskChange, TaskId, TaskStorage, UpdateOutcome, can_move,
+    NewTask, StorageError, Task, TaskChange, TaskId, TaskStorage, UpdateOutcome, may_move,
 };
 use angelia_protocol::task::TaskState;
 
@@ -107,7 +107,7 @@ impl TaskStorage for PostgresStorage {
             return Ok(UpdateOutcome::Unknown);
         };
         if let Some(to) = change.state {
-            if !can_move(task.state, to) {
+            if !may_move(change.by, task.state, to) {
                 return Ok(UpdateOutcome::Refused { task, to });
             }
             task.state = to;

@@ -1,8 +1,10 @@
-// A second client that creates and moves tasks through the protocol, so the
-// page under test sees the `task/changed` pushes a real coordinator sends.
-// It logs in as the owner over HTTP, enrolls a daemon with a join token,
-// and speaks JSON-RPC with the session token as a bearer, as the desktop app
-// of ADR 0053 does.
+// A second client that creates tasks through the protocol and moves them
+// through their daemon's connection, so the page under test sees the
+// `task/changed` pushes a real coordinator sends. It logs in as the owner
+// over HTTP, enrolls a daemon with a join token, and speaks JSON-RPC with
+// the session token as a bearer, as the desktop app of ADR 0053 does. A
+// client makes only the moves of ADR 0054 that the task creation flow makes,
+// so every other move is a `task/report` of the task's daemon.
 import {
   type Connect,
   errorCode,
@@ -17,6 +19,7 @@ import type {
 } from "@angelia/protocol";
 
 import { type Coordinator, PASSWORD } from "./coordinator.ts";
+import type { FakeDaemon } from "./daemon.ts";
 
 export async function post<T>(
   url: string,
@@ -111,15 +114,52 @@ export class TaskDriver {
     return this.#client.request("task/update", { task: task.id, workspace });
   }
 
-  /** Moves a task through each state in turn and returns it after the last. */
-  async move(task: Task, ...states: TaskState[]): Promise<Task> {
+  /** Archives a task, which a client does as the user's act under ADR 0054. */
+  archive(task: Task): Promise<Task> {
+    return this.#client.request("task/update", {
+      task: task.id,
+      state: "archived",
+    });
+  }
+
+  /**
+   * Moves a task through each state in turn with reports of `daemon`, which
+   * must be the task's daemon, and returns it after the last. Each move waits
+   * until the coordinator stored it, since a report has no answer.
+   */
+  async move(
+    daemon: FakeDaemon,
+    task: Task,
+    ...states: TaskState[]
+  ): Promise<Task> {
     let moved = task;
-    for (const state of states)
-      moved = await this.#client.request("task/update", {
-        task: moved.id,
-        state,
-      });
+    for (const state of states) {
+      daemon.notify("task/report", { task: moved.id, state });
+      moved = await this.#stored(moved, state);
+    }
     return moved;
+  }
+
+  /** Waits until the coordinator holds `task` past its revision in `state`. */
+  async #stored(task: Task, state: TaskState): Promise<Task> {
+    const deadline = Date.now() + 10_000;
+    for (;;) {
+      try {
+        const { tasks } = await this.#client.request("task/list", {});
+        const stored = tasks.find((listed) => listed.id === task.id);
+        if (
+          stored !== undefined &&
+          stored.revision > task.revision &&
+          stored.state === state
+        )
+          return stored;
+      } catch (error) {
+        if (Date.now() > deadline) throw error;
+      }
+      if (Date.now() > deadline)
+        throw new Error(`the task ${task.id} did not move to ${state}`);
+      await new Promise((done) => setTimeout(done, 50));
+    }
   }
 
   /**

@@ -571,8 +571,11 @@ pkgs.testers.runNixOSTest {
           assert task["state"] == "created" and task["revision"] == 1, answer
           answer = call(coordinator("task/update", 11, {"task": task["id"], "state": "preparing"}))
           assert answer["payload"]["result"]["state"] == "preparing", answer
-          answer = call(coordinator("task/update", 12, {"task": task["id"], "state": "landed"}))
-          assert answer["payload"]["error"]["code"] == -32004, answer
+          # Every later move reports what the daemon did, so a client's is refused.
+          for state in ["running", "landed"]:
+              answer = call(coordinator("task/update", 12, {"task": task["id"], "state": state}))
+              assert answer["payload"]["error"]["code"] == -32004, answer
+              assert answer["payload"]["error"]["data"] == {"from": "preparing", "to": state}, answer
           answer = call(coordinator("task/list", 13, {}))
           assert [t["id"] for t in answer["payload"]["result"]["tasks"]] == [task["id"]], answer
           rows = machine.succeed(
@@ -962,12 +965,48 @@ pkgs.testers.runNixOSTest {
               raise AssertionError(f"the task {task_id} has the stop {task_of(request_id, task_id)}, not {code}")
 
           def reviewed_task(first_id):
+              """A task in `review` with a change in its workspace. The client
+              starts its preparation, and the daemon reports `running` and
+              `review` for the session's one turn, which the native
+              connection approves and interrupts."""
               task_id = new_task(first_id, land["id"])
-              for offset, state in enumerate(["preparing", "running", "review"], 1):
-                  answer = call(coordinator("task/update", first_id + offset, {"task": task_id, "state": state}))
-                  assert answer["payload"]["result"]["state"] == state, answer
-              answer = daemon_call(first_id + 4, "workspace/create", {"task": task_id, "repository": land["id"]})
+              answer = call(coordinator("task/update", first_id + 1, {"task": task_id, "state": "preparing"}))
+              assert answer["payload"]["result"]["state"] == "preparing", answer
+              answer = daemon_call(first_id + 2, "workspace/create", {"task": task_id, "repository": land["id"]})
               created = answer["payload"]["result"]
+
+              def on_task(kind):
+                  return lambda m: m["routing"]["kind"] == kind and m["routing"].get("thread") == task_id
+
+              def routing(kind, request_id=None):
+                  routed = {"tenant": "default", "daemon": daemon_id, "thread": task_id, "kind": kind}
+                  if request_id is not None:
+                      routed["request"] = request_id
+                  return routed
+
+              landing_send({
+                  "version": 1,
+                  "routing": routing("turn/start", first_id + 3),
+                  "payload": {"jsonrpc": "2.0", "id": first_id + 3, "method": "turn/start",
+                              "params": {"text": "List the files.", "agent": "claude"}},
+              })
+              started = landing_received(lambda m: m["payload"].get("id") == first_id + 3, "answer to turn/start")
+              turn = started["payload"]["result"]["turn"]
+              approval = landing_received(on_task("approval/request"), "approval/request")
+              landing_send({
+                  "version": 1,
+                  "routing": routing("approval/request"),
+                  "payload": {"jsonrpc": "2.0", "id": approval["payload"]["id"],
+                              "result": {"option": "allow", "scope": {"type": "once"}}},
+              })
+              landing_received(on_task("item/delta"), "item/delta")
+              landing_send({
+                  "version": 1,
+                  "routing": routing("turn/interrupt", first_id + 4),
+                  "payload": {"jsonrpc": "2.0", "id": first_id + 4, "method": "turn/interrupt", "params": {"turn": turn}},
+              })
+              landing_received(on_task("turn/completed"), "turn/completed")
+              wait_for_state(first_id + 4, task_id, "review")
               as_daemon(created["path"], "sh -c 'echo two > README'")
               answer = daemon_call(first_id + 5, "workspace/diff", {"task": task_id})
               return task_id, created["base"], answer["payload"]["result"]["tree"]
@@ -1360,13 +1399,12 @@ pkgs.testers.runNixOSTest {
               machine.sleep(1)
           raise AssertionError(f"no {what} in {messages}")
 
-      def second_task(request_id, states):
-          """A task for the daemon on `devhost`, moved through `states` and given a workspace."""
+      def second_task(request_id):
+          """A task for the daemon on `devhost`, moved to `preparing` and given a workspace."""
           answer = call(coordinator("task/create", request_id, {"daemon": second_id, "repository": second_registered["id"], "agent": "fake"}))
           task_id = answer["payload"]["result"]["id"]
-          for offset, state in enumerate(states, 1):
-              answer = call(coordinator("task/update", request_id + offset, {"task": task_id, "state": state}))
-              assert answer["payload"]["result"]["state"] == state, answer
+          answer = call(coordinator("task/update", request_id + 1, {"task": task_id, "state": "preparing"}))
+          assert answer["payload"]["result"]["state"] == "preparing", answer
           answer = call(json.dumps(routed(second_id, request_id + 4, "workspace/create", {"task": task_id, "repository": second_registered["id"]})))
           return task_id, answer["payload"]["result"]
 
@@ -1375,7 +1413,7 @@ pkgs.testers.runNixOSTest {
           return {t["id"]: t["state"] for t in answer["payload"]["result"]["tasks"]}[task_id]
 
       with subtest("a fake-agent session runs on the second daemon and its messages name that daemon"):
-          talk_task, created = second_task(130, ["preparing"])
+          talk_task, created = second_task(130)
           assert created["path"] == f"${daemonState}/workspaces/{talk_task}", created
           rows = machine.succeed(
               "sqlite3 -readonly /var/lib/private/angelia-coordinator/coordinator.db"
@@ -1423,7 +1461,19 @@ pkgs.testers.runNixOSTest {
           exported = machine.succeed(f"{gpg} --armor --export | base64 -w0").strip()
           devhost.succeed(f"echo {exported} | base64 -d > ${signersFile} && chmod 0644 ${signersFile}")
 
-          land_task, created = second_task(150, ["preparing", "running", "review"])
+          # The daemon reports `running` and `review` for the one turn of
+          # the task, since a client makes no move past `preparing`.
+          land_task, created = second_task(150)
+          second_send(routed(second_id, 152, "turn/start", {"text": "What does this repository do?", "agent": "claude"}, thread=land_task))
+          second_received(
+              lambda m: m["routing"]["kind"] == "turn/completed" and m["routing"].get("thread") == land_task,
+              "turn/completed",
+          )
+          for _ in range(120):
+              if second_state(153, land_task) == "review":
+                  break
+              machine.sleep(1)
+          assert second_state(153, land_task) == "review"
           second_base = created["base"]
           second_as_daemon(created["path"], "sh -c 'echo two > README'")
           answer = call(json.dumps(routed(second_id, 155, "workspace/diff", {"task": land_task})))

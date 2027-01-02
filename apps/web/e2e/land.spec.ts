@@ -307,7 +307,13 @@ async function openReview(
   daemon: FakeDaemon,
 ): Promise<{ task: Task; review: Locator }> {
   const created = await tasks.create("re-angelia", "claude", daemon.id);
-  const task = await tasks.move(created, "preparing", "running", "review");
+  const task = await tasks.move(
+    daemon,
+    created,
+    "preparing",
+    "running",
+    "review",
+  );
   await logIn(page);
   await page.goto(`/tasks/${task.id}/review`);
   const review = page.getByRole("region", { name: "Review" });
@@ -423,7 +429,7 @@ test("a stopped landing shows its reason in the review view", async ({
   daemon,
 }) => {
   const { task, review } = await openReview(page, tasks, daemon);
-  await tasks.move(task, "landing");
+  await tasks.move(daemon, task, "landing");
   daemon.notify("task/report", {
     task: task.id,
     state: "review",

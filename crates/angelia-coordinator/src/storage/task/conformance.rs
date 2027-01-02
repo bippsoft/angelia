@@ -13,8 +13,8 @@ use crate::storage::conformance::Fixture;
 use crate::storage::daemon::conformance::{enrolled, mint};
 use crate::storage::{
     AuditAction, AuditActor, AuditEvent, AuditLanding, AuditSubject, DaemonId, EnrollOutcome,
-    Identity, NewDaemon, NewTask, Storage, StorageError, Task, TaskChange, TaskId,
-    TaskStorage as _, TokenHash, UpdateOutcome, UserId, can_move,
+    Identity, Mover, NewDaemon, NewTask, Storage, StorageError, Task, TaskChange, TaskId,
+    TaskStorage as _, TokenHash, UpdateOutcome, UserId, can_move, may_move,
 };
 
 /// Expands to one test per case, each against a fresh fixture.
@@ -28,6 +28,7 @@ macro_rules! task_tests {
                 task_needs_an_unrevoked_daemon_of_its_tenant,
                 empty_repository_agent_or_workspace_is_refused,
                 every_move_follows_the_transition_table,
+                a_client_only_prepares_records_the_workspace_and_archives,
                 a_task_walks_the_lifecycle_to_archived,
                 unknown_task_or_another_tenant_is_unknown,
                 concurrent_moves_from_one_state_pass_once,
@@ -107,10 +108,12 @@ async fn create(
         .await
 }
 
+/// Moves the task as its daemon, which makes every move the table allows.
 async fn move_to(storage: &dyn Storage, id: TaskId, to: TaskState, now: u64) -> UpdateOutcome {
     // A move to `landed` records a landing, and no other move takes one.
     let landing = landing();
     let change = TaskChange {
+        by: Mover::Daemon,
         state: Some(to),
         workspace: None,
         landing: (to == TaskState::Landed).then_some(&landing),
@@ -223,6 +226,7 @@ pub async fn empty_repository_agent_or_workspace_is_refused(storage: &dyn Storag
 
     let task = create(storage, owner, daemon, "angelia").await.unwrap();
     let change = TaskChange {
+        by: Mover::Daemon,
         state: Some(TaskState::Preparing),
         workspace: Some(""),
         landing: None,
@@ -271,11 +275,83 @@ pub async fn every_move_follows_the_transition_table(storage: &dyn Storage) {
     }
 }
 
+pub async fn a_client_only_prepares_records_the_workspace_and_archives(storage: &dyn Storage) {
+    // Each pair gets a task of its own, walked to `from` by its daemon, and
+    // the client asks for the move. A landing rides along with `landed`, so
+    // only the mover decides that refusal.
+    let (owner, daemon) = setup(storage).await;
+    let landing = landing();
+    for from in TaskState::ALL {
+        for to in TaskState::ALL {
+            let task = create(storage, owner, daemon, "angelia").await.unwrap();
+            for (step, state) in path_to(from).into_iter().enumerate() {
+                move_to(storage, task.id, state, 200 + step as u64).await;
+            }
+            let before = storage.task(TENANT, task.id).await.unwrap().unwrap();
+            let change = TaskChange {
+                by: Mover::Client,
+                state: Some(to),
+                workspace: None,
+                landing: (to == TaskState::Landed).then_some(&landing),
+                stopped: None,
+            };
+            match storage
+                .update_task(TENANT, task.id, &change, at(300))
+                .await
+                .unwrap()
+            {
+                UpdateOutcome::Updated(after) => {
+                    assert!(
+                        may_move(Mover::Client, from, to),
+                        "{from:?} moved to {to:?}"
+                    );
+                    assert_eq!(after.state, to);
+                }
+                UpdateOutcome::Refused {
+                    task: current,
+                    to: asked,
+                } => {
+                    assert!(
+                        !may_move(Mover::Client, from, to),
+                        "{from:?} to {to:?} was refused"
+                    );
+                    assert_eq!((current.clone(), asked), (before.clone(), to));
+                    assert_eq!(storage.task(TENANT, task.id).await.unwrap(), Some(before));
+                }
+                UpdateOutcome::Unknown => panic!("the task is gone"),
+            }
+        }
+    }
+
+    // A client records the workspace without a move, after the daemon has
+    // moved the task on.
+    let task = create(storage, owner, daemon, "angelia").await.unwrap();
+    move_to(storage, task.id, TaskState::Preparing, 200).await;
+    move_to(storage, task.id, TaskState::Running, 201).await;
+    let change = TaskChange {
+        by: Mover::Client,
+        state: None,
+        workspace: Some("/srv/ws/2"),
+        landing: None,
+        stopped: None,
+    };
+    let UpdateOutcome::Updated(recorded) = storage
+        .update_task(TENANT, task.id, &change, at(300))
+        .await
+        .unwrap()
+    else {
+        panic!("the client did not record the workspace");
+    };
+    assert_eq!(recorded.state, TaskState::Running);
+    assert_eq!(recorded.workspace.as_deref(), Some("/srv/ws/2"));
+}
+
 pub async fn a_task_walks_the_lifecycle_to_archived(storage: &dyn Storage) {
     let (owner, daemon) = setup(storage).await;
     let task = create(storage, owner, daemon, "angelia").await.unwrap();
 
     let change = TaskChange {
+        by: Mover::Daemon,
         state: Some(TaskState::Preparing),
         workspace: Some("/var/lib/angelia-daemon/workspaces/t1"),
         landing: None,
@@ -328,6 +404,7 @@ pub async fn unknown_task_or_another_tenant_is_unknown(storage: &dyn Storage) {
     let (owner, daemon) = setup(storage).await;
     let task = create(storage, owner, daemon, "angelia").await.unwrap();
     let change = TaskChange {
+        by: Mover::Daemon,
         state: Some(TaskState::Preparing),
         workspace: None,
         landing: None,
@@ -431,6 +508,7 @@ pub async fn a_move_to_landed_appends_one_landed_event(storage: &dyn Storage) {
 
     let landing = landing();
     let change = TaskChange {
+        by: Mover::Daemon,
         state: Some(TaskState::Landed),
         workspace: None,
         landing: Some(&landing),
@@ -479,6 +557,7 @@ pub async fn a_move_to_landed_needs_its_landing_and_only_it_takes_one(storage: &
         (TaskState::Failed, Some(&landing)),
     ] {
         let change = TaskChange {
+            by: Mover::Daemon,
             state: Some(state),
             workspace: None,
             landing,
@@ -494,6 +573,7 @@ pub async fn a_move_to_landed_needs_its_landing_and_only_it_takes_one(storage: &
         );
     }
     let workspace = TaskChange {
+        by: Mover::Daemon,
         state: None,
         workspace: Some("/srv/ws/1"),
         landing: Some(&landing),
@@ -514,6 +594,7 @@ pub async fn a_move_to_landed_needs_its_landing_and_only_it_takes_one(storage: &
     // with both states named.
     move_to(storage, task.id, TaskState::Review, 300).await;
     let change = TaskChange {
+        by: Mover::Daemon,
         state: Some(TaskState::Landed),
         workspace: None,
         landing: None,
@@ -543,6 +624,7 @@ pub async fn a_failed_landed_event_keeps_the_task_landing(storage: &(impl Storag
     refuse_action(storage, AuditAction::Landed).await;
     let landing = landing();
     let change = TaskChange {
+        by: Mover::Daemon,
         state: Some(TaskState::Landed),
         workspace: None,
         landing: Some(&landing),
@@ -575,9 +657,11 @@ async fn stop_task(
     now: u64,
 ) -> Result<UpdateOutcome, StorageError> {
     let change = TaskChange {
+        by: Mover::Daemon,
         state,
+        workspace: None,
+        landing: None,
         stopped: Some(stopped),
-        ..TaskChange::default()
     };
     storage.update_task(TENANT, id, &change, at(now)).await
 }

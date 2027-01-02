@@ -40,6 +40,7 @@ test("a stopped landing shows its reason until the next landing starts", async (
 }) => {
   const created = await tasks.create("re-angelia", "claude", daemon.id);
   const task = await tasks.move(
+    daemon,
     created,
     "preparing",
     "running",
@@ -87,6 +88,6 @@ test("a stopped landing shows its reason until the next landing starts", async (
   await expect(stopped).toHaveCount(0);
 
   // The next landing clears it.
-  await tasks.move(task, "landing");
+  await tasks.move(daemon, task, "landing");
   await expect(rejected).toHaveCount(0);
 });

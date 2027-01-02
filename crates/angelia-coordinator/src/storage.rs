@@ -64,7 +64,9 @@ pub use passkey::{ChallengePurpose, Passkey, PasskeyChallenge, PasskeyStorage};
 // `DaemonStorage`.
 mod task;
 
-pub use task::{NewTask, Task, TaskChange, TaskId, TaskStorage, UpdateOutcome, can_move};
+pub use task::{
+    Mover, NewTask, Task, TaskChange, TaskId, TaskStorage, UpdateOutcome, can_move, may_move,
+};
 
 // The approval rules of ADR 0019 under ADR 0081, in their own trait beside
 // `TaskStorage`.

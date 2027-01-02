@@ -5,6 +5,7 @@
 - Amended: 2026-12-26, task state icons and the unread mark under ADR 0059
 - Amended: 2026-12-28, environment status and the attention of a pending `.envrc` approval under ADR 0073
 - Amended: 2026-12-28, ties in creation time sort by id descending, after #167
+- Amended: 2027-01-02, the test moves tasks through the fake daemon, since ADR 0054 leaves those moves to the task's daemon
 
 ## Context
 
@@ -40,7 +41,7 @@ Next and previous stop at the ends. The commands read the tasks when they run, s
 
 **Later fields.** Branch and pull request state arrive with the issues that produce them, as ADR 0054 records. Task creation arrived with #55 inside this sidebar. Environment status arrived with #61, and each row shows the environment icon in the color of its phase under ADR 0073.
 
-**Tests.** `apps/web/e2e/tasks.ts` logs in as the owner over HTTP, enrolls a daemon with a join token and opens a second protocol client from Node with the session token as a bearer. It creates and moves tasks with `task/create` and `task/update`. The coordinator accepts `task/create` for an enrolled daemon that is not connected, so no daemon process runs. `apps/web/e2e/sidebar.spec.ts` covers live rows, attention, a coordinator restart, archiving, the three commands, unread marks and a reload of an open task in the `web-e2e` check. The unit tests of `mergeTasks` and `needsUser` run in the `web-test` check.
+**Tests.** `apps/web/e2e/tasks.ts` logs in as the owner over HTTP, enrolls a daemon with a join token and opens a second protocol client from Node with the session token as a bearer. It creates and archives tasks with `task/create` and `task/update`. The fake daemon of `apps/web/e2e/daemon.ts` makes every other move with `task/report`, and the test connects it again after the coordinator restarts. `apps/web/e2e/sidebar.spec.ts` covers live rows, attention, a coordinator restart, archiving, the three commands, unread marks and a reload of an open task in the `web-e2e` check. The unit tests of `mergeTasks` and `needsUser` run in the `web-test` check.
 
 ## Consequences
 

@@ -933,15 +933,24 @@ async fn tasks_are_created_listed_and_moved_and_changes_reach_subscribers() {
         moved
     );
 
-    // A move the table refuses changes nothing and names both states.
-    let refused = json!({"task": id, "state": "landed"});
-    send(&mut other, &coordinator_request("task/update", 4, refused)).await;
-    let answer = receive(&mut other).await;
-    assert_eq!(error_of(&answer), error_code::TASK_TRANSITION_REFUSED);
-    assert_eq!(
-        answer["payload"]["error"]["data"],
-        json!({"from": "preparing", "to": "landed"})
-    );
+    // A move the table refuses, and every move the table leaves to the
+    // task's daemon, changes nothing and names both states.
+    for state in [
+        "landed", "running", "waiting", "review", "landing", "failed",
+    ] {
+        let refused = json!({"task": id, "state": state});
+        send(&mut other, &coordinator_request("task/update", 4, refused)).await;
+        let answer = receive(&mut other).await;
+        assert_eq!(
+            error_of(&answer),
+            error_code::TASK_TRANSITION_REFUSED,
+            "{answer}"
+        );
+        assert_eq!(
+            answer["payload"]["error"]["data"],
+            json!({"from": "preparing", "to": state})
+        );
+    }
 
     for (params, code) in [
         (
@@ -1086,28 +1095,18 @@ async fn a_daemon_report_of_landed_writes_one_landed_audit_event() {
         .unwrap()
         .to_owned();
     receive(&mut client).await;
-    for (request, state) in [
-        (3, "preparing"),
-        (4, "running"),
-        (5, "review"),
-        (6, "landing"),
-    ] {
-        let update = json!({"task": task_id, "state": state});
-        send(
-            &mut client,
-            &coordinator_request("task/update", request, update),
-        )
-        .await;
-        receive(&mut client).await;
-        receive(&mut client).await;
+    for state in ["preparing", "running", "review", "landing"] {
+        moved(&mut daemon, &mut client, &task_id, state).await;
     }
 
-    // A client holds no landing, so it cannot record one.
+    // Only the task's daemon moves it to `landed`, with the landing it made.
     let update = json!({"task": task_id, "state": "landed"});
     send(&mut client, &coordinator_request("task/update", 7, update)).await;
+    let answer = receive(&mut client).await;
+    assert_eq!(error_of(&answer), error_code::TASK_TRANSITION_REFUSED);
     assert_eq!(
-        error_of(&receive(&mut client).await),
-        error_code::INVALID_PARAMS
+        answer["payload"]["error"]["data"],
+        json!({"from": "landing", "to": "landed"})
     );
 
     // A report of `landed` without its landing is dropped, and the one with
@@ -1167,12 +1166,15 @@ fn stopped(task: &str, code: &str) -> Value {
     })
 }
 
-/// Moves `task` to `state` as a client and returns the task of the
-/// `task/changed` that follows the answer.
-async fn moved(client: &mut WebSocketStream<TcpStream>, task: &str, state: &str) -> Value {
-    let update = json!({"task": task, "state": state});
-    send(client, &coordinator_request("task/update", 3, update)).await;
-    receive(client).await;
+/// Moves `task` to `state` with a report of its daemon and returns the task
+/// of the `task/changed` that reaches the subscribed `client`.
+async fn moved(
+    daemon: &mut WebSocketStream<TcpStream>,
+    client: &mut WebSocketStream<TcpStream>,
+    task: &str,
+    state: &str,
+) -> Value {
+    send(daemon, &report(task, state)).await;
     receive(client).await["payload"]["params"]["task"].clone()
 }
 
@@ -1196,7 +1198,7 @@ async fn a_stopped_landing_reaches_subscribers_until_the_next_landing() {
         .to_owned();
     receive(&mut client).await;
     for state in ["preparing", "running", "review", "landing"] {
-        moved(&mut client, &task_id, state).await;
+        moved(&mut daemon, &mut client, &task_id, state).await;
     }
 
     // The stop ends the landing, and every subscriber reads its reason.
@@ -1218,7 +1220,7 @@ async fn a_stopped_landing_reaches_subscribers_until_the_next_landing() {
     // A stop for a running task is dropped, and the reason stays until the
     // next landing starts. The daemon's reports are taken in order, so its
     // report of `review` comes after the dropped stop.
-    let task = moved(&mut client, &task_id, "running").await;
+    let task = moved(&mut daemon, &mut client, &task_id, "running").await;
     assert_eq!(task["landing_stopped"]["code"], "signature_rejected");
     send(&mut daemon, &stopped(&task_id, "push_refused")).await;
     send(&mut daemon, &report(&task_id, "review")).await;
@@ -1226,7 +1228,7 @@ async fn a_stopped_landing_reaches_subscribers_until_the_next_landing() {
     assert_eq!(task["state"], "review", "{task}");
     assert_eq!(task["revision"], 9, "{task}");
     assert_eq!(task["landing_stopped"]["code"], "signature_rejected");
-    let task = moved(&mut client, &task_id, "landing").await;
+    let task = moved(&mut daemon, &mut client, &task_id, "landing").await;
     assert!(task.get("landing_stopped").is_none(), "{task}");
     drop((daemon, client));
     server.stop().await;

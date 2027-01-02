@@ -1,16 +1,26 @@
 // The session sidebar of ADR 0058, driven by real task changes that a second
-// client makes through the coordinator.
+// client creates and the fake daemon reports through the coordinator.
 import type { Page } from "@playwright/test";
 
+import { FakeDaemon } from "./daemon.ts";
 import { connection, expect, logIn, test as base } from "./fixtures.ts";
 import { TaskDriver } from "./tasks.ts";
 
-const test = base.extend<{ tasks: TaskDriver }>({
+const test = base.extend<{ tasks: TaskDriver; daemon: FakeDaemon }>({
   tasks: async ({ coordinator }, use) => {
     await coordinator.bootstrapOwner();
     const driver = await TaskDriver.connect(coordinator);
     await use(driver);
     driver.close();
+  },
+  daemon: async ({ coordinator, tasks }, use) => {
+    const daemon = await FakeDaemon.enroll(coordinator, "dev-01");
+    // It lists no repositories, so each row is named by its repository id.
+    daemon.handle("repository/list", () => ({ repositories: [] }));
+    await daemon.connect();
+    await tasks.reachable(daemon.id);
+    await use(daemon);
+    daemon.close();
   },
 });
 
@@ -22,11 +32,12 @@ test("rows follow task changes live and across a coordinator restart", async ({
   page,
   coordinator,
   tasks,
+  daemon,
 }) => {
   await logIn(page);
   await expect(sidebar(page)).toContainText("No sessions");
 
-  const task = await tasks.create("angelia", "codex");
+  const task = await tasks.create("angelia", "codex", daemon.id);
   const row = sidebar(page).getByRole("link", { name: /angelia/ });
   await expect(row).toContainText("Created");
   // The agent is secondary text, which details mode adds.
@@ -38,12 +49,12 @@ test("rows follow task changes live and across a coordinator restart", async ({
   await expect(row).toContainText("unread");
   await expect(row.locator(".unread")).toBeVisible();
 
-  await tasks.move(task, "preparing", "running");
+  await tasks.move(daemon, task, "preparing", "running");
   await expect(row).toContainText("Running");
   await expect(row.locator("[data-icon]")).toHaveAttribute("data-icon", "run");
   await expect(row).not.toHaveAttribute("data-attention");
 
-  const waiting = await tasks.move(task, "waiting");
+  const waiting = await tasks.move(daemon, task, "waiting");
   await expect(row).toContainText("Waiting on you");
   await expect(row.locator("[data-icon]")).toHaveAttribute(
     "data-icon",
@@ -56,19 +67,23 @@ test("rows follow task changes live and across a coordinator restart", async ({
 
   // The page lists the tasks again once it reconnects, and the move made
   // meanwhile arrives by that listing or by its change, whichever is later.
+  // The fake daemon does not redial on its own, so it connects again.
   await coordinator.restart();
-  const review = await tasks.move(waiting, "review");
+  daemon.close();
+  await daemon.connect();
+  await tasks.reachable(daemon.id);
+  const review = await tasks.move(daemon, waiting, "review");
   await expect(connection(page)).toHaveText("Connected");
   await expect(row).toContainText("Ready for review");
   await expect(row.locator("[data-icon]")).toHaveAttribute("data-icon", "eye");
   await expect(row).toHaveAttribute("data-attention");
 
-  const running = await tasks.move(review, "running");
+  const running = await tasks.move(daemon, review, "running");
   await expect(row).toContainText("Running");
   await expect(row).not.toHaveAttribute("data-attention");
   await expect(sidebar(page).getByRole("heading")).toHaveText("Sessions");
 
-  await tasks.move(running, "archived");
+  await tasks.archive(running);
   await expect(row).toBeHidden();
   await expect(sidebar(page)).toContainText("No sessions");
 });
@@ -76,12 +91,13 @@ test("rows follow task changes live and across a coordinator restart", async ({
 test("keyboard commands move between sessions and to the one that needs you", async ({
   page,
   tasks,
+  daemon,
 }) => {
   await logIn(page);
   const created = [
-    await tasks.create("alpha"),
-    await tasks.create("beta"),
-    await tasks.create("gamma"),
+    await tasks.create("alpha", "claude", daemon.id),
+    await tasks.create("beta", "claude", daemon.id),
+    await tasks.create("gamma", "claude", daemon.id),
   ];
 
   // ADR 0058 lists the newest first and breaks a tie by id, and ids ascend
@@ -94,7 +110,7 @@ test("keyboard commands move between sessions and to the one that needs you", as
   const last = created.find((task) => task.repository === names[2]);
   if (last === undefined) throw new Error(`no task named ${names[2]}`);
   const name = last.repository;
-  await tasks.move(last, "preparing", "running", "waiting");
+  await tasks.move(daemon, last, "preparing", "running", "waiting");
   await expect(rows.nth(2)).toContainText("Waiting on you");
   const heading = page.getByRole("main").getByRole("heading", { level: 1 });
   await page.locator("body").click();
@@ -120,7 +136,7 @@ test("keyboard commands move between sessions and to the one that needs you", as
   ).toContainText("Answer the agent");
 
   // A change to the open task is read as it arrives.
-  await tasks.move(last, "review");
+  await tasks.move(daemon, last, "review");
   await expect(waitingRow).toContainText("Ready for review");
   await expect(heading).toHaveText(`${name} Ready for review`);
   await expect(

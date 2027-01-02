@@ -3,9 +3,10 @@
 //! The coordinator is the source of truth for tasks. A task names its
 //! tenant, the daemon that holds its repository, the repository, the agent
 //! and the workspace the daemon made, and its state moves only along
-//! [`can_move`]. Each backend checks [`can_move`] while it holds the task's
-//! row, so two updates of one task never both pass the check against the
-//! same state.
+//! [`can_move`]. A client makes only the moves [`may_move`] leaves it, and
+//! the task's daemon makes every other one. Each backend checks
+//! [`may_move`] while it holds the task's row, so two updates of one task
+//! never both pass the check against the same state.
 //!
 //! A move to `landed` carries the landing its daemon reported, and the
 //! backend appends the `landed` audit event of ADR 0054 in the transaction
@@ -74,6 +75,32 @@ pub fn can_move(from: TaskState, to: TaskState) -> bool {
     )
 }
 
+/// Who asks for a change of a task.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Mover {
+    /// A client, through `task/update`.
+    Client,
+    /// The task's own daemon, through `task/report`.
+    Daemon,
+}
+
+/// Whether `by` may move a task from `from` to `to`. The daemon makes every
+/// move [`can_move`] allows. A client moves a task from `created` to
+/// `preparing` when the preparation of ADR 0068 starts, and archives it from
+/// any state the table allows, since an archive is the user's act. Every
+/// other move reports what the daemon's agent or landing did, so only the
+/// daemon makes it.
+pub fn may_move(by: Mover, from: TaskState, to: TaskState) -> bool {
+    can_move(from, to)
+        && match by {
+            Mover::Daemon => true,
+            Mover::Client => matches!(
+                (from, to),
+                (TaskState::Created, TaskState::Preparing) | (_, TaskState::Archived)
+            ),
+        }
+}
+
 /// A stored task.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Task {
@@ -106,8 +133,10 @@ pub struct NewTask<'a> {
 }
 
 /// What [`TaskStorage::update_task`] changes. A field left `None` keeps its value.
-#[derive(Debug, Clone, Copy, Default)]
+#[derive(Debug, Clone, Copy)]
 pub struct TaskChange<'a> {
+    /// Who asks for the change, which decides the moves [`may_move`] allows.
+    pub by: Mover,
     pub state: Option<TaskState>,
     pub workspace: Option<&'a str>,
     /// The landing a move to `landed` records. That move needs it, and no
@@ -119,7 +148,7 @@ pub struct TaskChange<'a> {
 }
 
 impl<'a> TaskChange<'a> {
-    /// The landing of a change that passed [`can_move`], or
+    /// The landing of a change that passed [`may_move`], or
     /// [`StorageError::InvalidLanding`] when a move to `landed` lacks one or
     /// another change carries one.
     pub(super) fn landing(&self) -> Result<Option<&'a AuditLanding>, StorageError> {
@@ -130,7 +159,7 @@ impl<'a> TaskChange<'a> {
         }
     }
 
-    /// Applies the stop of a change that passed [`can_move`] to `task`, which
+    /// Applies the stop of a change that passed [`may_move`] to `task`, which
     /// is already in its new state, or fails with
     /// [`StorageError::InvalidLanding`] when that state is not `review`.
     pub(super) fn apply_stop(&self, task: &mut Task) -> Result<(), StorageError> {
@@ -163,7 +192,7 @@ pub(super) fn landed_event(task: &Task) -> (AuditActor, AuditSubject) {
 pub enum UpdateOutcome {
     /// The change is stored, and this is the task after it.
     Updated(Task),
-    /// [`can_move`] does not allow the requested state, so nothing changed.
+    /// [`may_move`] does not allow the requested state, so nothing changed.
     Refused { task: Task, to: TaskState },
     /// No task of the tenant has the id.
     Unknown,
@@ -189,8 +218,9 @@ pub trait TaskStorage: Send + Sync {
 
     /// Applies `change` to the task of `tenant` with the id, raises its
     /// revision by one and stamps `now`, or a time no earlier than its last
-    /// change. A requested state equal to the current one is refused, since
-    /// [`can_move`] allows no move from a state to itself. Fails with
+    /// change. A move [`may_move`] does not allow for `change.by` is
+    /// refused, which includes a requested state equal to the current one,
+    /// since [`can_move`] allows no move from a state to itself. Fails with
     /// [`StorageError::InvalidTask`] when the workspace is empty, and with
     /// [`StorageError::InvalidLanding`] when a move the table allows
     /// disagrees with [`TaskChange::landing`].
@@ -302,6 +332,22 @@ mod tests {
         for state in TaskState::ALL {
             assert!(!can_move(state, state), "{state:?}");
             assert!(!can_move(TaskState::Archived, state), "{state:?}");
+        }
+    }
+
+    #[test]
+    fn a_client_prepares_and_archives_and_the_daemon_makes_every_move() {
+        for from in TaskState::ALL {
+            for to in TaskState::ALL {
+                assert_eq!(may_move(Mover::Daemon, from, to), can_move(from, to));
+                let client = (from == TaskState::Created && to == TaskState::Preparing)
+                    || (to == TaskState::Archived && can_move(from, to));
+                assert_eq!(
+                    may_move(Mover::Client, from, to),
+                    client,
+                    "{from:?} to {to:?}"
+                );
+            }
         }
     }
 

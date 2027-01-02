@@ -215,6 +215,7 @@ async fn serve(config: &Config, storage: Arc<dyn Storage>, accounts: Accounts) -
     let address = listener
         .local_addr()
         .map_or_else(|_| config.listen_address.to_string(), |a| a.to_string());
+    let shutdown = shutdown_signal();
     tracing::info!(address, tls = tls.is_some(), "listening");
     let passkeys = config
         .webauthn
@@ -229,31 +230,45 @@ async fn serve(config: &Config, storage: Arc<dyn Storage>, accounts: Accounts) -
         Some(web) => server.serve_web(web),
         None => tracing::info!("no web build is configured, so only the API is served"),
     }
-    server.serve(listener, shutdown_signal()).await;
+    server.serve(listener, shutdown).await;
     ExitCode::SUCCESS
 }
 
-/// Completes on SIGTERM, which systemd and container runtimes send, or on SIGINT.
-async fn shutdown_signal() {
+/// Returns a future that completes on SIGTERM, which systemd and container runtimes send, or on
+/// SIGINT.
+///
+/// The SIGTERM handler is installed by this call, not by the first poll of the future, so a
+/// SIGTERM that arrives between the `listening` log line and the start of serving still stops
+/// the server gracefully.
+fn shutdown_signal() -> impl Future<Output = ()> {
     #[cfg(unix)]
-    {
+    let terminate = {
         use tokio::signal::unix::{SignalKind, signal};
         match signal(SignalKind::terminate()) {
-            Ok(mut terminate) => {
+            Ok(terminate) => Some(terminate),
+            Err(error) => {
+                tracing::warn!(%error, "cannot watch for SIGTERM, so only SIGINT stops the server");
+                None
+            }
+        }
+    };
+    async move {
+        #[cfg(unix)]
+        match terminate {
+            Some(mut terminate) => {
                 tokio::select! {
                     _ = terminate.recv() => {}
                     _ = tokio::signal::ctrl_c() => {}
                 }
             }
-            Err(error) => {
-                tracing::warn!(%error, "cannot watch for SIGTERM, so only SIGINT stops the server");
+            None => {
                 let _ = tokio::signal::ctrl_c().await;
             }
         }
+        #[cfg(not(unix))]
+        let _ = tokio::signal::ctrl_c().await;
+        tracing::info!("received a signal to stop");
     }
-    #[cfg(not(unix))]
-    let _ = tokio::signal::ctrl_c().await;
-    tracing::info!("received a signal to stop");
 }
 
 /// `angelia-coordinator owner bootstrap`.
